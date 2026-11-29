@@ -478,6 +478,11 @@ describe('BookingsService', () => {
       });
     });
 
+    it('leaves the shopping to the client on an offer without it, whatever is sent', async () => {
+      await service.create('client', 'clerk_1', { ...dto, shoppingByClient: false });
+      expect(prisma.booking.create.mock.calls[0][0].data.shoppingByClient).toBe(true);
+    });
+
     it('charges no shopping fee when the client does the shopping', async () => {
       prisma.serviceOffer.findFirst.mockResolvedValue({
         ...OFFER,
@@ -883,6 +888,14 @@ describe('BookingsService', () => {
         amountTtc: 20_000,
         amountAfterTax: 10_000,
       });
+    });
+
+    it('never hands the shopping to the batch cooker on an offer without it', async () => {
+      prisma.booking.findFirst.mockResolvedValue(row({ shoppingByClient: true }));
+
+      await service.update('client', 'clerk_1', 'booking-1', { shoppingByClient: false });
+
+      expect(prisma.booking.update.mock.calls[0][0].data.shoppingByClient).toBe(true);
     });
 
     it('cancels an unpaid booking', async () => {

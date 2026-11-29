@@ -322,6 +322,9 @@ export class BookingsService {
     }
     assertMealCount(offer.mealsIncluded, dto.meals?.length ?? 0, dto.extraMeals ?? 0);
     const rules = offerRules(offer, await supplementRulesInForce(this.prisma));
+    // An offer without the shopping leaves it to the client, whatever the caller sent:
+    // otherwise neither side would do it, and the client's list would wait for a send.
+    const shoppingByClient = (dto.shoppingByClient ?? false) || !offer.shoppingIncluded;
     let portions = DEFAULT_PORTIONS;
     let acks = new Map<string, Date>();
     if (dto.meals?.length) {
@@ -355,7 +358,7 @@ export class BookingsService {
     );
     if (caller.role === 'client') {
       const missing = contractGaps(consents, {
-        chefShops: chefShops(offer, { shoppingByClient: dto.shoppingByClient ?? false }),
+        chefShops: chefShops(offer, { shoppingByClient }),
         startsAt: dto.startsAt,
         // Concluded at the latest when the hold ends (paid) or the batch cooker's delay
         // runs out (request): the 14 days start no later.
@@ -381,7 +384,7 @@ export class BookingsService {
           persons: dto.persons,
           portions: (dto.meals ?? []).map((meal) => meal.portions ?? portions),
           extraMeals: dto.extraMeals ?? 0,
-          shoppingFeeCents: shoppingFee(offer, dto.shoppingByClient ?? false),
+          shoppingFeeCents: shoppingFee(offer, shoppingByClient),
           formule: Boolean(formule),
         },
         rules,
@@ -401,7 +404,7 @@ export class BookingsService {
             persons: dto.persons ?? null,
             ...address,
             notes: dto.notes ?? null,
-            shoppingByClient: dto.shoppingByClient ?? false,
+            shoppingByClient,
             status: 'pending',
             paymentMethod,
             extraMeals: dto.extraMeals ?? 0,
@@ -579,6 +582,9 @@ export class BookingsService {
     }
     // Each supplement follows only what changed: the base price, and any line the
     // client did not touch, stay as booked.
+    if (fields.shoppingByClient === false && !booking.serviceOffer.shoppingIncluded) {
+      fields.shoppingByClient = true;
+    }
     const shoppingSwitched =
       fields.shoppingByClient !== undefined &&
       fields.shoppingByClient !== booking.shoppingByClient;
