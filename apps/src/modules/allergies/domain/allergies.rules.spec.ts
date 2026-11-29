@@ -147,6 +147,96 @@ describe('menuRefusal', () => {
     });
   });
 
+  it('names the conflicts beside the dishes that cannot be checked: one alert, not two', () => {
+    const refusal = body(
+      menuRefusal(client({ allergies: ['milk'] }), [
+        dish('a', ['milk']),
+        dish('b', ['milk'], false, null),
+      ]),
+    );
+    expect(refusal).toMatchObject({
+      code: 'ALLERGENS_UNVERIFIED',
+      mealIds: ['b'],
+      conflicts: [
+        { mealId: 'a', allergens: ['milk'] },
+        { mealId: 'b', allergens: ['milk'] },
+      ],
+    });
+  });
+
+  describe('a dish the client books knowingly (decision of 29/11)', () => {
+    const LATER = new Date('2026-11-03T10:00:00.000Z');
+    const EARLIER = new Date('2026-11-01T10:00:00.000Z');
+    const allergic = client({ allergies: ['milk'] });
+
+    it('is no longer refused, in conflict or not verified', () => {
+      expect(
+        menuRefusal(allergic, [
+          { ...dish('a', ['milk']), ack: { at: LATER, allergens: ['milk'] } },
+          { ...dish('b', [], false, null), ack: { at: LATER, allergens: [] } },
+        ]),
+      ).toBeNull();
+    });
+
+    it('covers that dish only', () => {
+      expect(
+        body(
+          menuRefusal(allergic, [
+            { ...dish('a', ['milk']), ack: { at: LATER, allergens: ['milk'] } },
+            dish('c', ['milk']),
+          ]),
+        ),
+      ).toMatchObject({
+        code: 'ALLERGEN_CONFLICT',
+        conflicts: [{ mealId: 'c', allergens: ['milk'] }],
+      });
+    });
+
+    it('covers neither an allergy declared since, nor an allergen the dish did not hold', () => {
+      const declaredSince = {
+        ...dish('a', ['milk']),
+        ack: { at: EARLIER, allergens: ['milk'] },
+      };
+      const newAllergen = {
+        ...dish('a', ['milk']),
+        ack: { at: LATER, allergens: ['soy'] },
+      };
+      for (const one of [declaredSince, newAllergen]) {
+        expect(body(menuRefusal(allergic, [one]))?.code).toBe('ALLERGEN_CONFLICT');
+      }
+    });
+
+    it('never replaces the answer to the allergy question', () => {
+      expect(
+        body(
+          menuRefusal(client({ allergiesDeclaredAt: null }), [
+            { ...dish('a', ['milk']), ack: { at: LATER, allergens: ['milk'] } },
+          ]),
+        )?.code,
+      ).toBe('ALLERGIES_NOT_DECLARED');
+    });
+
+    it('is shown as accepted, still with its allergens, and no longer as a dish to replace', () => {
+      const accepted = {
+        ...dish('a', ['milk']),
+        ack: { at: LATER, allergens: ['milk'] },
+      };
+      expect(allergyCheck(allergic, [accepted])).toEqual({
+        allergyCheck: 'unverified',
+        allergyCheckReasons: ['ALLERGEN_ACKNOWLEDGED'],
+        allergyConflicts: [{ mealId: 'a', allergens: ['milk'], acknowledged: true }],
+      });
+      expect(allergyCheck(allergic, [accepted, dish('c', ['milk'])])).toEqual({
+        allergyCheck: 'unverified',
+        allergyCheckReasons: ['ALLERGEN_CONFLICT', 'ALLERGEN_ACKNOWLEDGED'],
+        allergyConflicts: [
+          { mealId: 'a', allergens: ['milk'], acknowledged: true },
+          { mealId: 'c', allergens: ['milk'] },
+        ],
+      });
+    });
+  });
+
   it('lets a declared client book dishes that are checked and safe', () => {
     expect(
       menuRefusal(client({ allergiesNone: true }), [dish('a', ['milk'])]),

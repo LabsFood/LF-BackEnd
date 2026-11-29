@@ -27,6 +27,7 @@ const PAYMENT = {
     shoppingFeeCents: 1_500,
     extraPersonsCents: 0,
     extraMealsCents: 0,
+    extraPortionsCents: 0,
     addressLine: '12 rue de la Paix',
     addressPostalCode: '69002',
     addressCity: 'Lyon',

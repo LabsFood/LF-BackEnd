@@ -51,6 +51,16 @@ const OFFER_EXAMPLE = {
   shoppingIncluded: true,
   shoppingFeeCents: 1500,
   mealsIncluded: 3,
+  includedPersons: 2,
+  extraPersonCents: 1800,
+  includedPortions: 4,
+  extraPortionCents: 300,
+  supplements: {
+    includedPersons: 2,
+    extraPersonCents: 1800,
+    includedPortions: 4,
+    extraPortionCents: 300,
+  },
   active: true,
 };
 
@@ -74,7 +84,8 @@ export class ServiceOffersController {
     summary: 'My service offers',
     description:
       'What I sell: a length of visit and its price. Clients book one of the active ' +
-      'ones, and the length sets the slot they are offered.',
+      'ones, and the length sets the slot they are offered. `supplements` is what ' +
+      'applies: the people and portions I set, else the platform’s rule.',
   })
   @ApiOkResponse({ description: 'My offers, active first.', example: [OFFER_EXAMPLE] })
   @ApiNotFoundResponse({ description: NO_CHEF })
@@ -90,7 +101,8 @@ export class ServiceOffersController {
   @ApiUnprocessableEntityResponse({
     description:
       '`SHOPPING_FEE_WITHOUT_SHOPPING`: a fee without `shoppingIncluded`. ' +
-      '`OFFER_NAME_INVALID`: blank, or a reserved name.',
+      '`PORTION_PRICE_WITHOUT_PORTIONS`: `extraPortionCents` without ' +
+      '`includedPortions`. `OFFER_NAME_INVALID`: blank, or a reserved name.',
   })
   @ApiNotFoundResponse({ description: NO_CHEF })
   @ApiForbiddenResponse({ description: NOT_VERIFIED })
@@ -104,12 +116,15 @@ export class ServiceOffersController {
     summary: 'Change a service offer',
     description:
       'Only the fields sent change. Bookings already made keep their price and length. ' +
-      'Turning `shoppingIncluded` off resets the fee to 0.',
+      'Turning `shoppingIncluded` off resets the fee to 0; `includedPortions: null` ' +
+      'makes the portions free and clears `extraPortionCents`.',
   })
   @ApiParam(OFFER_ID)
   @ApiOkResponse({ description: 'The offer as saved.', example: OFFER_EXAMPLE })
   @ApiUnprocessableEntityResponse({
-    description: '`SHOPPING_FEE_WITHOUT_SHOPPING` or `OFFER_NAME_INVALID`.',
+    description:
+      '`SHOPPING_FEE_WITHOUT_SHOPPING`, `PORTION_PRICE_WITHOUT_PORTIONS` or ' +
+      '`OFFER_NAME_INVALID`.',
   })
   @ApiNotFoundResponse({ description: `\`OFFER_NOT_FOUND\`, or ${NO_CHEF}` })
   @ApiForbiddenResponse({ description: NOT_VERIFIED })
@@ -143,15 +158,19 @@ const PRICE_EXAMPLE = {
   serviceOfferId: OFFER_EXAMPLE.id,
   currency: 'EUR',
   priceCents: 18000,
-  extraPersonsCents: 1500,
-  extraMealsCents: 1600,
+  extraPersonsCents: 1800,
+  extraMealsCents: 0,
+  extraPortionsCents: 900,
   shoppingFeeCents: 1500,
-  amountTtc: 22600,
-  amountAfterTax: 11300,
+  amountTtc: 22200,
+  amountAfterTax: 11100,
+  coveredPortions: 6,
   rules: {
-    includedPersons: 3,
-    extraPersonCents: 1500,
+    includedPersons: 2,
+    extraPersonCents: 1800,
     extraMealCents: 800,
+    includedPortions: 4,
+    extraPortionCents: 300,
   },
 };
 
@@ -201,11 +220,12 @@ export class PublicServiceOffersController {
     summary: 'Price a booking of a service offer',
     description:
       'The amounts `POST /me/bookings` will set, line by line: the offer’s price, ' +
-      'adults beyond `rules.includedPersons`, the `extraMeals` asked for, and ' +
-      'the shopping fee unless `shoppingByClient`. `amountTtc` is what the client pays, ' +
+      'adults beyond `rules.includedPersons`, the `extraMeals` asked for, the portions ' +
+      'of each dish beyond `coveredPortions` (a person paid in addition brings their ' +
+      'own), and the shopping fee unless `shoppingByClient`. `amountTtc` is what the client pays, ' +
       '`amountAfterTax` what they bear after the 50 % tax credit. Show these: never ' +
       'add supplements on the page. Public.\n\n' +
-      'Example: `?persons=4&extraMeals=2&shoppingByClient=false`.',
+      'Example: `?persons=3&portions=7&meals=3&shoppingByClient=false`.',
   })
   @ApiParam(OFFER_ID)
   @ApiOkResponse({ description: 'The price, line by line.', example: PRICE_EXAMPLE })

@@ -60,6 +60,8 @@ export class PlatformSettingsService {
       taxCreditBps: TAX_CREDIT_BPS,
       // Recettes lot 6: the offer form advises this forfait courses, the client form caps the budget.
       groceries: await groceriesInForce(this.prisma),
+      // What an offer follows until its batch cooker sets its own people and portions.
+      supplements: await supplementRulesInForce(this.prisma),
     };
   }
 

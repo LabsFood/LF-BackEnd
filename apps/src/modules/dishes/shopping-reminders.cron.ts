@@ -54,26 +54,35 @@ export class ShoppingRemindersCron {
       client_answer: 0,
       client_frozen: 0,
       chef_groceries: 0,
+      client_list_ready: 0,
     };
     const started = Date.now();
     try {
       const bookings = await this.prisma.booking.findMany({
         where: {
           status: { in: ACTIVE },
-          shoppingByClient: false,
-          // From the first reminder's window to the start of the prestation.
-          startsAt: { gt: now, lte: new Date(now.getTime() + CHEF_SEND_DAYS * DAY_MS) },
+          startsAt: { gt: now },
           bookingMeals: { some: {} },
           OR: [
-            { listReminderChefAt: null },
-            { listReminderClientAt: null },
-            { listFrozenNotifiedAt: null },
-            { groceriesReminderAt: null },
+            // The client shops: their list is announced however far away.
+            { shoppingByClient: true, listReminderClientAt: null },
+            {
+              shoppingByClient: false,
+              // From the first reminder's window to the start of the prestation.
+              startsAt: { lte: new Date(now.getTime() + CHEF_SEND_DAYS * DAY_MS) },
+              OR: [
+                { listReminderChefAt: null },
+                { listReminderClientAt: null },
+                { listFrozenNotifiedAt: null },
+                { groceriesReminderAt: null },
+              ],
+            },
           ],
         },
         select: {
           id: true,
           startsAt: true,
+          shoppingByClient: true,
           clientId: true,
           groceriesValidatedAt: true,
           listReminderChefAt: true,
@@ -94,7 +103,6 @@ export class ShoppingRemindersCron {
           {
             ...booking,
             active: true,
-            shoppingByClient: false,
             hasMeals: true,
             list: booking.shoppingList,
           },

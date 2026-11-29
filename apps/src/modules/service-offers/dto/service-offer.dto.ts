@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import {
   IsBoolean,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Length,
@@ -89,6 +90,65 @@ export class CreateServiceOfferDto {
   mealsIncluded!: number;
 
   @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 20,
+    nullable: true,
+    description:
+      'Adults the price covers. Null or omitted: the platform’s rule ' +
+      '(`GET /pricing-rules` → `supplements`).',
+    example: 2,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(20)
+  includedPersons?: number | null;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: 100_000,
+    nullable: true,
+    description:
+      'One more adult, in cents; 0 is free. They bring their own portions. Null or ' +
+      'omitted: the platform’s rule.',
+    example: 1800,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100_000)
+  extraPersonCents?: number | null;
+
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: 50,
+    nullable: true,
+    description:
+      'Portions of each dish the price covers. Null or omitted: any number, free ' +
+      '(they only size the shopping list).',
+    example: 4,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  includedPortions?: number | null;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: 100_000,
+    nullable: true,
+    description:
+      'One more portion of one dish, in cents; 0 is free. Needs `includedPortions`.',
+    example: 300,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100_000)
+  extraPortionCents?: number | null;
+
+  @ApiPropertyOptional({
     default: true,
     description: 'Offered to clients. Turn off instead of deleting a booked offer.',
   })
@@ -128,6 +188,32 @@ export class OfferPriceQueryDto {
   @Min(0)
   @Max(20)
   extraMeals?: number;
+
+  @ApiPropertyOptional({
+    minimum: 0.5,
+    maximum: 50,
+    description: 'Portions of each dish. Omitted: those the offer covers.',
+    example: 4,
+  })
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 1 })
+  @Min(0.5)
+  @Max(50)
+  portions?: number;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: 20,
+    description:
+      'Dishes chosen: the extra portions are charged on each. Omitted: the dishes the ' +
+      'offer includes.',
+    example: 3,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(20)
+  meals?: number;
 
   @ApiPropertyOptional({
     default: false,

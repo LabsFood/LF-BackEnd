@@ -64,6 +64,7 @@ const row = (overrides: Record<string, unknown> = {}) => ({
   extraMeals: 0,
   extraPersonsCents: 0,
   extraMealsCents: 0,
+  extraPortionsCents: 0,
   shoppingFeeCents: 0,
   amountTtc: 20_000,
   amountAfterTax: 10_000,
@@ -366,6 +367,120 @@ describe('BookingsService', () => {
         amountTtc: 23_100,
         amountAfterTax: 11_550,
       });
+    });
+
+    describe('people and portions set by the batch cooker (decision of 29/11)', () => {
+      const SAFE = (id: string) => ({
+        id,
+        allergens: [],
+        allergensNone: true,
+        allergensVerifiedAt: START,
+      });
+      const book = (over: Record<string, unknown>) =>
+        service.create('client', 'clerk_1', { ...dto, ...over } as never);
+      const written = () => prisma.booking.create.mock.calls[0][0].data;
+
+      beforeEach(() => {
+        prisma.serviceOffer.findFirst.mockResolvedValue({
+          ...OFFER,
+          includedPersons: 2,
+          extraPersonCents: 1_800,
+          includedPortions: 4,
+          extraPortionCents: 300,
+        });
+        prisma.meal.count.mockResolvedValue(2);
+        prisma.meal.findMany.mockResolvedValue([SAFE('meal-1'), SAFE('meal-2')]);
+      });
+
+      it('charges the offer’s own prices, not the platform’s', async () => {
+        await book({
+          persons: 3,
+          meals: [
+            { mealId: 'meal-1', portions: 7 },
+            { mealId: 'meal-2', portions: 6 },
+          ],
+        });
+
+        expect(written()).toMatchObject({
+          extraPersonsCents: 1_800,
+          extraPortionsCents: 300,
+          amountTtc: 22_100,
+          amountAfterTax: 11_050,
+        });
+      });
+
+      it('gives a dish without portions those the offer covers, never an extra', async () => {
+        prisma.clientProfile.findUnique.mockResolvedValue({
+          ...DECLARED,
+          householdAdults: 6,
+          householdKids: 0,
+        });
+
+        await book({ persons: 3, meals: [{ mealId: 'meal-1' }, { mealId: 'meal-2' }] });
+
+        expect(written()).toMatchObject({
+          extraPortionsCents: 0,
+          bookingMeals: {
+            create: [
+              { mealId: 'meal-1', portions: 6 },
+              { mealId: 'meal-2', portions: 6 },
+            ],
+          },
+        });
+      });
+
+      it('reprices when the portions, or the people who bring some, change', async () => {
+        const bookedLine = {
+          mealId: 'meal-1',
+          portions: 4,
+          allergyAckAt: null,
+          allergensSnapshot: [],
+          meal: { ...SAFE('meal-1'), name: 'Curry' },
+        };
+        const booked = row({
+          persons: 2,
+          serviceOffer: {
+            ...row().serviceOffer,
+            includedPersons: 2,
+            extraPersonCents: 1_800,
+            includedPortions: 4,
+            extraPortionCents: 300,
+          },
+          bookingMeals: [bookedLine],
+        });
+        prisma.booking.findFirst.mockResolvedValue(booked);
+        prisma.meal.count.mockResolvedValue(1);
+        prisma.meal.findMany.mockResolvedValue([SAFE('meal-1')]);
+
+        await service.update('client', 'clerk_1', 'booking-1', {
+          meals: [{ mealId: 'meal-1', portions: 10 }],
+        });
+        expect(prisma.booking.update.mock.calls[0][0].data).toMatchObject({
+          extraPortionsCents: 1_800, // 6 × 3 €
+          extraPersonsCents: 0,
+          amountTtc: 21_800,
+        });
+
+        // 8 portions were 4 too many for 2 people; they are 2 too many for 3.
+        prisma.booking.findFirst.mockResolvedValue({
+          ...booked,
+          bookingMeals: [{ ...bookedLine, portions: 8 }],
+          extraPortionsCents: 1_200,
+          amountTtc: 21_200,
+          amountAfterTax: 10_600,
+        });
+        await service.update('client', 'clerk_1', 'booking-1', { persons: 3 });
+        expect(prisma.booking.update.mock.calls[1][0].data).toMatchObject({
+          extraPersonsCents: 1_800,
+          extraPortionsCents: 600,
+          amountTtc: 22_400,
+        });
+      });
+    });
+
+    it('leaves the shopping to the client on an offer without it, whatever is sent', async () => {
+      await service.create('client', 'clerk_1', { ...dto, shoppingByClient: false });
+      expect(prisma.booking.create.mock.calls[0][0].data.shoppingByClient).toBe(true);
     });
 
     it('charges no shopping fee when the client does the shopping', async () => {
@@ -775,6 +890,14 @@ describe('BookingsService', () => {
       });
     });
 
+    it('never hands the shopping to the batch cooker on an offer without it', async () => {
+      prisma.booking.findFirst.mockResolvedValue(row({ shoppingByClient: true }));
+
+      await service.update('client', 'clerk_1', 'booking-1', { shoppingByClient: false });
+
+      expect(prisma.booking.update.mock.calls[0][0].data.shoppingByClient).toBe(true);
+    });
+
     it('cancels an unpaid booking', async () => {
       await service.update('client', 'clerk_1', 'booking-1', { status: 'cancelled' });
 
@@ -914,6 +1037,29 @@ describe('BookingsService', () => {
 
       expect(lists.refreshAfterMenuChange).toHaveBeenCalled();
       expect(notifications.notify).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('the shopping step', () => {
+    it('is refused to the batch cooker when the client does the shopping', async () => {
+      prisma.booking.findFirst.mockResolvedValue(
+        row({ status: 'confirmed', shoppingByClient: true }),
+      );
+
+      await expect(
+        service.update('chef', 'clerk_1', 'booking-1', { status: 'shopping' }),
+      ).rejects.toMatchObject({ response: { code: 'SHOPPING_BY_CLIENT' } });
+      expect(prisma.booking.update).not.toHaveBeenCalled();
+    });
+
+    it('stays open when the batch cooker shops', async () => {
+      prisma.booking.findFirst.mockResolvedValue(row({ status: 'confirmed' }));
+
+      await service.update('chef', 'clerk_1', 'booking-1', { status: 'shopping' });
+
+      expect(prisma.booking.update.mock.calls[0][0].data).toMatchObject({
+        status: 'shopping',
+      });
     });
   });
 
@@ -1111,6 +1257,139 @@ describe('BookingsService', () => {
           code: 'ALLERGEN_CONFLICT',
           conflicts: [{ mealId: 'meal-1', allergens: ['peanuts'] }],
         },
+      });
+    });
+
+    describe('a dish the client books knowingly (decision of 29/11)', () => {
+      beforeEach(() =>
+        prisma.clientProfile.findUnique.mockResolvedValue({
+          ...DECLARED,
+          allergiesDeclaredAt: new Date('2026-11-01T10:00:00.000Z'),
+        }),
+      );
+      const created = () => prisma.booking.create.mock.calls[0][0].data.bookingMeals;
+      const book = (over: Record<string, unknown>, role = 'client') =>
+        service.create(role as 'client', 'clerk_1', {
+          ...withMeals,
+          meals: [{ mealId: 'meal-1', portions: 2 }],
+          ...over,
+        } as never);
+
+      it('is booked, with the date kept on that dish as proof and audited', async () => {
+        prisma.meal.findMany.mockResolvedValue([dish('meal-1', ['peanuts'])]);
+
+        await book({ acknowledgedMealIds: ['meal-1'] });
+
+        expect(created()).toEqual({
+          create: [{ mealId: 'meal-1', portions: 2, allergyAckAt: new Date() }],
+        });
+        expect(audit.record).toHaveBeenCalledWith(
+          expect.objectContaining({
+            actorType: 'client',
+            action: 'booking.allergy_acknowledged',
+            subjectId: 'booking-1',
+          }),
+        );
+        // Health data: neither the allergen nor the dish is in the audit.
+        expect(JSON.stringify(audit.record.mock.calls)).not.toMatch(/peanuts|meal-1/);
+      });
+
+      it('is booked when its allergens are not verified either', async () => {
+        prisma.meal.findMany.mockResolvedValue([
+          { ...dish('meal-1', []), allergensVerifiedAt: null },
+        ]);
+
+        await book({ acknowledgedMealIds: ['meal-1'] });
+
+        expect(created().create[0].allergyAckAt).toEqual(new Date());
+      });
+
+      it('keeps no date on a dish that raised no alert', async () => {
+        prisma.meal.findMany.mockResolvedValue([dish('meal-1', ['milk'])]);
+
+        await book({ acknowledgedMealIds: ['meal-1'] });
+
+        expect(created()).toEqual({ create: [{ mealId: 'meal-1', portions: 2 }] });
+        expect(audit.record).not.toHaveBeenCalled();
+      });
+
+      it('must be named: another dish ticked changes nothing', async () => {
+        prisma.meal.findMany.mockResolvedValue([dish('meal-1', ['peanuts'])]);
+
+        await expect(book({ acknowledgedMealIds: ['meal-9'] })).rejects.toMatchObject({
+          response: { code: 'ALLERGEN_CONFLICT' },
+        });
+        expect(prisma.booking.create).not.toHaveBeenCalled();
+      });
+
+      it('cannot be accepted by a batch cooker or an admin for the client', async () => {
+        prisma.meal.findMany.mockResolvedValue([dish('meal-1', ['peanuts'])]);
+        prisma.conversation.count.mockResolvedValue(1);
+
+        for (const role of ['chef', 'admin']) {
+          await expect(
+            book({ acknowledgedMealIds: ['meal-1'], clientId: 'client-1' }, role),
+          ).rejects.toMatchObject({ response: { code: 'ALLERGEN_CONFLICT' } });
+        }
+      });
+
+      it('stays accepted when the client changes the rest of the menu', async () => {
+        const at = new Date('2030-03-05T10:00:00.000Z');
+        prisma.meal.count.mockResolvedValue(2);
+        prisma.booking.findFirst.mockResolvedValue(
+          row({
+            startsAt: START,
+            bookingMeals: [
+              {
+                ...line('meal-1', ['peanuts']),
+                allergyAckAt: at,
+                allergensSnapshot: ['peanuts'],
+              },
+            ],
+          }),
+        );
+        prisma.meal.findMany.mockResolvedValue([
+          dish('meal-1', ['peanuts']),
+          dish('meal-2', ['milk']),
+        ]);
+
+        await service.update('client', 'clerk_1', 'booking-1', {
+          meals: [
+            { mealId: 'meal-1', portions: 2 },
+            { mealId: 'meal-2', portions: 2 },
+          ],
+        });
+
+        expect(prisma.bookingMeal.createMany).toHaveBeenCalledWith({
+          data: [
+            { bookingId: 'booking-1', mealId: 'meal-1', portions: 2, allergyAckAt: at },
+            { bookingId: 'booking-1', mealId: 'meal-2', portions: 2 },
+          ],
+        });
+      });
+
+      it('is accepted on a change of menu too, never written on the booking itself', async () => {
+        prisma.booking.findFirst.mockResolvedValue(row());
+        prisma.meal.findMany.mockResolvedValue([dish('meal-1', ['peanuts'])]);
+
+        await service.update('client', 'clerk_1', 'booking-1', {
+          meals: [{ mealId: 'meal-1', portions: 2 }],
+          acknowledgedMealIds: ['meal-1'],
+        });
+
+        expect(prisma.bookingMeal.createMany).toHaveBeenCalledWith({
+          data: [
+            {
+              bookingId: 'booking-1',
+              mealId: 'meal-1',
+              portions: 2,
+              allergyAckAt: new Date(),
+            },
+          ],
+        });
+        expect(prisma.booking.update.mock.calls[0][0].data).not.toHaveProperty(
+          'acknowledgedMealIds',
+        );
       });
     });
 

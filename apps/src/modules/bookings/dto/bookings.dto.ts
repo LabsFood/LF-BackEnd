@@ -230,6 +230,23 @@ export class NewBookingDto {
   meals?: BookingMealDto[];
 
   @ApiPropertyOptional({
+    type: [String],
+    format: 'uuid',
+    description:
+      'The dishes the client books knowingly: each one `ALLERGEN_CONFLICT` or ' +
+      '`ALLERGENS_UNVERIFIED` named (`conflicts`, `mealIds`), with the box « J’ai ' +
+      'compris, je réserve quand même » ticked under them. Without it those refusals ' +
+      'stand. The date is kept on the dish. Ignored when a batch cooker or an admin ' +
+      'books: only the client can accept it.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ArrayUnique()
+  @IsUUID(undefined, { each: true })
+  acknowledgedMealIds?: string[];
+
+  @ApiPropertyOptional({
     type: ContractConsentsDto,
     description:
       'The client’s boxes, sent with the « Commander avec obligation de paiement » ' +

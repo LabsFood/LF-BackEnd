@@ -18,7 +18,11 @@ import {
 } from '../shopping-lists/domain/shopping-list.rules';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import { UsersService } from '../users/users.service';
-import { CLIENT_ALLERGY_SELECT, menuRefusal } from '../allergies/domain/allergies.rules';
+import {
+  bookedDish,
+  CLIENT_ALLERGY_SELECT,
+  menuRefusal,
+} from '../allergies/domain/allergies.rules';
 import {
   eatBeforeOpen,
   eatBeforeRefusal,
@@ -457,13 +461,18 @@ export class MissionsService {
   /**
    * §7's shopping list, for the chef, the admins and the booking's client. The
    * client reads the version sent last (nothing before the first send); the chef
-   * and admins the list as it is now, with what changed since.
+   * and admins the list as it is now, with what changed since. A client who does the
+   * shopping reads the list as it is too: nothing is ever sent to them.
    */
   async shoppingList(clerkUserId: string, bookingId: string) {
     const { booking, role } = await this.access(clerkUserId, bookingId);
+    const forClient = role === 'client';
     return this.withMission(
       booking,
-      await this.lists.view(bookingId, { forClient: role === 'client' }),
+      await this.lists.view(bookingId, {
+        forClient,
+        ...(forClient && booking.shoppingByClient && { clientShops: true }),
+      }),
     );
   }
 
@@ -632,12 +641,26 @@ export class MissionsService {
   /** The chef's corrections: they survive every recalculation. */
   async correctShoppingList(clerkUserId: string, bookingId: string, lines: Line[]) {
     const { booking } = await this.asChef(clerkUserId, bookingId);
-    return this.withMission(booking, await this.lists.correct(bookingId, lines));
+    const list = await this.lists.correct(bookingId, lines);
+    await this.pushOwnList(booking);
+    return this.withMission(booking, list);
   }
 
   async resetShoppingList(clerkUserId: string, bookingId: string) {
     const { booking } = await this.asChef(clerkUserId, bookingId);
-    return this.withMission(booking, await this.lists.reset(bookingId));
+    const list = await this.lists.reset(bookingId);
+    await this.pushOwnList(booking);
+    return this.withMission(booking, list);
+  }
+
+  /** A client who does the shopping reads the list live: an open page follows it. */
+  private async pushOwnList(booking: {
+    id: string;
+    clientId: string;
+    shoppingByClient: boolean;
+  }) {
+    if (!booking.shoppingByClient) return;
+    await this.lists.announce(booking.id, [booking.clientId]);
   }
 
   /**
@@ -724,7 +747,7 @@ export class MissionsService {
     ]);
     const refusal = menuRefusal(
       client,
-      booking.bookingMeals.map((bm) => bm.meal),
+      booking.bookingMeals.map(bookedDish),
       quote?.allergies ?? [],
     );
     if (refusal) throw refusal;
