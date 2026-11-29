@@ -202,6 +202,12 @@ export class PublicVitrineController {
           shoppingIncluded: true,
           shoppingFeeCents: 1500,
           mealsIncluded: 3,
+          supplements: {
+            includedPersons: 2,
+            extraPersonCents: 1800,
+            includedPortions: 4,
+            extraPortionCents: 300,
+          },
           clientPriceCents: 19500,
           afterTaxCreditCents: 9750,
         },

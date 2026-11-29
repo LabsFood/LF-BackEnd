@@ -78,6 +78,9 @@ import {
 } from './domain/booking-request.rules';
 import {
   bookingAmounts,
+  coveredPortions,
+  OFFER_SUPPLEMENTS_SELECT,
+  offerRules,
   reprice,
   shoppingFee,
   supplementRulesInForce,
@@ -279,6 +282,7 @@ export class BookingsService {
         shoppingIncluded: true,
         shoppingFeeCents: true,
         mealsIncluded: true,
+        ...OFFER_SUPPLEMENTS_SELECT,
         chefProfile: { select: { userId: true } },
       },
     });
@@ -317,6 +321,7 @@ export class BookingsService {
       throw invalid('This formule is not offered.', 'FORMULE_UNAVAILABLE');
     }
     assertMealCount(offer.mealsIncluded, dto.meals?.length ?? 0, dto.extraMeals ?? 0);
+    const rules = offerRules(offer, await supplementRulesInForce(this.prisma));
     let portions = DEFAULT_PORTIONS;
     let acks = new Map<string, Date>();
     if (dto.meals?.length) {
@@ -327,7 +332,9 @@ export class BookingsService {
         [],
         { fresh: caller.role === 'client' ? dto.acknowledgedMealIds : undefined, now },
       );
-      portions = await this.householdPortions(clientId, dto.meals);
+      portions =
+        coveredPortions(dto.persons, rules) ??
+        (await this.householdPortions(clientId, dto.meals));
     }
     await this.geo.assertCommune(dto.addressPostalCode, dto.addressCity, 'addressCity');
     await this.geo.checkStreet(dto.addressLine, dto.addressPostalCode, 'addressLine');
@@ -372,11 +379,12 @@ export class BookingsService {
       supplementsFor(
         {
           persons: dto.persons,
+          portions: (dto.meals ?? []).map((meal) => meal.portions ?? portions),
           extraMeals: dto.extraMeals ?? 0,
           shoppingFeeCents: shoppingFee(offer, dto.shoppingByClient ?? false),
           formule: Boolean(formule),
         },
-        await supplementRulesInForce(this.prisma),
+        rules,
       ),
       formule?.priceAfterTax,
     );
@@ -430,6 +438,7 @@ export class BookingsService {
       amountTtc: amounts.amountTtc,
       extraPersonsCents: amounts.extraPersonsCents,
       extraMealsCents: amounts.extraMealsCents,
+      extraPortionsCents: amounts.extraPortionsCents,
       shoppingFeeCents: amounts.shoppingFeeCents,
       ms: Date.now() - now.getTime(),
     });
@@ -473,11 +482,17 @@ export class BookingsService {
             shoppingIncluded: true,
             shoppingFeeCents: true,
             mealsIncluded: true,
+            ...OFFER_SUPPLEMENTS_SELECT,
           },
         },
         quote: { select: { allergies: true } },
         bookingMeals: {
-          select: { mealId: true, allergyAckAt: true, allergensSnapshot: true },
+          select: {
+            mealId: true,
+            portions: true,
+            allergyAckAt: true,
+            allergensSnapshot: true,
+          },
         },
       },
     });
@@ -539,6 +554,11 @@ export class BookingsService {
       }
       when = schedule(startsAt, endsAt);
     }
+    const persons = fields.persons !== undefined ? fields.persons : booking.persons;
+    const rules = offerRules(
+      booking.serviceOffer,
+      await supplementRulesInForce(this.prisma),
+    );
     let portions = DEFAULT_PORTIONS;
     let acks = new Map<string, Date>();
     if (meals?.length) {
@@ -553,22 +573,26 @@ export class BookingsService {
           now,
         },
       );
-      portions = await this.householdPortions(booking.clientId, meals);
+      portions =
+        coveredPortions(persons, rules) ??
+        (await this.householdPortions(booking.clientId, meals));
     }
     // Each supplement follows only what changed: the base price, and any line the
     // client did not touch, stay as booked.
     const shoppingSwitched =
       fields.shoppingByClient !== undefined &&
       fields.shoppingByClient !== booking.shoppingByClient;
-    const persons = fields.persons !== undefined ? fields.persons : booking.persons;
     const personsChanged = persons !== booking.persons;
     let repriced: ReturnType<typeof reprice> | undefined;
     const extraMeals = fields.extraMeals ?? booking.extraMeals;
     const extraMealsChanged = extraMeals !== booking.extraMeals;
-    if (shoppingSwitched || personsChanged || extraMealsChanged) {
+    if (shoppingSwitched || personsChanged || extraMealsChanged || meals !== undefined) {
       const next = supplementsFor(
         {
           persons,
+          portions: meals
+            ? meals.map((meal) => meal.portions ?? portions)
+            : booking.bookingMeals.map((line) => line.portions),
           extraMeals,
           shoppingFeeCents: shoppingFee(
             booking.serviceOffer,
@@ -576,7 +600,7 @@ export class BookingsService {
           ),
           formule: Boolean(booking.formuleId),
         },
-        await supplementRulesInForce(this.prisma),
+        rules,
       );
       repriced = reprice(booking, {
         extraPersonsCents: personsChanged
@@ -585,6 +609,11 @@ export class BookingsService {
         extraMealsCents: extraMealsChanged
           ? next.extraMealsCents
           : booking.extraMealsCents,
+        // The people bring portions with them, so either change moves this line.
+        extraPortionsCents:
+          personsChanged || meals !== undefined
+            ? next.extraPortionsCents
+            : booking.extraPortionsCents,
         shoppingFeeCents: shoppingSwitched
           ? next.shoppingFeeCents
           : booking.shoppingFeeCents,
@@ -616,6 +645,7 @@ export class BookingsService {
             ...(repriced && {
               extraPersonsCents: repriced.extraPersonsCents,
               extraMealsCents: repriced.extraMealsCents,
+              extraPortionsCents: repriced.extraPortionsCents,
               shoppingFeeCents: repriced.shoppingFeeCents,
               amountTtc: fields.amountTtc ?? repriced.amountTtc,
               amountAfterTax: fields.amountAfterTax ?? repriced.amountAfterTax,

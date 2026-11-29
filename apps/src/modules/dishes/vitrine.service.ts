@@ -13,6 +13,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AvailabilityService } from '../calendar/availability.service';
 import { METROPOLITAN_REGIONS } from '../chef-onboarding/domain/chef-onboarding.rules';
 import { cesuAccepted } from '../payments/chef-cesu-info';
+import {
+  OFFER_SUPPLEMENTS_SELECT,
+  offerRules,
+  shownSupplements,
+  supplementRulesInForce,
+} from '../bookings/domain/pricing';
 import { afterTaxCredit } from '../quotes/domain/quote.rules';
 import { MENU_DISHES, MenuWithDishes } from './chef-content.service';
 import { toPublicDish } from './dishes.views';
@@ -246,6 +252,7 @@ export class VitrineService {
   async chef(id: string) {
     const chef = await this.listedChef(id);
     const week = weekOf(parisDay(new Date()));
+    const platform = await supplementRulesInForce(this.prisma);
     const [extras, dishes, menus, slotsLeft, serviceOffers, legal] = await Promise.all([
       this.cardExtras([chef.id]),
       this.prisma.meal.findMany({
@@ -274,6 +281,7 @@ export class VitrineService {
           shoppingIncluded: true,
           shoppingFeeCents: true,
           mealsIncluded: true,
+          ...OFFER_SUPPLEMENTS_SELECT,
         },
       }),
       this.prisma.chefProfile.findUnique({
@@ -307,8 +315,22 @@ export class VitrineService {
       // shopping fee comes with the offer, and the tax credit covers both.
       serviceOffers: serviceOffers.map((offer) => {
         const clientPriceCents = offerClientCents(offer);
+        const {
+          includedPersons,
+          extraPersonCents,
+          includedPortions,
+          extraPortionCents,
+          ...shown
+        } = offer;
         return {
-          ...offer,
+          ...shown,
+          // What applies, the batch cooker's own or the platform's: never to be merged.
+          supplements: shownSupplements(
+            offerRules(
+              { includedPersons, extraPersonCents, includedPortions, extraPortionCents },
+              platform,
+            ),
+          ),
           clientPriceCents,
           afterTaxCreditCents: afterTaxCredit(clientPriceCents),
         };

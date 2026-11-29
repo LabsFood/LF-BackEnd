@@ -19,6 +19,7 @@ export const BOOKING_ITEM_EXAMPLE = {
   extraMeals: 0,
   extraPersonsCents: 1500,
   extraMealsCents: 0,
+  extraPortionsCents: 0,
   shoppingFeeCents: 1500,
   amountTtc: 27000,
   amountAfterTax: 13500,

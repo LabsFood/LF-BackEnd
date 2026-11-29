@@ -12,6 +12,7 @@ const BOOKING: InvoiceBookingFacts = {
   shoppingFeeCents: 1_500,
   extraPersonsCents: 2_000,
   extraMealsCents: 3_000,
+  extraPortionsCents: 0,
 };
 
 const sum = (lines: { amountCents: number }[]) =>
@@ -76,6 +77,17 @@ describe('invoiceLines', () => {
       { label: 'Adultes supplémentaires', amountCents: 2_000 },
       { label: 'Plats supplémentaires', amountCents: 3_000 },
     ]);
+    expect(sum(lines)).toBe(20_000);
+  });
+
+  it('shows the extra portions apart', () => {
+    const lines = invoiceLines({ ...BOOKING, extraPortionsCents: 900 }, 20_000);
+
+    expect(lines[0].amountCents).toBe(12_600);
+    expect(lines.at(-1)).toEqual({
+      label: 'Portions supplémentaires',
+      amountCents: 900,
+    });
     expect(sum(lines)).toBe(20_000);
   });
 

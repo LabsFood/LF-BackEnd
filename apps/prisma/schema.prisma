@@ -153,6 +153,14 @@ model ServiceOffer {
   /// exactly that many and buys no extra dish. Null on the offers made before 19/11,
   /// which take any count. 1 to 20, checked in the database.
   mealsIncluded    Int?        @map("meals_included")
+  /// The adults the price covers and what one more costs (decision of 29/11). Null: the
+  /// platform's rule (`booking_supplements`). 1 to 20, and 0 to 1 000 €, checked.
+  includedPersons   Int?       @map("included_persons")
+  extraPersonCents  Int?       @map("extra_person_cents")
+  /// Portions of each dish the price covers, and what one more costs on one dish. Null:
+  /// portions are free, they only size the shopping list. 1 to 50, and 0 to 1 000 €.
+  includedPortions  Int?       @map("included_portions")
+  extraPortionCents Int?       @map("extra_portion_cents")
   createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookings         Booking[]
@@ -203,6 +211,8 @@ model Booking {
   /// already counted in `amountTtc`. Always 0 on a formule, which is a package.
   extraPersonsCents         Int                     @default(0) @map("extra_persons_cents")
   extraMealsCents           Int                     @default(0) @map("extra_meals_cents")
+  /// Portions beyond those the offer covers, dish by dish (decision of 29/11).
+  extraPortionsCents        Int                     @default(0) @map("extra_portions_cents")
   addressLine               String?                 @map("address_line") @db.VarChar(255)
   /// The city, apart, so the agenda can show it without the street.
   addressCity               String?                 @map("address_city") @db.VarChar(120)

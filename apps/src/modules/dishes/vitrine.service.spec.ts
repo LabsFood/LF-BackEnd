@@ -45,6 +45,8 @@ function vitrine(data: {
     menu: { findMany: jest.fn(async () => []) },
     chefDocument: { findMany: jest.fn(async () => data.documents ?? []) },
     booking: { groupBy: jest.fn(async () => []) },
+    // No rule saved: the platform's default supplements.
+    platformSetting: { findUnique: jest.fn(async () => null) },
     serviceOffer: {
       findMany: jest.fn(
         async () =>
@@ -409,6 +411,10 @@ describe('VitrineService', () => {
           priceCents: 5000,
           shoppingIncluded: true,
           shoppingFeeCents: 1500,
+          includedPersons: 2,
+          extraPersonCents: 1800,
+          includedPortions: null,
+          extraPortionCents: null,
         },
       ],
     });
@@ -416,6 +422,13 @@ describe('VitrineService', () => {
     const { serviceOffers } = await service.chef('a');
 
     expect(serviceOffers[0]).toMatchObject({
+      // What is included and what one more costs, read before booking.
+      supplements: {
+        includedPersons: 2,
+        extraPersonCents: 1800,
+        includedPortions: null,
+        extraPortionCents: 0,
+      },
       description: 'Un plat, courses faites.',
       clientPriceCents: 6500,
       afterTaxCreditCents: 3250,

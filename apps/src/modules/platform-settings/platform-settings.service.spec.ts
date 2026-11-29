@@ -241,6 +241,12 @@ describe('PlatformSettingsService', () => {
         instantPayoutFeeMinCents: 50,
         updatedAt: null,
       });
+      // The offer form starts from the supplements in force (decision of 29/11).
+      expect((await service.pricingRules()).supplements).toEqual({
+        includedPersons: 3,
+        extraPersonCents: 1_500,
+        extraMealCents: 800,
+      });
       expect((await service.pricingRules()).groceries).toEqual({
         budgetMaxCents: 10_000,
         recommendedShoppingFeeMinCents: 1_500,

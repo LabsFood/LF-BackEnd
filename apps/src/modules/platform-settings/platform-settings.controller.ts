@@ -395,11 +395,16 @@ export class PlatformSettingsController {
       'The client price is `net × 10000 / (10000 − commissionBps)`, and what the ' +
       'client bears after the credit is `clientPrice × (10000 − taxCreditBps) / 10000`. ' +
       'A preview only: the amounts that count are the ones the API returns on the ' +
-      'offer.',
+      'offer. `supplements` is the platform’s rule for people and extra dishes, which ' +
+      'an offer follows until its batch cooker sets its own.',
   })
   @ApiOkResponse({
     description: 'The rates.',
-    example: { commissionBps: 1500, taxCreditBps: 5000 },
+    example: {
+      commissionBps: 1500,
+      taxCreditBps: 5000,
+      supplements: { includedPersons: 3, extraPersonCents: 1500, extraMealCents: 800 },
+    },
   })
   @ApiClerkAuthResponses()
   pricingRules() {

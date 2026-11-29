@@ -161,6 +161,8 @@ export function toBookingListItem(
     extraMeals: booking.extraMeals,
     extraPersonsCents: booking.extraPersonsCents,
     extraMealsCents: booking.extraMealsCents,
+    /** Portions beyond those the offer covers, all dishes together. */
+    extraPortionsCents: booking.extraPortionsCents,
     shoppingFeeCents: booking.shoppingFeeCents,
     /** Recettes lot 4: « Courses faites », and the receipt total the chef may have typed. */
     groceriesValidatedAt: booking.groceriesValidatedAt,

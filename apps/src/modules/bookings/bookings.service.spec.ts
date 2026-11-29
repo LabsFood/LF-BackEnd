@@ -64,6 +64,7 @@ const row = (overrides: Record<string, unknown> = {}) => ({
   extraMeals: 0,
   extraPersonsCents: 0,
   extraMealsCents: 0,
+  extraPortionsCents: 0,
   shoppingFeeCents: 0,
   amountTtc: 20_000,
   amountAfterTax: 10_000,
@@ -365,6 +366,115 @@ describe('BookingsService', () => {
         extraMealsCents: 1_600,
         amountTtc: 23_100,
         amountAfterTax: 11_550,
+      });
+    });
+
+    describe('people and portions set by the batch cooker (decision of 29/11)', () => {
+      const SAFE = (id: string) => ({
+        id,
+        allergens: [],
+        allergensNone: true,
+        allergensVerifiedAt: START,
+      });
+      const book = (over: Record<string, unknown>) =>
+        service.create('client', 'clerk_1', { ...dto, ...over } as never);
+      const written = () => prisma.booking.create.mock.calls[0][0].data;
+
+      beforeEach(() => {
+        prisma.serviceOffer.findFirst.mockResolvedValue({
+          ...OFFER,
+          includedPersons: 2,
+          extraPersonCents: 1_800,
+          includedPortions: 4,
+          extraPortionCents: 300,
+        });
+        prisma.meal.count.mockResolvedValue(2);
+        prisma.meal.findMany.mockResolvedValue([SAFE('meal-1'), SAFE('meal-2')]);
+      });
+
+      it('charges the offer’s own prices, not the platform’s', async () => {
+        await book({
+          persons: 3,
+          meals: [
+            { mealId: 'meal-1', portions: 7 },
+            { mealId: 'meal-2', portions: 6 },
+          ],
+        });
+
+        expect(written()).toMatchObject({
+          extraPersonsCents: 1_800,
+          extraPortionsCents: 300,
+          amountTtc: 22_100,
+          amountAfterTax: 11_050,
+        });
+      });
+
+      it('gives a dish without portions those the offer covers, never an extra', async () => {
+        prisma.clientProfile.findUnique.mockResolvedValue({
+          ...DECLARED,
+          householdAdults: 6,
+          householdKids: 0,
+        });
+
+        await book({ persons: 3, meals: [{ mealId: 'meal-1' }, { mealId: 'meal-2' }] });
+
+        expect(written()).toMatchObject({
+          extraPortionsCents: 0,
+          bookingMeals: {
+            create: [
+              { mealId: 'meal-1', portions: 6 },
+              { mealId: 'meal-2', portions: 6 },
+            ],
+          },
+        });
+      });
+
+      it('reprices when the portions, or the people who bring some, change', async () => {
+        const bookedLine = {
+          mealId: 'meal-1',
+          portions: 4,
+          allergyAckAt: null,
+          allergensSnapshot: [],
+          meal: { ...SAFE('meal-1'), name: 'Curry' },
+        };
+        const booked = row({
+          persons: 2,
+          serviceOffer: {
+            ...row().serviceOffer,
+            includedPersons: 2,
+            extraPersonCents: 1_800,
+            includedPortions: 4,
+            extraPortionCents: 300,
+          },
+          bookingMeals: [bookedLine],
+        });
+        prisma.booking.findFirst.mockResolvedValue(booked);
+        prisma.meal.count.mockResolvedValue(1);
+        prisma.meal.findMany.mockResolvedValue([SAFE('meal-1')]);
+
+        await service.update('client', 'clerk_1', 'booking-1', {
+          meals: [{ mealId: 'meal-1', portions: 10 }],
+        });
+        expect(prisma.booking.update.mock.calls[0][0].data).toMatchObject({
+          extraPortionsCents: 1_800, // 6 × 3 €
+          extraPersonsCents: 0,
+          amountTtc: 21_800,
+        });
+
+        // 8 portions were 4 too many for 2 people; they are 2 too many for 3.
+        prisma.booking.findFirst.mockResolvedValue({
+          ...booked,
+          bookingMeals: [{ ...bookedLine, portions: 8 }],
+          extraPortionsCents: 1_200,
+          amountTtc: 21_200,
+          amountAfterTax: 10_600,
+        });
+        await service.update('client', 'clerk_1', 'booking-1', { persons: 3 });
+        expect(prisma.booking.update.mock.calls[1][0].data).toMatchObject({
+          extraPersonsCents: 1_800,
+          extraPortionsCents: 600,
+          amountTtc: 22_400,
+        });
       });
     });
 
