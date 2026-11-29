@@ -4,6 +4,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import {
   allergyCheck,
   allergyLabels,
+  bookedDish,
   CLIENT_ALLERGY_SELECT,
   DISH_ALLERGEN_SELECT,
 } from '../allergies/domain/allergies.rules';
@@ -129,7 +130,7 @@ const unique = (values: string[]) => [...new Set(values)];
 const checkOf = (booking: ListRow) =>
   allergyCheck(
     booking.client.clientProfile,
-    booking.bookingMeals.map((line) => line.meal),
+    booking.bookingMeals.map(bookedDish),
     booking.quote?.allergies ?? [],
   );
 
@@ -183,6 +184,8 @@ export function toBookingListItem(
       /** Lot 3 (LF-0268): the allergens kept for this prestation; null until pinned. */
       allergensSnapshot: line.pinnedAt ? line.allergensSnapshot : null,
       pinnedAt: line.pinnedAt,
+      /** The client accepted the allergy alert of this dish, at that moment. */
+      allergyAckAt: line.allergyAckAt,
     })),
     client: {
       id: booking.client.id,
@@ -257,7 +260,10 @@ export function toBookingDetail(
       takenAt: photo.takenAt,
     })),
     reschedule: booking.reschedules[0] ? toRescheduleView(booking.reschedules[0]) : null,
-    /** Dishes holding one of the client's allergens: to replace (`…/meals/replace`). */
+    /**
+     * Dishes holding one of the client's allergens: to replace (`…/meals/replace`),
+     * unless the client booked them knowingly (`acknowledged`).
+     */
     allergyConflicts: checkOf(booking).allergyConflicts,
     // Read live: an allergy added after booking must still reach the cook.
     ...(audience !== 'client' && {

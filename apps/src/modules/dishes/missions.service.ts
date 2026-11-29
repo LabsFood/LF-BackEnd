@@ -18,7 +18,11 @@ import {
 } from '../shopping-lists/domain/shopping-list.rules';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import { UsersService } from '../users/users.service';
-import { CLIENT_ALLERGY_SELECT, menuRefusal } from '../allergies/domain/allergies.rules';
+import {
+  bookedDish,
+  CLIENT_ALLERGY_SELECT,
+  menuRefusal,
+} from '../allergies/domain/allergies.rules';
 import {
   eatBeforeOpen,
   eatBeforeRefusal,
@@ -743,7 +747,7 @@ export class MissionsService {
     ]);
     const refusal = menuRefusal(
       client,
-      booking.bookingMeals.map((bm) => bm.meal),
+      booking.bookingMeals.map(bookedDish),
       quote?.allergies ?? [],
     );
     if (refusal) throw refusal;

@@ -9,10 +9,11 @@ import {
 import { ALLERGENS } from '../../dishes/domain/dishes.rules';
 
 /**
- * Client allergies (Recettes lot 1): health data, so fail-closed. No menu is
- * validated until the client answered once, a list with consent or "none"; a dish
- * that cannot be checked is refused; "verified" is said only when nothing is left
- * for a person to check.
+ * Client allergies (Recettes lot 1): health data. No menu is validated until the
+ * client answered once, a list with consent or "none". A dish holding a declared
+ * allergen, or one that cannot be checked, raises an alert: refused until the client
+ * accepts it dish by dish (decision of 29/11: they may be booking for someone else).
+ * "Verified" is said only when nothing is left for a person to check.
  *
  * Only the 14 regulated allergens can be checked against a dish. Free text (the
  * client's "Autre", the quote request) counts when it names one of them exactly;
@@ -51,6 +52,8 @@ export interface DishAllergens {
   allergensNone: boolean;
   /** Recettes lot 2: null until the chef verifies, and again after an ingredient change. */
   allergensVerifiedAt: Date | null;
+  /** The client booked this dish knowingly: when, and the allergens it held then. */
+  ack?: { at: Date; allergens: string[] } | null;
 }
 
 export interface Conflict {
@@ -62,6 +65,7 @@ export type AllergyReason =
   | 'ALLERGIES_NOT_DECLARED'
   | 'ALLERGENS_UNVERIFIED'
   | 'ALLERGEN_CONFLICT'
+  | 'ALLERGEN_ACKNOWLEDGED'
   | 'CUSTOM_ALLERGIES';
 
 /** The columns these rules read, for a Prisma `select`. */
@@ -78,6 +82,18 @@ export const DISH_ALLERGEN_SELECT = {
   allergensNone: true,
   allergensVerifiedAt: true,
 } as const;
+
+/** A dish as a booking holds it: its allergens, and the alert the client accepted. */
+export const bookedDish = (line: {
+  meal: DishAllergens;
+  allergyAckAt: Date | null;
+  allergensSnapshot: string[];
+}): DishAllergens => ({
+  ...line.meal,
+  ack: line.allergyAckAt
+    ? { at: line.allergyAckAt, allergens: line.allergensSnapshot }
+    : null,
+});
 
 /** Withdrawing consent erases the allergies and asks the question again. */
 export const CONSENT_WITHDRAWN = {
@@ -148,6 +164,33 @@ export const conflicts = (codes: string[], dishes: DishAllergens[]): Conflict[] 
     }))
     .filter((c) => c.allergens.length > 0);
 
+/**
+ * Whether the client's « je réserve quand même » covers this dish. It answers what they
+ * were told: not an allergy declared since, nor an allergen the dish did not hold then.
+ */
+function acknowledged(
+  client: ClientAllergies | null,
+  dish: DishAllergens | undefined,
+  allergens: string[],
+): boolean {
+  const ack = dish?.ack;
+  if (!ack || !client?.allergiesDeclaredAt) return false;
+  return (
+    ack.at >= client.allergiesDeclaredAt &&
+    allergens.every((allergen) => ack.allergens.includes(allergen))
+  );
+}
+
+/** The dishes that raise an alert, accepted or not: in conflict, or not verified. */
+export function alertedDishes(
+  client: ClientAllergies,
+  dishes: DishAllergens[],
+  extra: string[] = [],
+): string[] {
+  const found = conflicts(checkable(client, extra).codes, dishes);
+  return unique([...unverifiedDishes(dishes), ...found.map((c) => c.mealId)]);
+}
+
 /** Why this menu cannot be validated, in the contract's order; null when it can. */
 export function menuRefusal(
   client: ClientAllergies | null,
@@ -155,9 +198,14 @@ export function menuRefusal(
   extra: string[] = [],
 ): HttpException | null {
   if (!client?.allergiesDeclaredAt) return allergiesNotDeclared();
-  const unverified = unverifiedDishes(dishes);
-  if (unverified.length) return allergensUnverified(unverified);
-  const found = conflicts(checkable(client, extra).codes, dishes);
+  const byId = new Map(dishes.map((dish) => [dish.id, dish]));
+  const unverified = unverifiedDishes(dishes).filter(
+    (id) => !acknowledged(client, byId.get(id), []),
+  );
+  const found = conflicts(checkable(client, extra).codes, dishes).filter(
+    (c) => !acknowledged(client, byId.get(c.mealId), c.allergens),
+  );
+  if (unverified.length) return allergensUnverified(unverified, found);
   return found.length ? allergenConflict(found) : null;
 }
 
@@ -171,8 +219,14 @@ export function allergyCheck(
   if (!client?.allergiesDeclaredAt) reasons.push('ALLERGIES_NOT_DECLARED');
   if (unverifiedDishes(dishes).length) reasons.push('ALLERGENS_UNVERIFIED');
   const { codes, text } = checkable(client ?? NOTHING, extra);
-  const found = conflicts(codes, dishes);
-  if (found.length) reasons.push('ALLERGEN_CONFLICT');
+  const byId = new Map(dishes.map((dish) => [dish.id, dish]));
+  const found = conflicts(codes, dishes).map((c) =>
+    acknowledged(client, byId.get(c.mealId), c.allergens)
+      ? { ...c, acknowledged: true as const }
+      : c,
+  );
+  if (found.some((c) => !('acknowledged' in c))) reasons.push('ALLERGEN_CONFLICT');
+  if (found.some((c) => 'acknowledged' in c)) reasons.push('ALLERGEN_ACKNOWLEDGED');
   if (text.length) reasons.push('CUSTOM_ALLERGIES');
   return {
     allergyCheck: reasons.length ? ('unverified' as const) : ('verified' as const),

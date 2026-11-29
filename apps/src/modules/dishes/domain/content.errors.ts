@@ -61,12 +61,19 @@ export const allergenConflict = (
     conflicts,
   });
 
-/** A chosen dish has no verified allergens, so it cannot be checked. */
-export const allergensUnverified = (mealIds: string[]): UnprocessableEntityException =>
+/**
+ * A chosen dish has no verified allergens, so it cannot be checked. The conflicts found
+ * meanwhile come along: the client reads one alert, not two in a row.
+ */
+export const allergensUnverified = (
+  mealIds: string[],
+  conflicts: { mealId: string; allergens: string[] }[] = [],
+): UnprocessableEntityException =>
   new UnprocessableEntityException({
     code: 'ALLERGENS_UNVERIFIED',
     message: 'A dish has no verified allergens.',
     mealIds,
+    ...(conflicts.length > 0 && { conflicts }),
   });
 
 /** Allergies listed without consent to the current text (missing, refused or outdated). */

@@ -595,6 +595,29 @@ describe('MissionsService (FLOW-02 §7, §8)', () => {
       expect(allergic.lists.pinRecipes).not.toHaveBeenCalled();
     });
 
+    it('lets through a dish the client booked knowingly (decision of 29/11)', async () => {
+      const row = booking();
+      const knowing = missions('chef', {
+        ...row,
+        bookingMeals: row.bookingMeals.map((line) => ({
+          ...line,
+          allergyAckAt: new Date('2026-11-02'),
+          allergensSnapshot: ['celery'],
+        })),
+      });
+      knowing.prisma.clientProfile.findUnique.mockResolvedValue({
+        allergies: ['celery'],
+        customAllergies: [],
+        allergiesNone: false,
+        allergiesDeclaredAt: new Date('2026-11-01'),
+        healthConsentAt: new Date('2026-11-01'),
+      });
+
+      await knowing.service.repin('clerk', 'b1');
+
+      expect(knowing.lists.pinRecipes).toHaveBeenCalled();
+    });
+
     it('is refused once the prestation has started', async () => {
       const started = missions(
         'chef',

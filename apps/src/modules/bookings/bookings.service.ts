@@ -23,6 +23,8 @@ import {
 import { GeoService } from '../../integrations/geo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  alertedDishes,
+  bookedDish,
   CLIENT_ALLERGY_SELECT,
   checkable,
   conflicts,
@@ -31,7 +33,10 @@ import {
 } from '../allergies/domain/allergies.rules';
 import { AvailabilityService } from '../calendar/availability.service';
 import { changedMeanwhile } from '../dishes/dishes.service';
-import { menuFrozen } from '../dishes/domain/content.errors';
+import {
+  menuFrozen,
+  shoppingByClient as shoppingIsTheClients,
+} from '../dishes/domain/content.errors';
 import { householdPortions } from '../dishes/domain/recipes.rules';
 
 /** A dish booked for a client without a household on file. */
@@ -313,12 +318,14 @@ export class BookingsService {
     }
     assertMealCount(offer.mealsIncluded, dto.meals?.length ?? 0, dto.extraMeals ?? 0);
     let portions = DEFAULT_PORTIONS;
+    let acks = new Map<string, Date>();
     if (dto.meals?.length) {
       await this.assertMeals(offer.chefProfileId, dto.meals);
-      await this.assertAllergies(
+      acks = await this.assertAllergies(
         clientId,
         dto.meals.map((meal) => meal.mealId),
         [],
+        { fresh: caller.role === 'client' ? dto.acknowledgedMealIds : undefined, now },
       );
       portions = await this.householdPortions(clientId, dto.meals);
     }
@@ -399,6 +406,7 @@ export class BookingsService {
                 create: dto.meals.map((meal) => ({
                   mealId: meal.mealId,
                   portions: meal.portions ?? portions,
+                  ...(acks.has(meal.mealId) && { allergyAckAt: acks.get(meal.mealId) }),
                 })),
               },
             }),
@@ -426,6 +434,7 @@ export class BookingsService {
       ms: Date.now() - now.getTime(),
     });
     if (consents.contractVersion) await this.recordConsents(caller.userId, id, consents);
+    if (acks.size) await this.recordAllergyAck(caller.userId, id);
     if (caller.role === 'admin') {
       await this.audit.record({
         actorType: 'admin',
@@ -467,13 +476,16 @@ export class BookingsService {
           },
         },
         quote: { select: { allergies: true } },
+        bookingMeals: {
+          select: { mealId: true, allergyAckAt: true, allergensSnapshot: true },
+        },
       },
     });
     if (!booking) throw notFound();
 
     const admin = caller.role === 'admin';
     const now = new Date();
-    const { status, meals, startsAt, ...fields } = dto;
+    const { status, meals, startsAt, acknowledgedMealIds, ...fields } = dto;
     const changesDetails =
       meals !== undefined ||
       startsAt !== undefined ||
@@ -528,12 +540,18 @@ export class BookingsService {
       when = schedule(startsAt, endsAt);
     }
     let portions = DEFAULT_PORTIONS;
+    let acks = new Map<string, Date>();
     if (meals?.length) {
       await this.assertMeals(booking.chefProfileId, meals);
-      await this.assertAllergies(
+      acks = await this.assertAllergies(
         booking.clientId,
         meals.map((meal) => meal.mealId),
         booking.quote?.allergies ?? [],
+        {
+          fresh: caller.role === 'client' ? acknowledgedMealIds : undefined,
+          kept: booking.bookingMeals,
+          now,
+        },
       );
       portions = await this.householdPortions(booking.clientId, meals);
     }
@@ -582,6 +600,7 @@ export class BookingsService {
               bookingId: id,
               mealId: meal.mealId,
               portions: meal.portions ?? portions,
+              ...(acks.has(meal.mealId) && { allergyAckAt: acks.get(meal.mealId) }),
             })),
           });
           // Recettes lot 3 (LF-0268): the new menu is pinned, version and allergens.
@@ -636,6 +655,7 @@ export class BookingsService {
     // Custom requests (15/11): the express dishes cooked here can now be kept or dropped.
     if (moving && status === 'delivered') await this.askExpressDecision(id);
     if (meals) await this.refreshList(id, booking);
+    if ([...acks.values()].includes(now)) await this.recordAllergyAck(caller.userId, id);
     if (admin) {
       await this.audit.record({
         actorType: 'admin',
@@ -1066,7 +1086,12 @@ export class BookingsService {
 
   private async assertMove(
     caller: Caller,
-    booking: { id: string; status: BookingStatus; startsAt: Date },
+    booking: {
+      id: string;
+      status: BookingStatus;
+      startsAt: Date;
+      shoppingByClient: boolean;
+    },
     to: BookingStatus,
     now: Date,
   ) {
@@ -1077,6 +1102,8 @@ export class BookingsService {
       });
     }
     if (caller.role === 'admin') return;
+    // Nothing to shop for: the step would tell the client their own shopping is under way.
+    if (to === 'shopping' && booking.shoppingByClient) throw shoppingIsTheClients();
 
     if (to === 'cancelled') {
       if (booking.status === 'confirmed' && booking.startsAt.getTime() <= now.getTime()) {
@@ -1129,12 +1156,27 @@ export class BookingsService {
   }
 
   /**
-   * Fail-closed (Recettes lot 1): no menu until the client declared their allergies,
-   * every dish declares its allergens, and none holds one of the client's. For every
-   * caller, admins included: it is the client's health, not a permission.
+   * Recettes lot 1: no menu until the client declared their allergies. A dish whose
+   * allergens are not verified, or that holds one of the client's, is refused until
+   * the client accepts it (`fresh`, decision of 29/11) or already did (`kept`). For
+   * every caller, admins included: it is the client's health, not a permission.
+   * Answers when each alerted dish was accepted.
    */
-  private async assertAllergies(clientId: string, mealIds: string[], extra: string[]) {
-    const [client, dishes] = await Promise.all([
+  private async assertAllergies(
+    clientId: string,
+    mealIds: string[],
+    extra: string[],
+    accepted: {
+      fresh?: string[];
+      kept?: {
+        mealId: string;
+        allergyAckAt: Date | null;
+        allergensSnapshot: string[];
+      }[];
+      now?: Date;
+    } = {},
+  ): Promise<Map<string, Date>> {
+    const [client, rows] = await Promise.all([
       this.prisma.clientProfile.findUnique({
         where: { userId: clientId },
         select: CLIENT_ALLERGY_SELECT,
@@ -1144,8 +1186,34 @@ export class BookingsService {
         select: DISH_ALLERGEN_SELECT,
       }),
     ]);
+    const now = accepted.now ?? new Date();
+    const kept = new Map(accepted.kept?.map((line) => [line.mealId, line]));
+    const dishes = rows.map((dish) => {
+      const line = kept.get(dish.id);
+      if (accepted.fresh?.includes(dish.id)) {
+        return { ...dish, ack: { at: now, allergens: dish.allergens } };
+      }
+      return line?.allergyAckAt ? bookedDish({ ...line, meal: dish }) : dish;
+    });
     const refusal = menuRefusal(client, dishes, extra);
     if (refusal) throw refusal;
+    const alerted = new Set(client ? alertedDishes(client, dishes, extra) : []);
+    return new Map(
+      dishes.flatMap((dish): [string, Date][] =>
+        'ack' in dish && dish.ack && alerted.has(dish.id) ? [[dish.id, dish.ack.at]] : [],
+      ),
+    );
+  }
+
+  /** The proof that the client was warned. Never the dish nor the allergen: health data. */
+  private recordAllergyAck(userId: string, bookingId: string) {
+    return this.audit.record({
+      actorType: 'client',
+      actorUserId: userId,
+      action: 'booking.allergy_acknowledged',
+      subjectType: 'booking',
+      subjectId: bookingId,
+    });
   }
 
   /**

@@ -502,6 +502,9 @@ model BookingMeal {
   allergensSnapshot    String[]           @default([]) @map("allergens_snapshot")
   /// When the version and the allergens were pinned: the menu was written (lot 3).
   pinnedAt             DateTime?          @map("pinned_at") @db.Timestamptz(6)
+  /// When the client booked this dish knowingly: it holds an allergen they declared, or
+  /// its allergens are not verified (decision of 29/11). Null: no alert was accepted.
+  allergyAckAt         DateTime?          @map("allergy_ack_at") @db.Timestamptz(6)
   /// Recettes lot 3 (LF-0270): the « à manger avant » date the chef set; null: the
   /// platform's (prestation day + the pinned recipe's fridge days).
   eatBefore            DateTime?          @map("eat_before") @db.Date
