@@ -221,8 +221,14 @@ export class ShoppingListsService {
    * The chef and admins read the live list, with what changed since the last send.
    * The client reads only what was sent: nothing before the first send, then that
    * snapshot, the lines the batch cooker brings set apart and not to be ticked.
+   *
+   * A client who does the shopping (§10.7, case 2) is never sent anything: the list
+   * is theirs, so they read it live, corrections included, from the first read.
    */
-  async view(bookingId: string, options: { forClient?: boolean } = {}) {
+  async view(
+    bookingId: string,
+    options: { forClient?: boolean; clientShops?: boolean } = {},
+  ) {
     const list =
       (await this.getByBookingId(bookingId)) ??
       (await this.regenerateForBooking(bookingId));
@@ -238,18 +244,18 @@ export class ShoppingListsService {
     };
 
     if (options.forClient) {
-      const sent = sentLinesOf(list);
+      const lines = options.clientShops ? linesOf(list.items) : sentLinesOf(list);
       return {
         ...common,
         groups: groupByAisle(
           withMarks(
-            sent.filter((line) => !line.providedByChef),
+            lines.filter((line) => !line.providedByChef),
             marks,
             replies,
           ),
           order,
         ),
-        providedByChef: sent.filter((line) => line.providedByChef),
+        providedByChef: lines.filter((line) => line.providedByChef),
       };
     }
 

@@ -69,9 +69,34 @@ describe('shopping list reminders (Recettes lot 4, LF-0285)', () => {
     ).toEqual([]);
   });
 
-  it('says nothing when the client shops, without dishes, off course or once started', () => {
+  it('tells the client who does the shopping, once, that their list is ready', () => {
+    const own = booking({ shoppingByClient: true });
+    // As soon as the prestation is confirmed, however far away it is.
+    expect(dueReminders(own, at('2026-10-20T08:00:00.000Z'))).toEqual([
+      'client_list_ready',
+    ]);
+    // The other reminders are about a list going back and forth: none of them here.
+    expect(dueReminders(own, at('2026-11-19T11:00:00.000Z'))).toEqual([
+      'client_list_ready',
+    ]);
+    expect(
+      dueReminders(
+        booking({ shoppingByClient: true, listReminderClientAt: sentAt }),
+        at('2026-11-19T11:00:00.000Z'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('says nothing without dishes, off course or once started', () => {
     const late = at('2026-11-19T11:00:00.000Z');
-    expect(dueReminders(booking({ shoppingByClient: true }), late)).toEqual([]);
+    for (const over of [{ hasMeals: false }, { active: false }]) {
+      expect(dueReminders(booking({ shoppingByClient: true, ...over }), late)).toEqual(
+        [],
+      );
+    }
+    expect(
+      dueReminders(booking({ shoppingByClient: true }), at('2026-11-20T08:00:00.000Z')),
+    ).toEqual([]);
     expect(dueReminders(booking({ hasMeals: false }), late)).toEqual([]);
     expect(dueReminders(booking({ active: false }), late)).toEqual([]);
     expect(dueReminders(booking(), at('2026-11-20T08:00:00.000Z'))).toEqual([]);

@@ -495,6 +495,36 @@ describe('ShoppingListsService (FLOW-02 §7)', () => {
       ]);
     });
 
+    it('gives a client who does the shopping the live list, though nothing is ever sent', async () => {
+      const salt = { name: 'Sel', qty: 5, unit: 'g', aisle: 'epicerie' };
+      const items = [
+        garlicItem,
+        { ...garlic, qty: 8, quantity: '8 gousse', edited: true, removed: false },
+        {
+          ...salt,
+          quantity: '5 g',
+          edited: true,
+          removed: false,
+          providedByChef: true,
+        },
+      ];
+
+      const view = await lists([], items).service.view('b1', {
+        forClient: true,
+        clientShops: true,
+      });
+
+      expect(view).toMatchObject({ version: 0, sentAt: null });
+      expect(view.groups.flatMap((g) => g.lines)).toEqual([
+        expect.objectContaining({ name: 'Ail', qty: 8 }),
+      ]);
+      expect((view as { providedByChef: unknown[] }).providedByChef).toEqual([
+        expect.objectContaining({ name: 'Sel', providedByChef: true }),
+      ]);
+      // What the chef reads of the exchange stays theirs.
+      expect(view).not.toHaveProperty('changesSinceSent');
+    });
+
     it('tells the chef nothing is pending before the first send', async () => {
       const view = await lists([], [garlicItem]).service.view('b1');
 

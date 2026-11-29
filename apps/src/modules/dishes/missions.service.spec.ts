@@ -717,6 +717,35 @@ describe('MissionsService (FLOW-02 §7, §8)', () => {
       }
     });
 
+    it('shows the client who does the shopping their list: nothing is ever sent to them', async () => {
+      const row = booking({ shoppingByClient: true });
+      const client = missions('client', row);
+      const chef = missions('chef', row);
+
+      await client.service.shoppingList('clerk', 'b1');
+      await chef.service.shoppingList('clerk', 'b1');
+
+      expect(client.lists.view).toHaveBeenCalledWith('b1', {
+        forClient: true,
+        clientShops: true,
+      });
+      expect(chef.lists.view).toHaveBeenCalledWith('b1', { forClient: false });
+    });
+
+    it('pushes a correction to the client who does the shopping, and to no other', async () => {
+      const byClient = missions('chef', booking({ shoppingByClient: true }));
+      await byClient.service.correctShoppingList('clerk', 'b1', []);
+      await byClient.service.resetShoppingList('clerk', 'b1');
+      const byChef = missions('chef');
+      await byChef.service.correctShoppingList('clerk', 'b1', []);
+
+      expect(byClient.lists.announce.mock.calls).toEqual([
+        ['b1', ['client-1']],
+        ['b1', ['client-1']],
+      ]);
+      expect(byChef.lists.announce).not.toHaveBeenCalled();
+    });
+
     it('shows the client the version sent, even once the list is frozen', async () => {
       const { service, lists } = missions('client', tooLate());
 
