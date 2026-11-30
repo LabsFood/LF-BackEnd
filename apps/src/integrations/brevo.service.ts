@@ -77,11 +77,22 @@ export class BrevoService implements OnModuleInit {
   readonly apiKey?: string;
   readonly senderEmail: string;
   readonly senderName: string;
+  /**
+   * Sent with every email: the layout's images (`brevo/layout.html`), served by the
+   * site of this environment. Without them the layout shows no image.
+   */
+  readonly layoutParams: Record<string, string>;
 
   constructor(config: ConfigService) {
     this.apiKey = config.get<string>('brevo.apiKey');
     this.senderEmail = config.get<string>('brevo.senderEmail', 'noreply@labsfood.com');
     this.senderName = config.get<string>('brevo.senderName', 'Lab’s Food');
+    const assets = config.get<string>('brevo.assetsUrl', 'https://www.labsfood.fr/email');
+    this.layoutParams = {
+      mascotUrl: `${assets}/mascotte-ambre.png`,
+      mascotNavyUrl: `${assets}/mascotte-marine.png`,
+      brandShapeUrl: `${assets}/forme-menthe.png`,
+    };
     // A copy: the lookup fills it in place, never the config object.
     this.templates = { ...config.get('brevo.templates', {}) };
   }
@@ -189,7 +200,7 @@ export class BrevoService implements OnModuleInit {
           sender: { email: this.senderEmail, name: this.senderName },
           ...(input.replyTo ? { replyTo: input.replyTo } : {}),
           ...(input.attachment?.length ? { attachment: input.attachment } : {}),
-          params: input.params ?? {},
+          params: { ...this.layoutParams, ...input.params },
         }),
       });
 

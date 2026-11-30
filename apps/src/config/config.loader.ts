@@ -104,6 +104,8 @@ export interface AppConfig {
     apiKey?: string;
     senderEmail: string;
     senderName: string;
+    /** Base URL of the email layout's images, no trailing slash. */
+    assetsUrl: string;
     /** Brevo template ids; an absent id turns that email into a logged no-op. */
     templates: {
       applicationReceived?: number;
@@ -269,6 +271,10 @@ export const configLoader = (): AppConfig => ({
     apiKey: process.env.BREVO_API_KEY,
     senderEmail: process.env.BREVO_SENDER_EMAIL ?? 'noreply@labsfood.com',
     senderName: process.env.BREVO_SENDER_NAME ?? 'Lab’s Food',
+    assetsUrl: (process.env.BREVO_ASSETS_URL ?? 'https://www.labsfood.fr/email').replace(
+      /\/$/,
+      '',
+    ),
     templates: {
       applicationReceived: optionalNumber(process.env.BREVO_TPL_APPLICATION_RECEIVED),
       applicationReceivedAdmin: optionalNumber(
