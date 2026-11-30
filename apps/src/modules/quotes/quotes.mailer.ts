@@ -2,6 +2,13 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { BrevoService } from '../../integrations/brevo.service';
+import { vatBreakdown } from '../payments/vat-breakdown';
+
+/** `price` split into HT, VAT rate and VAT for the email recap. */
+const priceVat = (priceTtcCents: number) => {
+  const { ht, vat, rate } = vatBreakdown(priceTtcCents);
+  return { priceHt: ht, priceVat: vat, vatRate: rate };
+};
 
 const euros = (cents: number) =>
   (cents / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
@@ -121,6 +128,7 @@ export class QuotesMailer {
         chefName: input.chefName,
         title: input.title,
         price: euros(input.clientPriceCents),
+        ...priceVat(input.clientPriceCents),
         priceAfterTaxCredit: euros(input.afterTaxCreditCents),
         validUntil: day(input.validUntil),
         requestsUrl: `${this.site}/espace-client/personnalisation`,
@@ -211,6 +219,7 @@ export class QuotesMailer {
             forChef: false,
             counterpartName: input.chef.displayName,
             price: euros(input.clientPriceCents),
+            ...priceVat(input.clientPriceCents),
             priceAfterTaxCredit: euros(input.afterTaxCreditCents),
             spaceUrl: `${this.site}/espace-client/commandes`,
           },
@@ -227,6 +236,10 @@ export class QuotesMailer {
           // The batch cooker reads what they earn, not what the client pays.
           price: euros(input.netCents),
           priceAfterTaxCredit: '',
+          // Net price: no VAT split on it.
+          priceHt: '',
+          priceVat: '',
+          vatRate: '',
           spaceUrl: `${this.site}/espace-chef/prestations`,
         },
       }),

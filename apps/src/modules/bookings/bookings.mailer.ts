@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { BrevoService } from '../../integrations/brevo.service';
+import { vatBreakdown } from '../payments/vat-breakdown';
 import { shortName } from '../messaging/domain/messaging.rules';
 
 const euros = (cents: number) =>
@@ -22,6 +23,18 @@ const DAY = new Intl.DateTimeFormat('fr-FR', {
 });
 
 /** An amount, or '' when there is none: the templates test emptiness. */
+/** `amount` split into HT, VAT rate and VAT for the email recap. */
+const amountVat = (amountTtcCents: number) => {
+  const { ht, vat, rate } = vatBreakdown(amountTtcCents);
+  return { amountHt: ht, amountVat: vat, vatRate: rate };
+};
+
+/** `price` split into HT, VAT rate and VAT for the email recap. */
+const priceVat = (priceTtcCents: number) => {
+  const { ht, vat, rate } = vatBreakdown(priceTtcCents);
+  return { priceHt: ht, priceVat: vat, vatRate: rate };
+};
+
 const amountOrEmpty = (cents: number | null) => (cents ? euros(cents) : '');
 
 /** A file attached to an email: its name and its bytes. */
@@ -89,6 +102,7 @@ export class BookingsMailer {
         address: input.address ?? '',
         persons: input.persons ?? '',
         price: euros(input.priceCents),
+        ...priceVat(input.priceCents),
         conditions: input.conditions ?? '',
         chefName: input.chefName,
         chefIdentity: input.chefIdentity,
@@ -176,6 +190,7 @@ export class BookingsMailer {
       when: WHEN.format(input.startsAt),
       freedAt: WHEN.format(input.freedAt),
       amount: euros(input.amountTtcCents),
+      ...amountVat(input.amountTtcCents),
     };
     await Promise.all([
       this.brevo.sendTemplate({
@@ -278,6 +293,7 @@ export class BookingsMailer {
         when: WHEN.format(input.startsAt),
         acceptBy: WHEN.format(input.acceptBy),
         amount: euros(input.amountTtcCents),
+        ...amountVat(input.amountTtcCents),
         clientName: shortName(input.clientName),
         spaceUrl: this.spaceUrl('chef', input.bookingId),
       },
@@ -327,6 +343,7 @@ export class BookingsMailer {
         reference: input.reference ?? '',
         when: WHEN.format(input.startsAt),
         amount: euros(input.amountCents),
+        ...amountVat(input.amountCents),
         chefName: input.chefName,
         payUrl: this.spaceUrl('client', input.bookingId),
       },
@@ -351,6 +368,7 @@ export class BookingsMailer {
         reference: input.reference ?? '',
         when: WHEN.format(input.startsAt),
         amount: euros(input.amountCents),
+        ...amountVat(input.amountCents),
         chefName: input.chefName,
         payUrl: this.spaceUrl('client', input.bookingId),
       },
