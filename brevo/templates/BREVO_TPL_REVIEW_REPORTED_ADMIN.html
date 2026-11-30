@@ -1,0 +1,10 @@
+<!-- subject: Avis signalé par {{ params.chefName }} -->
+{% comment %}
+params: chefName reason detail adminUrl
+To the team (CONTACT_NOTIFICATION_EMAIL) when a batch cooker reports a review about them. The review stays published until the team decides in the console.
+{% endcomment %}
+<h1 class="h1" style="margin:0 0 20px;font-family:'Fraunces',Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-0.01em;color:#2C3E50;">Un avis a été signalé</h1>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">{{ params.chefName }} a signalé un avis le concernant. Motif&nbsp;: <strong>{{ params.reason }}</strong>. Son explication&nbsp;:</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px;"><tr><td style="padding:14px 16px;background:#FBFCFD;border:1px solid #E3E9EF;border-left:3px solid #F39C12;border-radius:12px;white-space:pre-line;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#1F2A37;">{{ params.detail }}</td></tr></table>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">L’avis reste en ligne tant que l’équipe n’a pas décidé de le maintenir ou de le masquer, avec un motif.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 24px;"><tr><td align="center" style="border-radius:12px;background:#F39C12;"><a href="{{ params.adminUrl }}" style="display:block;padding:16px 24px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.2;font-weight:700;color:#2C3E50;text-decoration:none;border-radius:12px;">Voir les avis signalés&nbsp;&nbsp;→</a></td></tr></table>

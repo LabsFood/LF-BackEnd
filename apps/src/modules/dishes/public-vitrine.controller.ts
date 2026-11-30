@@ -44,8 +44,8 @@ const CHEF_CARD = {
   newcomer: false,
   avatarUrl: `https://photos.labsfood.fr/users/a0eebc99…/avatar/ph_9f2a1c4e7b30d85a61c2e4f7.jpg`,
   acceptsCesu: true,
-  rating: null,
-  reviewCount: null,
+  rating: 4.8,
+  reviewCount: 9,
   languages: ['fr', 'en'],
 };
 
@@ -125,7 +125,8 @@ export class PublicVitrineController {
       '- Never a recipe: no ingredients, no steps. No prep or cook time and no ' +
       'calories either; `portions` stays.\n\n' +
       '`avatarUrl` is the profile photo, `null` until the batch cooker adds one. ' +
-      '`rating` and `reviewCount` are empty until reviews exist. `languages` are codes ' +
+      '`reviewCount` counts published reviews; `rating` is their average, null below 3 ' +
+      '(details on `GET /chefs/{id}/reviews`). `languages` are codes ' +
       'from `GET /referentials/languages`, `[]` until the batch cooker sets them. ' +
       '`acceptsCesu`: the cook takes prefinanced CESU (details on ' +
       '`GET /chefs/{id}/cesu-info`). ' +

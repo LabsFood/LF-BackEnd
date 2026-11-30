@@ -36,6 +36,7 @@ import { UsersModule } from './modules/users/users.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { AllergiesModule } from './modules/allergies/allergies.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { ReviewsModule } from './modules/reviews/reviews.module';
 import { PlatformSettingsModule } from './modules/platform-settings/platform-settings.module';
 import { AiModule } from './modules/ai/ai.module';
 import { RecipeImportModule } from './modules/recipe-import/recipe-import.module';
@@ -98,6 +99,7 @@ import { RedisModule } from './redis/redis.module';
     ServiceOffersModule,
     MessagingModule,
     NotificationsModule,
+    ReviewsModule,
     AllergiesModule,
     ContactModule,
     PlatformSettingsModule,

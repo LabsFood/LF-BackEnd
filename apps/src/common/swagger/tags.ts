@@ -29,6 +29,8 @@ export const TAGS = {
   adminMessaging: 'Admin — messaging',
   adminContact: 'Admin — contact inbox',
   adminDashboard: 'Admin — dashboard',
+  reviews: 'Reviews',
+  adminReviews: 'Admin — reviews',
 } as const;
 
 /** One line under each section title. */
@@ -87,4 +89,10 @@ export const TAG_DESCRIPTIONS: Record<keyof typeof TAGS, string> = {
   adminDashboard: 'Figures for the back office. Admins only.',
   adminContact:
     'Read, answer by email and archive what the contact forms receive. Admins only.',
+  reviews:
+    'Verified reviews (CGU art. 9): a client reviews a prestation that took place, within ' +
+    '30 days; the batch cooker replies once or reports it. Public reading per batch cooker.',
+  adminReviews:
+    'Reported reviews: keep them or hide them with a reason. Every decision is journalled. ' +
+    'Admins only.',
 };

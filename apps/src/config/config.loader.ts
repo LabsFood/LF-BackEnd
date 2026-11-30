@@ -144,6 +144,12 @@ export interface AppConfig {
       groceriesNotice?: number;
       // Budget IA: an admin heads-up when AI spending crosses its alert or its cap.
       aiBudgetAlert?: number;
+      // Avis clients: invitation, last-day reminder, report, decision.
+      reviewInvite?: number;
+      reviewLastDay?: number;
+      reviewReportedAdmin?: number;
+      reviewDecisionChef?: number;
+      reviewDecisionAuthor?: number;
     };
     webhookToken?: string;
   };
@@ -331,6 +337,11 @@ export const configLoader = (): AppConfig => ({
       bookingCesuReminder: optionalNumber(process.env.BREVO_TPL_BOOKING_CESU_REMINDER),
       groceriesNotice: optionalNumber(process.env.BREVO_TPL_GROCERIES_NOTICE),
       aiBudgetAlert: optionalNumber(process.env.BREVO_TPL_AI_BUDGET_ALERT),
+      reviewInvite: optionalNumber(process.env.BREVO_TPL_REVIEW_INVITE),
+      reviewLastDay: optionalNumber(process.env.BREVO_TPL_REVIEW_LAST_DAY),
+      reviewReportedAdmin: optionalNumber(process.env.BREVO_TPL_REVIEW_REPORTED_ADMIN),
+      reviewDecisionChef: optionalNumber(process.env.BREVO_TPL_REVIEW_DECISION_CHEF),
+      reviewDecisionAuthor: optionalNumber(process.env.BREVO_TPL_REVIEW_DECISION_AUTHOR),
     },
     /** Recettes lot 6: the secret the Brevo webhook URL carries (`?token=`). */
     webhookToken: process.env.BREVO_WEBHOOK_TOKEN,

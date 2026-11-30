@@ -216,6 +216,11 @@ export const envValidationSchema = Joi.object({
   BREVO_TPL_BOOKING_REQUEST_DECLINED: Joi.number().optional(),
   BREVO_TPL_BOOKING_CHARGE_FAILED: Joi.number().optional(),
   BREVO_TPL_BOOKING_CESU_REMINDER: Joi.number().optional(),
+  BREVO_TPL_REVIEW_INVITE: Joi.number().optional(),
+  BREVO_TPL_REVIEW_LAST_DAY: Joi.number().optional(),
+  BREVO_TPL_REVIEW_REPORTED_ADMIN: Joi.number().optional(),
+  BREVO_TPL_REVIEW_DECISION_CHEF: Joi.number().optional(),
+  BREVO_TPL_REVIEW_DECISION_AUTHOR: Joi.number().optional(),
 
   /** Contact forms: who is told about a new message, and where the console lives. */
   CONTACT_NOTIFICATION_EMAIL: Joi.string().email().allow('').optional(),
