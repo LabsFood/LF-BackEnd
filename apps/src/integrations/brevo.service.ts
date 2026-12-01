@@ -69,7 +69,14 @@ export type ChefOnboardingEmail =
   // signal of the module), its delivery confirmed by the Brevo webhook.
   | 'groceriesNotice'
   // Budget IA: AI spending crossed its alert threshold or its cap.
-  | 'aiBudgetAlert';
+  | 'aiBudgetAlert'
+  // Avis clients: the invitation and last-day reminder to review, a report to the
+  // team, and the team's decision to the batch cooker and the author.
+  | 'reviewInvite'
+  | 'reviewLastDay'
+  | 'reviewReportedAdmin'
+  | 'reviewDecisionChef'
+  | 'reviewDecisionAuthor';
 
 @Injectable()
 export class BrevoService implements OnModuleInit {

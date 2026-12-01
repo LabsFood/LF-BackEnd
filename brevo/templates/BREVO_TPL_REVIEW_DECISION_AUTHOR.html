@@ -1,0 +1,14 @@
+<!-- subject: Votre avis sur {{ params.chefName }} -->
+{% comment %}
+params: firstName chefName hidden reason note spaceUrl rulesUrl
+To the author of a review the batch cooker reported, once the team decided. hidden: the review is taken down (reason is then set); otherwise it stays published.
+{% endcomment %}
+<h1 class="h1" style="margin:0 0 20px;font-family:'Fraunces',Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-0.01em;color:#2C3E50;">À propos de votre avis</h1>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">{% if params.firstName %}Bonjour {{ params.firstName }},{% else %}Bonjour,{% endif %}</p>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">{{ params.chefName }} a signalé l’avis que vous avez laissé sur sa prestation, et notre équipe l’a examiné.</p>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">{% if params.hidden %}Nous l’avons masqué. Motif&nbsp;: <strong>{{ params.reason }}</strong>. Si vous pensez que c’est une erreur, répondez à cet e-mail en expliquant pourquoi&nbsp;: nous réexaminerons notre décision.{% else %}Il reste publié tel que vous l’avez écrit&nbsp;: rien n’a été modifié.{% endif %}</p>
+{% if params.note %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px;"><tr><td style="padding:14px 16px;background:#FBFCFD;border:1px solid #E3E9EF;border-left:3px solid #F39C12;border-radius:12px;white-space:pre-line;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.6;color:#1F2A37;">{{ params.note }}</td></tr></table>
+{% endif %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 24px;"><tr><td align="center" style="border-radius:12px;background:#F39C12;"><a href="{{ params.spaceUrl }}" style="display:block;padding:16px 24px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.2;font-weight:700;color:#2C3E50;text-decoration:none;border-radius:12px;">Voir mes sessions&nbsp;&nbsp;→</a></td></tr></table>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:13px;line-height:1.6;color:#5F6B7A;"><a href="{{ params.rulesUrl }}" style="color:#5F6B7A;">Comment les avis sont contrôlés</a></p>

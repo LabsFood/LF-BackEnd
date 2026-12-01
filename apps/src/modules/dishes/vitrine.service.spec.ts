@@ -45,6 +45,7 @@ function vitrine(data: {
     menu: { findMany: jest.fn(async () => []) },
     chefDocument: { findMany: jest.fn(async () => data.documents ?? []) },
     booking: { groupBy: jest.fn(async () => []) },
+    review: { groupBy: jest.fn(async () => []) },
     // No rule saved: the platform's default supplements.
     platformSetting: { findUnique: jest.fn(async () => null) },
     serviceOffer: {

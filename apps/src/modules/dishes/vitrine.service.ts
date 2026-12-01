@@ -6,6 +6,7 @@ import {
   ChefDocumentType,
   ChefProfile,
   MealStatus,
+  ReviewStatus,
 } from '../../generated/prisma/client';
 import { buildPaginationMeta, resolvePageBounds } from '../../common/dto/pagination.dto';
 import { GeoService } from '../../integrations/geo.service';
@@ -20,6 +21,7 @@ import {
   supplementRulesInForce,
 } from '../bookings/domain/pricing';
 import { afterTaxCredit } from '../quotes/domain/quote.rules';
+import { publicAverage } from '../reviews/domain/review.rules';
 import { MENU_DISHES, MenuWithDishes } from './chef-content.service';
 import { toPublicDish } from './dishes.views';
 import {
@@ -100,6 +102,15 @@ const publishedDishes = (menu: MenuWithDishes) =>
  * dishes, and each cook's page. Nothing here needs a token, so nothing here ever
  * returns a recipe, a draft, a suspended dish, or a chef who is not listed.
  */
+/** A card's review figures: the average shows from 3 published reviews (FLOW-06). */
+function reviewFigures(row?: {
+  _count: { _all: number };
+  _sum: { rating: number | null };
+}) {
+  const count = row?._count._all ?? 0;
+  return { rating: publicAverage(row?._sum.rating ?? 0, count), reviewCount: count };
+}
+
 @Injectable()
 export class VitrineService {
   private readonly logger = new Logger(VitrineService.name);
@@ -387,7 +398,7 @@ export class VitrineService {
    * the chefs on the page.
    */
   private async cardExtras(ids: string[]) {
-    const [documents, sessions, offers] = await Promise.all([
+    const [documents, sessions, offers, reviews] = await Promise.all([
       this.prisma.chefDocument.findMany({
         where: {
           chefProfileId: { in: ids },
@@ -410,6 +421,13 @@ export class VitrineService {
           shoppingIncluded: true,
           shoppingFeeCents: true,
         },
+      }),
+      // Published reviews only: a hidden one leaves the average (CGU art. 9).
+      this.prisma.review.groupBy({
+        by: ['chefProfileId'],
+        where: { chefProfileId: { in: ids }, status: ReviewStatus.published },
+        _count: { _all: true },
+        _sum: { rating: true },
       }),
     ]);
 
@@ -442,9 +460,7 @@ export class VitrineService {
           avatarUrl: chef.user.avatarUrl,
           // The NAN itself is on `GET /chefs/{id}/cesu-info`, read before paying.
           acceptsCesu: cesuAccepted(chef.sapProfile, chef.sepaMandate),
-          // No source for these yet: shown empty rather than invented.
-          rating: null,
-          reviewCount: null,
+          ...reviewFigures(reviews.find((row) => row.chefProfileId === chef.id)),
           languages: chef.languages,
         };
       },
