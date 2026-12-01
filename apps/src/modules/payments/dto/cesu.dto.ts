@@ -10,7 +10,6 @@ import {
   Matches,
   Max,
   Min,
-  ValidateIf,
 } from 'class-validator';
 
 import type {
@@ -99,14 +98,12 @@ export class DeclareCesuPaymentDto {
 
   @ApiPropertyOptional({
     description:
-      '**Required for `ecesu`**: the `uploadId` of the issuer’s confirmation, uploaded ' +
-      'first through `POST /me/bookings/{id}/cesu-proof/upload-url`. Kept privately as ' +
-      'Lab’s Food’s evidence; the chef still confirms receipt. Optional on paper.',
+      'Optional: the `uploadId` of the issuer’s confirmation, uploaded first through ' +
+      '`POST /me/bookings/{id}/cesu-proof/upload-url`, kept privately. Receipt is ' +
+      'confirmed by matching the CRCESU transfer on the SAS account, not by this file.',
     example: 'up_9f2a1c4e7b30d85a61c2e4f7',
   })
-  @ValidateIf(
-    (o: DeclareCesuPaymentDto) => o.medium === 'ecesu' || o.proofUploadId !== undefined,
-  )
+  @IsOptional()
   @Matches(PROOF_UPLOAD_ID)
   proofUploadId?: string;
 }

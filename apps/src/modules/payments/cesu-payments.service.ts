@@ -155,8 +155,8 @@ export class CesuPaymentsService {
       );
     }
 
-    // Required for e-CESU by the DTO: the issuer's confirmation, Lab's Food's evidence
-    // in a dispute. It settles nothing: the chef still confirms receipt.
+    // Optional since the CRCESU flow: receipt is confirmed by matching the transfer on
+    // the SAS account. A file sent anyway is checked and kept as evidence.
     const proofPath = payload.proofUploadId
       ? await this.checkedProof(booking.id, payload.proofUploadId)
       : null;

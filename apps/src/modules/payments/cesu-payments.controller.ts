@@ -129,10 +129,10 @@ export class CesuPaymentsController {
       'booking (see `GET /me/bookings/:id/payment-status`) — CRCESU rules forbid charging ' +
       'the client anything on top, so no fee can be added on this path. A booking may be ' +
       'paid part CESU and part card.\n\n' +
-      '**e-CESU needs its proof**: upload the issuer’s confirmation first (`POST ' +
-      '/me/bookings/{id}/cesu-proof/upload-url`, then a `PUT` of the file) and send its ' +
-      '`proofUploadId` here. It is Lab’s Food’s evidence in a dispute; the chef still ' +
-      'confirms receipt.',
+      'No proof is required: receipt is confirmed by matching the CRCESU transfer on the ' +
+      'SAS account. An issuer’s confirmation may still be attached (`POST ' +
+      '/me/bookings/{id}/cesu-proof/upload-url`, then a `PUT` of the file, then its ' +
+      '`proofUploadId` here).',
   })
   @ApiOkResponse({ type: CesuPaymentDto, description: 'The recorded declaration.' })
   @ApiNotFoundResponse({ description: 'Booking not found or not owned by the caller.' })
