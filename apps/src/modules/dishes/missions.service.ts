@@ -504,6 +504,41 @@ export class MissionsService {
   }
 
   /**
+   * MajorD, 01/12: the batch cooker sends the final version of the list, once both
+   * sides have ticked. Frozen for both from then on, whoever does the shopping.
+   */
+  async finalizeShoppingList(clerkUserId: string, bookingId: string) {
+    const { booking } = await this.asChef(clerkUserId, bookingId);
+    const { version } = await this.lists.finalize(bookingId);
+    this.logger.log({ event: 'shopping_list.final_sent', bookingId, version });
+    await this.tell(booking.clientId, 'shopping_list.final_sent', bookingId);
+    await this.lists.announce(bookingId, [booking.clientId]);
+    return this.withMission(booking, await this.lists.view(bookingId));
+  }
+
+  /**
+   * The batch cooker cooks one dish for another number of portions (a whole cake
+   * for 5 persons): the list follows, pro rata. The client's price does not move.
+   */
+  async setDishPortions(
+    clerkUserId: string,
+    bookingId: string,
+    mealId: string,
+    portions: number,
+  ) {
+    const { booking } = await this.asChef(clerkUserId, bookingId);
+    await this.lists.setDishPortions(bookingId, mealId, portions);
+    this.logger.log({
+      event: 'shopping_list.dish_portions',
+      bookingId,
+      mealId,
+      portions,
+    });
+    await this.pushOwnList(booking);
+    return this.withMission(booking, await this.lists.view(bookingId));
+  }
+
+  /**
    * The client's final list: what they already have and their comments, against
    * the version they had on screen. Resent as often as they like until the deadline.
    */

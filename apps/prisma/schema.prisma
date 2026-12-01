@@ -563,6 +563,8 @@ model ShoppingList {
   marksUpdatedAt  DateTime?      @map("marks_updated_at") @db.Timestamptz(6)
   /// The batch cooker's answers to comments: `ChefReply[]` in shopping-list.rules.ts.
   chefReplies     Json           @default("[]") @map("chef_replies")
+  /// When the batch cooker sent the final version (MajorD, 01/12): the list is frozen.
+  finalSentAt     DateTime?      @map("final_sent_at") @db.Timestamptz(6)
   booking         Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "shopping_lists_booking_id_fkey")
   items           ShoppingItem[]
 

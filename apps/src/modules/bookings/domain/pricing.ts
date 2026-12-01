@@ -69,8 +69,10 @@ export const offerRules = (
   includedPersons: offer.includedPersons ?? platform.includedPersons,
   extraPersonCents: offer.extraPersonCents ?? platform.extraPersonCents,
   extraMealCents: platform.extraMealCents,
-  includedPortions: offer.includedPortions ?? null,
-  extraPortionCents: offer.includedPortions == null ? 0 : (offer.extraPortionCents ?? 0),
+  // MajorD, 01/12: the client books persons only, 1 person = 1 portion of each dish.
+  // Portions are never priced; the offer's portion fields are kept but ignored.
+  includedPortions: null,
+  extraPortionCents: 0,
 });
 
 /** The part of the rules an offer shows: what it includes, what one more costs. */
@@ -93,7 +95,8 @@ export function coveredPortions(
   persons: number | null | undefined,
   rules: OfferRules,
 ): number | null {
-  if (rules.includedPortions === null) return null;
+  // 1 person = 1 portion (MajorD, 01/12): the dishes follow the persons booked.
+  if (rules.includedPortions === null) return persons && persons > 0 ? persons : null;
   const share = Math.ceil(rules.includedPortions / Math.max(1, rules.includedPersons));
   return rules.includedPortions + extraPersons(persons, rules) * share;
 }

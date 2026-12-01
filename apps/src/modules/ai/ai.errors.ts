@@ -12,7 +12,7 @@ export const aiBudgetReached = (scope: string, period: Period): HttpException =>
   new HttpException(
     {
       code: 'AI_BUDGET_REACHED',
-      message: `Le budget IA (${scope}, ${PERIOD_LABELS[period].toLowerCase()}) est atteint. Réessayez plus tard ou saisissez la recette à la main.`,
+      message: `Le budget d’Artemis (${scope}, ${PERIOD_LABELS[period].toLowerCase()}) est atteint. Réessayez plus tard ou saisissez la recette à la main.`,
       scope,
       period,
     },
@@ -23,7 +23,7 @@ export const aiBudgetReached = (scope: string, period: Period): HttpException =>
 export const aiUnavailable = (): BadGatewayException =>
   new BadGatewayException({
     code: 'AI_UNAVAILABLE',
-    message: "Le service d'IA ne répond pas pour le moment.",
+    message: "Artemis, notre assistant d'IA, ne répond pas pour le moment.",
   });
 
 /** La fonctionnalité n'est pas ouverte (réglage de la console). */

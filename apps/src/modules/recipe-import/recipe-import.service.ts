@@ -322,7 +322,7 @@ export class RecipeImportService {
     const warnings = [...extraction.warnings];
     if (row.sourceType === 'title') {
       warnings.unshift(
-        "Recette proposée par l'IA à partir d'un titre : relisez-la avant de la publier.",
+        "Recette proposée par Artemis à partir d'un titre : relisez-la avant de la publier.",
       );
     }
     const unlinked = [
@@ -532,7 +532,7 @@ export class RecipeImportService {
       const warnings = [...extraction.warnings, ...draft.warnings];
       if (row.sourceType === 'title') {
         warnings.unshift(
-          "Recette proposée par l'IA à partir d'un titre : adaptez-la à votre façon de faire.",
+          "Recette proposée par Artemis à partir d'un titre : adaptez-la à votre façon de faire.",
         );
       }
       const payload = await this.validDto(draft.dish);
