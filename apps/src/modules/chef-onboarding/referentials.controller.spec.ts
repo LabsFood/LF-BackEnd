@@ -1,18 +1,35 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 
-import { GeoService } from '../../integrations/geo.service';
+import {
+  CatalogCommune,
+  CommunesCatalogService,
+} from '../../integrations/communes-catalog.service';
 import { ReferentialsController } from './referentials.controller';
 
 const labels = (rows: readonly { label: string }[]) => rows.map((r) => r.label);
 const sorted = (xs: string[]) => [...xs].sort((a, b) => a.localeCompare(b, 'fr'));
 
 describe('ReferentialsController: lists a dropdown shows', () => {
-  const communesByRegion = jest.fn();
-  const controller = new ReferentialsController({
-    communesByRegion,
-  } as unknown as GeoService);
-
-  beforeEach(() => communesByRegion.mockReset());
+  const c = (
+    name: string,
+    insee: string,
+    department: string,
+    region: string,
+    postcodes: string[],
+    population: number,
+  ): CatalogCommune => ({ name, insee, department, region, postcodes, population });
+  const controller = new ReferentialsController(
+    CommunesCatalogService.withRows([
+      c('Étampes', '91223', '91', '11', ['91150'], 25_000),
+      c('Évry-Courcouronnes', '91228', '91', '11', ['91000', '91080'], 67_000),
+      c('Arpajon', '91021', '91', '11', ['91290'], 11_000),
+      c('Paris', '75056', '75', '11', ['75001'], 2_100_000),
+      c('Mougins', '06085', '06', '93', ['06250'], 19_782),
+      c('Mouguerre', '64407', '64', '75', ['64990'], 5_500),
+      c('Le Mouret', '12160', '12', '76', ['12160'], 500),
+      c('Saint-Denis', '97411', '974', '04', ['97400'], 153_000),
+    ]),
+  );
 
   it('serves the regions in alphabetical order, Île-de-France under I', () => {
     const out = labels(controller.regions().regions);
@@ -62,48 +79,72 @@ describe('ReferentialsController: lists a dropdown shows', () => {
   });
 
   describe('communes of a region', () => {
-    const upstream = [
-      { nom: 'Étampes', code: '91223', codeDepartement: '91' },
-      { nom: 'Évry-Courcouronnes', code: '91228', codeDepartement: '91' },
-      { nom: 'Arpajon', code: '91021', codeDepartement: '91' },
-      { nom: 'Paris', code: '75056', codeDepartement: '75' },
-    ];
+    it('lists them all, alphabetically, shaped like an intervention-zone city', () => {
+      const { communes } = controller.communes('11');
 
-    it('lists them all, alphabetically, shaped like an intervention-zone city', async () => {
-      communesByRegion.mockResolvedValue(upstream);
-
-      const { communes } = await controller.communes('11');
-
-      expect(communes.map((c) => c.name)).toEqual([
+      expect(communes.map((x) => x.name)).toEqual([
         'Arpajon',
         'Étampes',
         'Évry-Courcouronnes',
         'Paris',
       ]);
-      expect(communes[0]).toEqual({ name: 'Arpajon', insee: '91021', department: '91' });
+      expect(communes[0]).toEqual({
+        name: 'Arpajon',
+        insee: '91021',
+        department: '91',
+        region: '11',
+      });
     });
 
-    it('refuses a region that is not metropolitan, without calling upstream', async () => {
-      await expect(controller.communes('01')).rejects.toBeInstanceOf(NotFoundException);
-      expect(communesByRegion).not.toHaveBeenCalled();
+    it('refuses a region that is not metropolitan', () => {
+      expect(() => controller.communes('04')).toThrow(NotFoundException);
+    });
+  });
+
+  describe('communes by name or postcode', () => {
+    it('finds Mougins from « moug », the name that starts with it first', () => {
+      const { communes } = controller.findCommunes('moug');
+
+      expect(communes.map((x) => x.name)).toEqual(['Mougins', 'Mouguerre']);
+      expect(communes[0]).toEqual({
+        name: 'Mougins',
+        insee: '06085',
+        department: '06',
+        region: '93',
+      });
     });
 
-    it('asks upstream once per region, not once per visitor', async () => {
-      communesByRegion.mockResolvedValue(upstream);
-
-      await controller.communes('93');
-      await controller.communes('93');
-
-      expect(communesByRegion).toHaveBeenCalledTimes(1);
+    it('ignores accents, case and hyphens', () => {
+      expect(controller.findCommunes('EVRY COUR').communes.map((x) => x.name)).toEqual([
+        'Évry-Courcouronnes',
+      ]);
     });
 
-    it('does not cache a failure', async () => {
-      communesByRegion
-        .mockRejectedValueOnce(new Error('down'))
-        .mockResolvedValue(upstream);
+    it('finds a word inside the name after the names that start with it', () => {
+      expect(controller.findCommunes('mouret').communes.map((x) => x.name)).toEqual([
+        'Le Mouret',
+      ]);
+    });
 
-      await expect(controller.communes('84')).rejects.toThrow('down');
-      await expect(controller.communes('84')).resolves.toHaveProperty('communes');
+    it('searches metropolitan France only', () => {
+      expect(controller.findCommunes('saint-denis').communes).toEqual([]);
+    });
+
+    it('lists the communes of a postcode, overseas included', () => {
+      expect(
+        controller.findCommunes(undefined, '06250').communes.map((x) => x.name),
+      ).toEqual(['Mougins']);
+      expect(controller.findCommunes(undefined, '97400').communes).toHaveLength(1);
+      expect(controller.findCommunes(undefined, '99999').communes).toEqual([]);
+    });
+
+    it('refuses a query too short, a malformed postcode, or both at once', () => {
+      expect(() => controller.findCommunes('m')).toThrow(BadRequestException);
+      expect(() => controller.findCommunes(undefined, '6250')).toThrow(
+        BadRequestException,
+      );
+      expect(() => controller.findCommunes('moug', '06250')).toThrow(BadRequestException);
+      expect(() => controller.findCommunes()).toThrow(BadRequestException);
     });
   });
 });

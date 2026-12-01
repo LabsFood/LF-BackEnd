@@ -1,8 +1,25 @@
-import { Controller, Get, Header, NotFoundException, Param } from '@nestjs/common';
-import { ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Header,
+  NotFoundException,
+  Param,
+  Query,
+} from '@nestjs/common';
+import {
+  ApiOkResponse,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
 
 import { TAGS } from '../../common/swagger/tags';
-import { GeoService } from '../../integrations/geo.service';
+import {
+  CatalogCommune,
+  CommunesCatalogService,
+} from '../../integrations/communes-catalog.service';
 import {
   isMetropolitanRegion,
   METROPOLITAN_REGIONS,
@@ -30,18 +47,21 @@ export { METROPOLITAN_REGIONS };
 const byLabel = <T extends { label: string }>(rows: readonly T[]): T[] =>
   [...rows].sort((a, b) => a.label.localeCompare(b.label, 'fr'));
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+/** What a list of communes sends: what `interventionZones[].cities` takes, and the region. */
+const shaped = (c: CatalogCommune) => ({
+  name: c.name,
+  insee: c.insee,
+  department: c.department,
+  region: c.region,
+});
+
+const METRO_CODES: ReadonlySet<string> = new Set(METROPOLITAN_REGIONS.map((r) => r.code));
+const POSTCODE = /^\d{5}$/;
 
 @ApiTags(TAGS.referentials)
 @Controller('referentials')
 export class ReferentialsController {
-  /** One entry per metropolitan region (13 at most): a commune list changes yearly. */
-  private readonly communesCache = new Map<
-    string,
-    { at: number; rows: Promise<{ name: string; insee: string; department: string }[]> }
-  >();
-
-  constructor(private readonly geo: GeoService) {}
+  constructor(private readonly catalog: CommunesCatalogService) {}
 
   @Get('regions')
   @ApiOperation({
@@ -73,39 +93,66 @@ export class ReferentialsController {
     summary: 'List every commune of a region',
     description:
       'All the communes of a metropolitan region (code from `GET /referentials/regions`), ' +
-      'alphabetical, from the official commune base. `name` and `insee` are what ' +
-      '`interventionZones[].cities` takes. Kept 24 h in memory, so a region is fetched ' +
-      'upstream once a day. 404 `REGION_NOT_FOUND` for any other code, 502/504 ' +
-      '`GEO_UNAVAILABLE` when the official base fails. Public.',
+      'alphabetical, from the official commune base (INSEE COG, refreshed weekly from ' +
+      'geo.api.gouv.fr, served from memory). `name` and `insee` are what ' +
+      '`interventionZones[].cities` takes. 404 `REGION_NOT_FOUND` for any other code. Public.',
   })
   @ApiParam({ name: 'code', example: '11' })
   @ApiOkResponse({
-    description: 'Every commune, as name, INSEE code and department.',
+    description: 'Every commune, as name, INSEE code, department and region.',
     schema: {
-      example: { communes: [{ name: 'Arpajon', insee: '91021', department: '91' }] },
+      example: {
+        communes: [{ name: 'Arpajon', insee: '91021', department: '91', region: '11' }],
+      },
     },
   })
-  async communes(@Param('code') code: string) {
+  communes(@Param('code') code: string) {
     if (!isMetropolitanRegion(code)) {
       throw new NotFoundException({
         code: 'REGION_NOT_FOUND',
         message: `"${code}" is not a metropolitan region code; see GET /referentials/regions.`,
       });
     }
-    const hit = this.communesCache.get(code);
-    if (hit && Date.now() - hit.at < DAY_MS) return { communes: await hit.rows };
+    return { communes: this.catalog.byRegion(code).map(shaped) };
+  }
 
-    const rows = this.geo
-      .communesByRegion(code)
-      .then((communes) =>
-        communes
-          .map((c) => ({ name: c.nom, insee: c.code, department: c.codeDepartement }))
-          .sort((a, b) => a.name.localeCompare(b.name, 'fr')),
-      );
-    this.communesCache.set(code, { at: Date.now(), rows });
-    // A failure must not be remembered for a day: drop it so the next visitor retries.
-    rows.catch(() => this.communesCache.delete(code));
-    return { communes: await rows };
+  @Get('communes')
+  @Header('Cache-Control', 'public, max-age=86400')
+  @ApiOperation({
+    summary: 'Find communes by name or by postcode',
+    description:
+      'Exactly one of `q` or `postcode`. `q` (2 characters at least) searches every ' +
+      'commune of metropolitan France by name, accents, case and hyphens aside: a name ' +
+      'that starts with it first, then the most populated; 20 at most. `postcode` lists ' +
+      'the communes a postcode serves, anywhere in France (none for an unknown one). ' +
+      'From the official commune base, refreshed weekly, served from memory: never ' +
+      'waits on geo.api.gouv.fr. 400 `COMMUNES_QUERY_INVALID` otherwise. Public.',
+  })
+  @ApiQuery({ name: 'q', required: false, example: 'moug' })
+  @ApiQuery({ name: 'postcode', required: false, example: '06250' })
+  @ApiOkResponse({
+    description: 'The communes found, as name, INSEE code, department and region.',
+    schema: {
+      example: {
+        communes: [{ name: 'Mougins', insee: '06085', department: '06', region: '93' }],
+      },
+    },
+  })
+  findCommunes(@Query('q') q?: string, @Query('postcode') postcode?: string) {
+    const text = q?.trim() ?? '';
+    const code = postcode?.trim() ?? '';
+    if (code && !text && POSTCODE.test(code)) {
+      return { communes: this.catalog.byPostcode(code).map(shaped) };
+    }
+    if (text.length >= 2 && text.length <= 80 && !code) {
+      return {
+        communes: this.catalog.search(text, { regions: METRO_CODES }).map(shaped),
+      };
+    }
+    throw new BadRequestException({
+      code: 'COMMUNES_QUERY_INVALID',
+      message: 'Pass either q (2 to 80 characters) or postcode (5 digits), not both.',
+    });
   }
 
   @Get('allergens')
