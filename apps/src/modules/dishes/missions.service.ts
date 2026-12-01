@@ -463,15 +463,21 @@ export class MissionsService {
    * client reads the version sent last (nothing before the first send); the chef
    * and admins the list as it is now, with what changed since. A client who does the
    * shopping reads the list as it is too: nothing is ever sent to them.
+   *
+   * A list frozen before anything was sent (a prestation accepted after the deadline)
+   * is read as it is by the client too: it is the list the batch cooker buys, and the
+   * client would otherwise read « no list yet » on a list that is final.
    */
   async shoppingList(clerkUserId: string, bookingId: string) {
     const { booking, role } = await this.access(clerkUserId, bookingId);
     const forClient = role === 'client';
+    const frozen = new Date() >= shoppingDeadline(booking.startsAt);
     return this.withMission(
       booking,
       await this.lists.view(bookingId, {
         forClient,
         ...(forClient && booking.shoppingByClient && { clientShops: true }),
+        ...(forClient && frozen && { frozen: true }),
       }),
     );
   }

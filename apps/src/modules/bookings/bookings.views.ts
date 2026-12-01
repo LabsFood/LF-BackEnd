@@ -359,8 +359,15 @@ export function withdrawalView(
   };
 }
 
-export type BookingDocumentKind =
-  'cgv' | 'withdrawal-form' | 'debours-mandate' | 'groceries-statement';
+/** Every document a booking may list; the download route accepts exactly these. */
+export const BOOKING_DOCUMENT_KINDS = [
+  'cgv',
+  'withdrawal-form',
+  'debours-mandate',
+  'groceries-statement',
+] as const;
+
+export type BookingDocumentKind = (typeof BOOKING_DOCUMENT_KINDS)[number];
 
 /** The documents of a booking's contract, each a PDF the client can download. */
 export function bookingDocuments(booking: {

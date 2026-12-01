@@ -193,12 +193,15 @@ export class GroceriesController {
   @ApiOperation({
     summary: 'Contest a line of the receipts',
     description:
-      'Within 48 hours of the deposit. The line is charged, then refunded if Lab’s Food ' +
-      'upholds the contest.' +
+      'Within 48 hours of the deposit. `contestedCents` contests one article of the ' +
+      'line (its price) rather than all of it. The line is charged, then the contested ' +
+      'part is refunded if Lab’s Food upholds the contest.' +
       VIEW,
   })
   @ApiConflictResponse({
-    description: '`GROCERY_CONTEST_CLOSED`, `GROCERY_LINE_CONTESTED`.',
+    description:
+      '`GROCERY_CONTEST_CLOSED`, `GROCERY_LINE_CONTESTED`. 422 ' +
+      '`GROCERY_CONTEST_AMOUNT_INVALID`: `contestedCents` above the line.',
   })
   @ApiClerkAuthResponses()
   contest(
@@ -207,7 +210,13 @@ export class GroceriesController {
     @Param('lineId', ParseUUIDPipe) lineId: string,
     @Body() body: ContestLineDto,
   ) {
-    return this.groceries.contestLine(user.userId, id, lineId, body.reason);
+    return this.groceries.contestLine(
+      user.userId,
+      id,
+      lineId,
+      body.reason,
+      body.contestedCents,
+    );
   }
 
   @Get([
@@ -317,8 +326,10 @@ export class AdminGroceriesController {
   @ApiOperation({
     summary: 'Arbitrate a contested line',
     description:
-      '`upheld`: left out of the capture, or refunded to the client and taken back from ' +
-      'the batch cooker’s transfer once charged. `rejected`: it stands.',
+      '`upheld`: the contested part (`upheldCents`, by default the article the client ' +
+      'contested, else the whole line) is left out of the capture, or refunded to the ' +
+      'client and taken back from the batch cooker’s transfer once charged. The rest ' +
+      'of the line is still paid. `rejected`: it stands.',
   })
   @ApiClerkAuthResponses()
   decide(

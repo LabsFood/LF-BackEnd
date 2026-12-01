@@ -271,6 +271,22 @@ export function renderDeboursMandatePdf(input: DeboursMandateInput): Promise<Buf
       'mandant dès l’achat. Les tickets de caisse sont déposés sur la plateforme dans ' +
       'les 24 heures et rattachés à la réservation.',
   );
+  // Model 2.1 (01/12): what a conforming purchase is. A 2.0 mandate reads as accepted.
+  if (!input.groceries || input.groceries.mandateVersion !== '2.0') {
+    section(
+      doc,
+      'Conformité des achats',
+      'Les produits achetés sont ceux de la Liste de Courses validée, dans les quantités ' +
+        'demandées. Les tickets de caisse ne portent pas le nom du mandant : ils sont ' +
+        'rattachés à sa réservation, et c’est leur conformité à cette liste qui fait foi. ' +
+        'Quand le format demandé n’existe pas en magasin (par exemple 150 g de riz), le ' +
+        'batch cooker prend le format disponible le plus proche, et le surplus éventuel ' +
+        'revient au mandant. Un produit indisponible peut être remplacé par un produit ' +
+        'équivalent, de même usage et de qualité et prix comparables. Le format le plus ' +
+        'proche et le remplacement équivalent sont conformes : seul un article hors de la ' +
+        'liste, ou non équivalent, peut être contesté.',
+    );
+  }
   section(
     doc,
     'Remboursement et révocation',
@@ -319,7 +335,11 @@ export interface GroceriesStatementInput {
     withReceipt: boolean;
     approved: boolean;
     contested: boolean;
+    /** The article contested; null: the whole line. */
+    contestedCents: number | null;
     decision: 'upheld' | 'rejected' | null;
+    /** What the upheld contest took off the line. */
+    upheldCents: number | null;
     refundedCents: number;
   }[];
   capturedCents: number | null;
@@ -366,9 +386,15 @@ export function renderGroceriesStatementPdf(
     const notes = [
       !l.withReceipt &&
         (l.approved ? 'sans ticket, accepté par vous' : 'sans ticket, non remboursé'),
-      l.contested && !l.decision && 'contestée, en cours d’examen',
+      l.contested &&
+        !l.decision &&
+        (l.contestedCents
+          ? `${euros(l.contestedCents)} contestés, en cours d’examen`
+          : 'contestée, en cours d’examen'),
       l.decision === 'upheld' &&
-        `contestation fondée, ${euros(l.refundedCents)} remboursés`,
+        (l.refundedCents
+          ? `contestation fondée, ${euros(l.refundedCents)} remboursés`
+          : `contestation fondée, ${euros(l.upheldCents ?? l.amountCents)} retirés du prélèvement`),
       l.decision === 'rejected' && 'contestation rejetée',
     ].filter(Boolean);
     return `${l.label} — ${euros(l.amountCents)}${notes.length ? ` (${notes.join(', ')})` : ''}`;

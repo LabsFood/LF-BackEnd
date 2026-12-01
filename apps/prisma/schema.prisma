@@ -2108,7 +2108,11 @@ model GroceryLine {
   clientApprovedAt DateTime?               @map("client_approved_at") @db.Timestamptz(6)
   contestedAt      DateTime?               @map("contested_at") @db.Timestamptz(6)
   contestReason    String?                 @map("contest_reason")
+  /// The article contested, in cents (one article of a ticket); null: the whole line.
+  contestedCents   Int?                    @map("contested_cents")
   decision         GroceryContestDecision?
+  /// What an upheld contest takes off the line; null: the contested part.
+  upheldCents      Int?                    @map("upheld_cents")
   decidedAt        DateTime?               @map("decided_at") @db.Timestamptz(6)
   decidedByUserId  String?                 @map("decided_by_user_id") @db.Uuid
   decisionNote     String?                 @map("decision_note")

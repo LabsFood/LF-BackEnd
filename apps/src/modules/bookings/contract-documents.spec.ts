@@ -100,6 +100,36 @@ describe('renderDeboursMandatePdf', () => {
     expect(text).toContain('(facultatif)');
   });
 
+  it('says a purchase follows the list, in the nearest format (model 2.1)', () => {
+    for (const fact of [
+      'CONFORMITÉ DES ACHATS',
+      'format disponible le plus proche',
+      '150 g de riz',
+      'produit équivalent',
+    ]) {
+      expect(text).toContain(fact);
+    }
+  });
+
+  it('keeps a 2.0 mandate as its client accepted it', async () => {
+    const groceries = {
+      budgetCents: 10_000,
+      mandateVersion: '2.0',
+      card: null,
+      holdPlacedAt: null,
+      holdExpiresAt: null,
+    };
+    const old = flat(await renderDeboursMandatePdf({ ...input, groceries }));
+    expect(old).not.toContain('CONFORMITÉ DES ACHATS');
+    const current = flat(
+      await renderDeboursMandatePdf({
+        ...input,
+        groceries: { ...groceries, mandateVersion: '2.1' },
+      }),
+    );
+    expect(current).toContain('CONFORMITÉ DES ACHATS');
+  });
+
   it('says where the list is while it does not exist yet', async () => {
     const text = flat(await renderDeboursMandatePdf({ ...input, shopping: [] }));
     expect(text).toContain('Liste de Courses');

@@ -163,12 +163,34 @@ export class ContestLineDto {
   @IsNotEmpty()
   @MaxLength(1000)
   reason!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'The price of the article contested, in cents, when the client contests one ' +
+      'article of the line and not all of it. Left out: the whole line.',
+    example: 450,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  contestedCents?: number;
 }
 
 export class DecideLineDto {
   @ApiProperty({ enum: ['upheld', 'rejected'] })
   @IsIn(['upheld', 'rejected'])
   decision!: 'upheld' | 'rejected';
+
+  @ApiPropertyOptional({
+    description:
+      'Upheld only: the amount taken off the line, in cents. Left out: what the client ' +
+      'contested (one article), else the whole line.',
+    example: 450,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  upheldCents?: number;
 
   @ApiPropertyOptional({ maxLength: 1000 })
   @IsOptional()

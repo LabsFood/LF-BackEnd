@@ -39,7 +39,7 @@ import { BookingRequestsService } from './booking-requests.service';
 import { BookingReschedulesService } from './booking-reschedules.service';
 import { BookingWithdrawalsService } from './booking-withdrawals.service';
 import { BookingsService } from './bookings.service';
-import type { BookingDocumentKind } from './bookings.views';
+import { BOOKING_DOCUMENT_KINDS, type BookingDocumentKind } from './bookings.views';
 import {
   BookingCardConfirmDto,
   BookingCardSetupDto,
@@ -146,10 +146,11 @@ export class MeBookingsController {
       'The documents listed in the booking’s `documents` (CGV art. 2.4): `cgv`, the ' +
       'CGV accepted, as published; `withdrawal-form`, the withdrawal form pre-filled; ' +
       '`debours-mandate`, the particular débours mandate, built on demand when the ' +
-      'mandate box was ticked.',
+      'mandate box was ticked; `groceries-statement`, the relevé de débours, once the ' +
+      'receipts are deposited.',
   })
   @ApiBookingId()
-  @ApiParam({ name: 'kind', enum: ['cgv', 'withdrawal-form', 'debours-mandate'] })
+  @ApiParam({ name: 'kind', enum: BOOKING_DOCUMENT_KINDS })
   @ApiProduces('application/pdf')
   @ApiOkResponse({ description: 'The PDF, as an attachment.' })
   @ApiNotFoundResponse({
@@ -161,7 +162,7 @@ export class MeBookingsController {
   async document(
     @CurrentClerkUser() user: ClerkUser,
     @Param('id', ParseUUIDPipe) id: string,
-    @Param('kind', new ParseEnumPipe(['cgv', 'withdrawal-form', 'debours-mandate']))
+    @Param('kind', new ParseEnumPipe(BOOKING_DOCUMENT_KINDS))
     kind: BookingDocumentKind,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
