@@ -19,6 +19,7 @@ import {
 import { UsersService } from '../users/users.service';
 import { BookingWithdrawalsService } from './booking-withdrawals.service';
 import { BookingsMailer, type MailFile } from './bookings.mailer';
+import { upheldPart } from '../groceries/domain/groceries.rules';
 import { bookingDocuments, type BookingDocumentKind } from './bookings.views';
 import * as documents from './contract-documents';
 import { withdrawalDeadline } from './domain/withdrawal.rules';
@@ -308,7 +309,9 @@ export class BookingDocumentsService {
         withReceipt: line.receiptId !== null,
         approved: line.clientApprovedAt !== null,
         contested: line.contestedAt !== null,
+        contestedCents: line.contestedCents,
         decision: line.decision,
+        upheldCents: line.decision === 'upheld' ? upheldPart(line) : null,
         refundedCents: line.refundedCents,
       })),
       capturedCents: run.capturedCents,

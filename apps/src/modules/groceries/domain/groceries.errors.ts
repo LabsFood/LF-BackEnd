@@ -132,3 +132,10 @@ export const groceryLineNotFound = (): HttpException =>
     code: 'GROCERY_LINE_NOT_FOUND',
     message: 'No such line on these receipts.',
   });
+
+export const groceryContestAmountInvalid = (lineCents: number): HttpException =>
+  new UnprocessableEntityException({
+    code: 'GROCERY_CONTEST_AMOUNT_INVALID',
+    message: 'The contested amount is between 1 cent and the amount of the line.',
+    lineCents,
+  });

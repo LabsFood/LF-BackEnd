@@ -769,12 +769,13 @@ describe('MissionsService (FLOW-02 §7, §8)', () => {
       expect(byChef.lists.announce).not.toHaveBeenCalled();
     });
 
-    it('shows the client the version sent, even once the list is frozen', async () => {
+    it('shows the client the version sent, and says when the list is frozen', async () => {
       const { service, lists } = missions('client', tooLate());
 
       await service.shoppingList('clerk', 'b1');
 
-      expect(lists.view).toHaveBeenCalledWith('b1', { forClient: true });
+      // Frozen: a list never sent is read as it is (shopping-lists.service).
+      expect(lists.view).toHaveBeenCalledWith('b1', { forClient: true, frozen: true });
     });
 
     it('pushes the list to the client once sent, and to the chef once answered', async () => {

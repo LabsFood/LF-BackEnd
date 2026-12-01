@@ -227,7 +227,7 @@ export class ShoppingListsService {
    */
   async view(
     bookingId: string,
-    options: { forClient?: boolean; clientShops?: boolean } = {},
+    options: { forClient?: boolean; clientShops?: boolean; frozen?: boolean } = {},
   ) {
     const list =
       (await this.getByBookingId(bookingId)) ??
@@ -244,7 +244,11 @@ export class ShoppingListsService {
     };
 
     if (options.forClient) {
-      const lines = options.clientShops ? linesOf(list.items) : sentLinesOf(list);
+      // Frozen with nothing ever sent: the final list is the one the chef has.
+      const lines =
+        options.clientShops || (options.frozen && list.version === 0)
+          ? linesOf(list.items)
+          : sentLinesOf(list);
       return {
         ...common,
         groups: groupByAisle(

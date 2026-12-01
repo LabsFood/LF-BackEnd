@@ -193,7 +193,7 @@ suite('groceries on a real database (lot 6)', () => {
     expect(run).toMatchObject({
       status: 'card_saved',
       budgetCents: 10_000,
-      mandateVersion: '2.0',
+      mandateVersion: '2.1',
       mandateIp: '203.0.113.7',
       cardLast4: '4242',
     });
@@ -384,6 +384,9 @@ suite('groceries on a real database (lot 6)', () => {
     });
     const epices = run.lines.find((l) => l.label === 'Épices')!;
     await service.contestLine(`cl_${tag}`, b.id, epices.id, 'Pas sur ma liste');
+    // One article of the Poulet ticket only (4 €), not the whole line.
+    const poulet = run.lines.find((l) => l.label === 'Poulet')!;
+    await service.contestLine(`cl_${tag}`, b.id, poulet.id, 'Les cuisses en trop', 400);
 
     // 24 h after the deposit: one capture of the lines with a receipt (contested included).
     expect(await service.captureDue(new Date(now + 25 * H))).toBe(1);
@@ -404,6 +407,19 @@ suite('groceries on a real database (lot 6)', () => {
     expect(stripe.refund).toHaveBeenCalledWith(
       expect.objectContaining({ amountCents: 600 }),
     );
+    // The partial contest upheld: only the article is refunded, the rest stays paid.
+    const view = await service.decideLine(`ad_${tag}`, b.id, poulet.id, {
+      decision: 'upheld',
+    });
+    expect(stripe.refund).toHaveBeenCalledWith(
+      expect.objectContaining({ amountCents: 400, key: poulet.id }),
+    );
+    expect(view.lines.find((l) => l.id === poulet.id)).toMatchObject({
+      contestedCents: 400,
+      upheldCents: 400,
+      dueCents: 2_000,
+      refundedCents: 400,
+    });
     // After 48 h, contests are closed; the run settles.
     const later = new Date(now + 49 * H);
     const herbes = run.lines.find((l) => l.label === 'Herbes sans ticket')!;
@@ -429,7 +445,7 @@ suite('groceries on a real database (lot 6)', () => {
     const payment = await prisma.payment.findUniqueOrThrow({
       where: { id: run.holdPaymentId! },
     });
-    expect(payment).toMatchObject({ purpose: 'courses', refundedAmount: 600 });
+    expect(payment).toMatchObject({ purpose: 'courses', refundedAmount: 1_000 });
     expect(await prisma.paymentInvoice.count({ where: { paymentId: payment.id } })).toBe(
       0,
     );
