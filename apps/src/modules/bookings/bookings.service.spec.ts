@@ -392,7 +392,7 @@ describe('BookingsService', () => {
         prisma.meal.findMany.mockResolvedValue([SAFE('meal-1'), SAFE('meal-2')]);
       });
 
-      it('charges the offer’s own prices, not the platform’s', async () => {
+      it('charges the extra persons only, never portions (MajorD, 01/12)', async () => {
         await book({
           persons: 3,
           meals: [
@@ -403,13 +403,13 @@ describe('BookingsService', () => {
 
         expect(written()).toMatchObject({
           extraPersonsCents: 1_800,
-          extraPortionsCents: 300,
-          amountTtc: 22_100,
-          amountAfterTax: 11_050,
+          extraPortionsCents: 0,
+          amountTtc: 21_800,
+          amountAfterTax: 10_900,
         });
       });
 
-      it('gives a dish without portions those the offer covers, never an extra', async () => {
+      it('cooks each dish for the persons booked: 1 person = 1 portion', async () => {
         prisma.clientProfile.findUnique.mockResolvedValue({
           ...DECLARED,
           householdAdults: 6,
@@ -422,17 +422,17 @@ describe('BookingsService', () => {
           extraPortionsCents: 0,
           bookingMeals: {
             create: [
-              { mealId: 'meal-1', portions: 6 },
-              { mealId: 'meal-2', portions: 6 },
+              { mealId: 'meal-1', portions: 3 },
+              { mealId: 'meal-2', portions: 3 },
             ],
           },
         });
       });
 
-      it('reprices when the portions, or the people who bring some, change', async () => {
+      it('reprices when the persons change, never on portions', async () => {
         const bookedLine = {
           mealId: 'meal-1',
-          portions: 4,
+          portions: 2,
           allergyAckAt: null,
           allergensSnapshot: [],
           meal: { ...SAFE('meal-1'), name: 'Curry' },
@@ -452,28 +452,10 @@ describe('BookingsService', () => {
         prisma.meal.count.mockResolvedValue(1);
         prisma.meal.findMany.mockResolvedValue([SAFE('meal-1')]);
 
-        await service.update('client', 'clerk_1', 'booking-1', {
-          meals: [{ mealId: 'meal-1', portions: 10 }],
-        });
-        expect(prisma.booking.update.mock.calls[0][0].data).toMatchObject({
-          extraPortionsCents: 1_800, // 6 × 3 €
-          extraPersonsCents: 0,
-          amountTtc: 21_800,
-        });
-
-        // 8 portions were 4 too many for 2 people; they are 2 too many for 3.
-        prisma.booking.findFirst.mockResolvedValue({
-          ...booked,
-          bookingMeals: [{ ...bookedLine, portions: 8 }],
-          extraPortionsCents: 1_200,
-          amountTtc: 21_200,
-          amountAfterTax: 10_600,
-        });
         await service.update('client', 'clerk_1', 'booking-1', { persons: 3 });
-        expect(prisma.booking.update.mock.calls[1][0].data).toMatchObject({
+        expect(prisma.booking.update.mock.calls[0][0].data).toMatchObject({
           extraPersonsCents: 1_800,
-          extraPortionsCents: 600,
-          amountTtc: 22_400,
+          extraPortionsCents: 0,
         });
       });
     });

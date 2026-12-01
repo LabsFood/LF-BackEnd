@@ -2,6 +2,7 @@ import { HttpException, UnprocessableEntityException } from '@nestjs/common';
 
 import { DAY_MS, parisMinute, parisToday } from '../../../common/paris-time';
 import {
+  shoppingListFinal,
   shoppingListFrozen,
   shoppingListNotSent,
   shoppingListUpdated,
@@ -21,10 +22,12 @@ export interface ListState {
   version: number;
   sentAt: Date | null;
   finalReceivedAt: Date | null;
+  /** The batch cooker sent the final version (MajorD, 01/12). */
+  finalSentAt?: Date | null;
 }
 
 export type ListStatus =
-  'preparing' | 'sent' | 'update_sent' | 'final_received' | 'frozen';
+  'preparing' | 'sent' | 'update_sent' | 'final_received' | 'final_sent' | 'frozen';
 
 /** A client's answer on one line, kept with the quantity they answered. */
 export interface ClientMark {
@@ -79,10 +82,18 @@ export const marksApply = (list: ListState): boolean =>
   !!list.sentAt && !!list.finalReceivedAt && list.finalReceivedAt >= list.sentAt;
 
 export function listStatus(list: ListState, deadline: Date, now: Date): ListStatus {
+  if (list.finalSentAt) return 'final_sent';
   if (now >= deadline) return 'frozen';
   if (list.version === 0) return 'preparing';
   if (marksApply(list)) return 'final_received';
   return list.version > 1 ? 'update_sent' : 'sent';
+}
+
+/** Why the batch cooker may not change the list now (final version sent), or null. */
+export function changeRefusal(
+  list: Pick<ListState, 'finalSentAt'> | null,
+): HttpException | null {
+  return list?.finalSentAt ? shoppingListFinal(list.finalSentAt) : null;
 }
 
 /** Why the client may not send their final list now, or null. */
@@ -93,6 +104,7 @@ export function submitRefusal(
   seenVersion: number,
 ): HttpException | null {
   if (list.version === 0) return shoppingListNotSent();
+  if (list.finalSentAt) return shoppingListFinal(list.finalSentAt);
   if (now >= deadline) return shoppingListFrozen(deadline);
   if (seenVersion !== list.version) return shoppingListUpdated(list.version);
   return null;

@@ -52,55 +52,29 @@ describe('the supplements an offer sets (decision of 29/11)', () => {
       rules,
     );
 
-  it('charges each portion beyond those included, dish by dish', () => {
-    expect(price(2, [4, 4, 4]).extraPortionsCents).toBe(0);
-    expect(price(2, [5, 4, 6]).extraPortionsCents).toBe(900); // (1 + 0 + 2) × 3 €
-    expect(price(2, [20, 20, 20]).extraPortionsCents).toBe(14400); // 48 × 3 €
-    // Fewer portions on one dish never pay for another.
-    expect(price(2, [2, 6, 4]).extraPortionsCents).toBe(600);
-    // Half portions (a child) cost half.
-    expect(price(2, [4.5]).extraPortionsCents).toBe(150);
+  it('never prices portions: 1 person = 1 portion of each dish (MajorD, 01/12)', () => {
+    // An offer that still carries portion fields from before: ignored.
+    expect(OWN).toMatchObject({ includedPortions: null, extraPortionCents: 0 });
+    expect(price(2, [5, 4, 6]).extraPortionsCents).toBe(0);
+    expect(price(2, [20, 20, 20]).extraPortionsCents).toBe(0);
   });
 
-  it('gives each extra person their own portions: they are not paid twice', () => {
-    expect(coveredPortions(2, OWN)).toBe(4);
-    expect(coveredPortions(3, OWN)).toBe(6); // 4 for 2 is 2 each
-    expect(price(3, [6, 6, 6])).toMatchObject({
-      extraPersonsCents: 1800,
-      extraPortionsCents: 0,
-    });
-    expect(price(3, [7, 6, 6]).extraPortionsCents).toBe(300);
-    // An uneven share rounds up, to the client's benefit: 3 for 2 is 2 each.
-    expect(coveredPortions(3, { ...OWN, includedPortions: 3 })).toBe(5);
-    // Fewer people than included, or no headcount: what the offer says.
-    expect(coveredPortions(1, OWN)).toBe(4);
-    expect(coveredPortions(null, OWN)).toBe(4);
+  it('cooks each dish for the persons booked', () => {
+    expect(coveredPortions(2, OWN)).toBe(2);
+    expect(coveredPortions(5, OWN)).toBe(5);
+    expect(coveredPortions(5, RULES)).toBe(5);
+    // No headcount: the household decides.
+    expect(coveredPortions(null, OWN)).toBeNull();
+    expect(coveredPortions(0, OWN)).toBeNull();
   });
 
-  it('leaves portions free on an offer that sets none, and on a formule', () => {
-    expect(price(2, [20, 20], RULES).extraPortionsCents).toBe(0);
-    expect(coveredPortions(2, RULES)).toBeNull();
-    expect(
-      supplementsFor(
-        {
-          persons: 8,
-          portions: [20],
-          extraMeals: 0,
-          shoppingFeeCents: 0,
-          formule: true,
-        },
-        OWN,
-      ).extraPortionsCents,
-    ).toBe(0);
-  });
-
-  it('counts in the total, and in what is left after the tax credit', () => {
+  it('charges the extra persons only, in the total and after the tax credit', () => {
     expect(bookingAmounts(15000, price(3, [7, 6, 6]))).toMatchObject({
       priceCents: 15000,
       extraPersonsCents: 1800,
-      extraPortionsCents: 300,
-      amountTtc: 17100,
-      amountAfterTax: 8550,
+      extraPortionsCents: 0,
+      amountTtc: 16800,
+      amountAfterTax: 8400,
     });
   });
 });

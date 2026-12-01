@@ -109,6 +109,14 @@ export const shoppingListNotSent = (): ConflictException =>
     message: 'The batch cooker has not sent the shopping list yet.',
   });
 
+/** The batch cooker has sent the final version: nobody changes the list any more. */
+export const shoppingListFinal = (finalSentAt: Date): ConflictException =>
+  new ConflictException({
+    code: 'SHOPPING_LIST_FINAL',
+    message: 'The final version of the shopping list has been sent.',
+    finalSentAt,
+  });
+
 /** The client changes or resends the list after the deadline (noon the day before). */
 export const shoppingListFrozen = (frozenSince: Date): ConflictException =>
   new ConflictException({

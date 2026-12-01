@@ -29,6 +29,7 @@ import {
 } from '../dishes/domain/recipes.rules';
 import {
   applyReplies,
+  changeRefusal,
   changesSinceSent,
   ChefReply,
   ClientMark,
@@ -235,18 +236,27 @@ export class ShoppingListsService {
     const order = (await aislesInForce(this.prisma)).map((aisle) => aisle.code);
     const marks = currentMarks(list);
     const replies = repliesOf(list);
+    const { dishes, origins } = await this.dishOrigins(bookingId);
+    // Which dishes ask for each line: shown under it, the same on both sides.
+    const withOrigin = <T extends Line>(line: T) => ({
+      ...line,
+      fromDishes: origins.get(lineKey(line)) ?? [],
+    });
     const common = {
       generatedAt: list.generatedAt,
       version: list.version,
       sentAt: list.sentAt,
       finalReceivedAt: list.finalReceivedAt,
+      finalSentAt: list.finalSentAt,
       marksUpdatedAt: list.marksVersion === list.version ? list.marksUpdatedAt : null,
     };
 
     if (options.forClient) {
-      // Frozen with nothing ever sent: the final list is the one the chef has.
+      // Frozen with nothing ever sent: the final list is the one the chef has. Once the
+      // final version is sent, both sides read that version, whoever shops.
       const lines =
-        options.clientShops || (options.frozen && list.version === 0)
+        !list.finalSentAt &&
+        (options.clientShops || (options.frozen && list.version === 0))
           ? linesOf(list.items)
           : sentLinesOf(list);
       return {
@@ -256,10 +266,10 @@ export class ShoppingListsService {
             lines.filter((line) => !line.providedByChef),
             marks,
             replies,
-          ),
+          ).map(withOrigin),
           order,
         ),
-        providedByChef: lines.filter((line) => line.providedByChef),
+        providedByChef: lines.filter((line) => line.providedByChef).map(withOrigin),
       };
     }
 
@@ -267,16 +277,108 @@ export class ShoppingListsService {
     const changes = list.version > 0 ? changesSinceSent(sentLinesOf(list), live) : null;
     return {
       ...common,
+      /** The portions each dish is cooked for: the batch cooker may adjust them. */
+      dishes,
       pendingChanges: !!changes && Object.values(changes).some((c) => c.length > 0),
       changesSinceSent: changes,
       groups: groupByAisle(
         withMarks(live, marks, replies).map((line) => ({
-          ...line,
+          ...withOrigin(line),
           providedByChef: !!line.providedByChef,
         })),
         order,
       ),
     };
+  }
+
+  /**
+   * The booked dishes, the portions each is cooked for and those its recipe is written
+   * for, and which dishes ask for each line (by `lineKey`). Reads the pinned version
+   * when there is one, the live recipe otherwise; pins nothing.
+   */
+  private async dishOrigins(bookingId: string) {
+    const meals = await this.prisma.bookingMeal.findMany({
+      where: { bookingId },
+      select: {
+        mealId: true,
+        portions: true,
+        meal: { select: { name: true, portions: true, ingredients: true } },
+        recipe: { select: { portions: true, ingredients: true } },
+      },
+      orderBy: { meal: { name: 'asc' } },
+    });
+    const origins = new Map<string, string[]>();
+    for (const bm of meals) {
+      const ingredients = bm.recipe?.ingredients ?? bm.meal.ingredients;
+      for (const line of scale(ingredients, 1, 1)) {
+        const key = lineKey(line);
+        const names = origins.get(key) ?? [];
+        if (!names.includes(bm.meal.name)) origins.set(key, [...names, bm.meal.name]);
+      }
+    }
+    return {
+      dishes: meals.map((bm) => ({
+        mealId: bm.mealId,
+        name: bm.meal.name,
+        portions: bm.portions,
+        recipePortions: bm.recipe?.portions ?? bm.meal.portions,
+      })),
+      origins,
+    };
+  }
+
+  /**
+   * The batch cooker cooks one dish for another number of portions than the persons
+   * booked (a whole cake for 5): the list follows, pro rata. The price does not move.
+   */
+  async setDishPortions(bookingId: string, mealId: string, portions: number) {
+    const list = await this.getByBookingId(bookingId);
+    const refusal = changeRefusal(list);
+    if (refusal) throw refusal;
+    const { count } = await this.prisma.bookingMeal.updateMany({
+      where: { bookingId, mealId },
+      data: { portions },
+    });
+    if (count === 0) throw new NotFoundException('This dish is not in the prestation.');
+    return this.regenerateForBooking(bookingId);
+  }
+
+  /**
+   * MajorD, 01/12: the batch cooker sends the final version once both sides have
+   * ticked. It is sent like any version (a new one if the lines changed), then frozen
+   * for both sides: the reference of the groceries, whoever does them.
+   */
+  async finalize(bookingId: string) {
+    if (!(await this.getByBookingId(bookingId)))
+      await this.regenerateForBooking(bookingId);
+    return this.locked(bookingId, async (tx, listId) => {
+      const list = await tx.shoppingList.findUniqueOrThrow({
+        where: { id: listId },
+        include: { items: true },
+      });
+      const refusal = changeRefusal(list);
+      if (refusal) throw refusal;
+      const lines = linesOf(list.items);
+      const changes =
+        list.version > 0 ? changesSinceSent(sentLinesOf(list), lines) : null;
+      const changed =
+        list.version === 0 || Object.values(changes ?? {}).some((c) => c.length > 0);
+      const version = changed ? list.version + 1 : list.version;
+      const marks = keptMarks(lines, currentMarks(list));
+      const now = new Date();
+      await tx.shoppingList.update({
+        where: { id: listId },
+        data: {
+          version,
+          sentAt: changed ? now : list.sentAt,
+          sentLines: json(lines),
+          clientMarks: json(marks),
+          marksVersion: marks.length ? version : null,
+          finalSentAt: now,
+        },
+      });
+      return { version };
+    });
   }
 
   /**
@@ -292,6 +394,8 @@ export class ShoppingListsService {
         where: { id: listId },
         include: { items: true },
       });
+      const refusal = changeRefusal(list);
+      if (refusal) throw refusal;
       const sent = linesOf(list.items);
       const version = list.version + 1;
       const marks = keptMarks(sent, currentMarks(list));
@@ -393,6 +497,8 @@ export class ShoppingListsService {
   async reply(bookingId: string, input: ReplyInput[]) {
     return this.locked(bookingId, async (tx, listId) => {
       const list = await tx.shoppingList.findUniqueOrThrow({ where: { id: listId } });
+      const refusal = changeRefusal(list);
+      if (refusal) throw refusal;
       const now = new Date();
       const before = repliesOf(list);
       const replies = applyReplies(
@@ -460,8 +566,10 @@ export class ShoppingListsService {
         message: `Each ingredient once per unit: ${twice.map((l) => `${l.name} (${l.unit})`).join(', ')} is listed twice.`,
       });
     }
-    if (!(await this.getByBookingId(bookingId)))
-      await this.regenerateForBooking(bookingId);
+    const existing = await this.getByBookingId(bookingId);
+    const refusal = changeRefusal(existing);
+    if (refusal) throw refusal;
+    if (!existing) await this.regenerateForBooking(bookingId);
     await this.locked(bookingId, async (tx, listId) => {
       const items = await tx.shoppingItem.findMany({
         where: { shoppingListId: listId },
@@ -496,6 +604,8 @@ export class ShoppingListsService {
 
   /** Back to the list the recipes give: every correction dropped. */
   async reset(bookingId: string) {
+    const refusal = changeRefusal(await this.getByBookingId(bookingId));
+    if (refusal) throw refusal;
     const lines = await this.computedLines(bookingId);
     await this.locked(bookingId, async (tx, listId) => {
       await tx.shoppingItem.deleteMany({

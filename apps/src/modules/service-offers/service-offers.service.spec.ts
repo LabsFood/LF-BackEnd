@@ -95,7 +95,11 @@ describe('ServiceOffersService', () => {
 
       const [own, unset] = await service.list('clerk-1');
 
-      expect(own).toMatchObject({ ...OWN, supplements: OWN });
+      // The stored portion fields stay, but nothing applies them (MajorD, 01/12).
+      expect(own).toMatchObject({
+        ...OWN,
+        supplements: { ...OWN, includedPortions: null, extraPortionCents: 0 },
+      });
       expect(unset.supplements).toEqual({
         includedPersons: 3,
         extraPersonCents: 1500,
@@ -148,7 +152,7 @@ describe('ServiceOffersService', () => {
       });
     });
 
-    it('prices people and portions beyond what the offer includes', async () => {
+    it('prices the persons beyond what the offer includes, never portions', async () => {
       prisma.serviceOffer.findFirst.mockResolvedValue({
         ...ROW,
         ...OWN,
@@ -162,18 +166,10 @@ describe('ServiceOffersService', () => {
       ).resolves.toMatchObject({
         priceCents: 18000,
         extraPersonsCents: 1800,
-        extraPortionsCents: 900, // 1 portion beyond 6, on 3 dishes
-        amountTtc: 20700,
-        coveredPortions: 6,
-        rules: { ...OWN, extraMealCents: 800 },
-      });
-      // No dish chosen yet: nothing to add for portions.
-      await expect(
-        service.price('offer-1', { persons: 2, portions: 20, meals: 0 }),
-      ).resolves.toMatchObject({ extraPortionsCents: 0, coveredPortions: 4 });
-      // A headcount or dishes left out: the offer's dishes, its people.
-      await expect(service.price('offer-1', { portions: 5 })).resolves.toMatchObject({
-        extraPortionsCents: 900,
+        extraPortionsCents: 0,
+        amountTtc: 19800,
+        // 1 person = 1 portion of each dish.
+        coveredPortions: 3,
       });
     });
   });
