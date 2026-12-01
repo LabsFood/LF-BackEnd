@@ -177,3 +177,38 @@ export function stripeErrorFields(error: unknown) {
     stripeRequestId: err.requestId,
   };
 }
+
+/** One open requirement of a v2 account, as `include=requirements` returns it. */
+interface RequirementEntry {
+  /** The field path Stripe still wants, e.g. `representative.date_of_birth.day`. */
+  description?: string | null;
+  /** `user`: the chef has to act. `stripe`: Stripe is reviewing what was sent. */
+  awaiting_action_from?: string | null;
+  errors?: unknown[] | null;
+}
+
+/**
+ * Open requirements of a connected account. `null` when Stripe cannot be read, so the
+ * caller falls back to the mirrored flags instead of failing the whole status.
+ */
+export async function getAccountRequirements(
+  stripe: Stripe,
+  accountId: string,
+): Promise<RequirementEntry[] | null> {
+  try {
+    const account = (await stripe.rawRequest(
+      'GET',
+      `/v2/core/accounts/${accountId}`,
+      { include: ['requirements'] },
+      options,
+    )) as { requirements?: { entries?: RequirementEntry[] | null } | null };
+    return account.requirements?.entries ?? [];
+  } catch (error) {
+    logger.warn({
+      event: 'stripe.v2_call_failed',
+      step: 'get_requirements',
+      ...stripeErrorFields(error),
+    });
+    return null;
+  }
+}

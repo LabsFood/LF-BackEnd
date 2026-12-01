@@ -52,6 +52,43 @@ export class StripeConnectStatusDto {
     example: false,
   })
   detailsSubmitted!: boolean;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    type: () => StripeOnboardingProgressDto,
+    description:
+      'Where the chef stands in the hosted onboarding, read live from the account ' +
+      'requirements. `null` when Stripe could not be reached: fall back to the flags.',
+  })
+  onboarding?: StripeOnboardingProgressDto | null;
+}
+
+export class StripeOnboardingProgressDto {
+  @ApiProperty({
+    enum: ['none', 'not_started', 'incomplete', 'verifying', 'active'],
+    description:
+      '`not_started`: account created, nothing entered. `incomplete`: something still ' +
+      'missing. `verifying`: nothing left for the chef, Stripe is checking. `active`: ' +
+      'payouts enabled.',
+    example: 'incomplete',
+  })
+  state!: 'none' | 'not_started' | 'incomplete' | 'verifying' | 'active';
+
+  @ApiProperty({
+    isArray: true,
+    enum: ['business', 'identity', 'bank_account', 'terms'],
+    description: 'What the chef still has to give Stripe, in display order.',
+    example: ['identity', 'bank_account'],
+  })
+  missing!: ('business' | 'identity' | 'bank_account' | 'terms')[];
+
+  @ApiProperty({
+    isArray: true,
+    enum: ['business', 'identity', 'bank_account', 'terms'],
+    description: 'Missing groups where Stripe rejected what was sent.',
+    example: [],
+  })
+  withErrors!: ('business' | 'identity' | 'bank_account' | 'terms')[];
 }
 
 export class SepaMandateSetupIntentDto {
