@@ -350,7 +350,7 @@ describe('RecipeImportService', () => {
       status: 'failed',
       errorCode: 'AI_BUDGET_REACHED',
     });
-    expect(String(rows.get('imp-1')?.errorMessage)).toContain('budget IA');
+    expect(String(rows.get('imp-1')?.errorMessage)).toContain('budget d’Artemis');
   });
 
   it('retire un champ facultatif refusé plutôt que de perdre l’import', async () => {

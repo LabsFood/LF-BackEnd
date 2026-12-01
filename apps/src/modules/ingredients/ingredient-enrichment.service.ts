@@ -337,7 +337,7 @@ export class IngredientEnrichmentService {
         failed.push({
           id: row.id,
           name: row.name,
-          message: "L'IA n'a pas rendu de fiche.",
+          message: "Artemis n'a pas rendu de fiche.",
         });
         continue;
       }
