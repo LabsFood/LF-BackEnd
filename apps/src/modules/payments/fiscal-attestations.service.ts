@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 
+import { POSTCODES_OUTSIDE_FRANCE } from '../../common/commune.rules';
 import type { PaymentMethod } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
@@ -205,7 +206,14 @@ export class FiscalAttestationsService {
           gte: new Date(Date.UTC(year, 0, 1)),
           lt: new Date(Date.UTC(year + 1, 0, 1)),
         },
-        ...(clientId ? { booking: { clientId } } : {}),
+        booking: {
+          ...(clientId ? { clientId } : {}),
+          // A prestation in Monaco gives no French tax credit (MajorD, 2026-12-02).
+          OR: [
+            { addressPostalCode: null },
+            { addressPostalCode: { notIn: [...POSTCODES_OUTSIDE_FRANCE] } },
+          ],
+        },
       },
       select: {
         amountTtc: true,

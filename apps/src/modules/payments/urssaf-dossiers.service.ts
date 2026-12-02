@@ -77,11 +77,20 @@ export class UrssafDossiersService {
 
     // The town must be a commune of the postcode (ADDRESS_CITY_MISMATCH, naming the
     // right ones); fails closed when geo.api.gouv.fr does not answer.
-    await this.geo.assertCommune(
+    const commune = await this.geo.assertCommune(
       dossier.address.postalCode,
       dossier.address.city,
       'address.city',
     );
+    // Monaco (98000) is served by Lab's Food but is not France: URSSAF's immediate
+    // advance is a French tax credit, for a home in France.
+    if (commune?.country && commune.country !== 'FR') {
+      throw new UnprocessableEntityException({
+        code: 'ADDRESS_OUTSIDE_FRANCE',
+        message:
+          "The immediate advance only serves a home in France; Monaco's postcode 98000 is not one.",
+      });
+    }
 
     const sealed = this.sealed(user.id, JSON.stringify(dossier));
     const previous = await this.prisma.urssafClientDossier.findUnique({

@@ -6,7 +6,7 @@ import {
   CompanyLegalForm,
   WorkAuthorizationStatus,
 } from '../../../generated/prisma/client';
-import { Commune, communeKey } from '../../../common/commune.rules';
+import { Commune, communeKey, isOutsideFrance } from '../../../common/commune.rules';
 
 /**
  * Pure rules behind FLOW-01. No database, no I/O — everything here is a function of
@@ -347,9 +347,13 @@ function passesLuhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
-/** Metropolitan France including Corsica: 01000–95999 (FLOW-01 §2). */
+/**
+ * Metropolitan France including Corsica: 01000–95999 (FLOW-01 §2), and Monaco's
+ * 98000 (MajorD, 2026-12-02).
+ */
 export function isValidPostcode(postcode: string): boolean {
   if (!/^\d{5}$/.test(postcode)) return false;
+  if (isOutsideFrance(postcode)) return true;
   const department = Number(postcode.slice(0, 2));
   return department >= 1 && department <= 95;
 }

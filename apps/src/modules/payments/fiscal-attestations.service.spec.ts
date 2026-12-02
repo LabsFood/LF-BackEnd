@@ -194,7 +194,14 @@ describe('FiscalAttestationsService', () => {
       expect.objectContaining({
         where: expect.objectContaining({
           status: 'succeeded',
-          booking: { clientId: 'user-1' },
+          // Monaco gives no French tax credit: its prestations stay out.
+          booking: {
+            clientId: 'user-1',
+            OR: [
+              { addressPostalCode: null },
+              { addressPostalCode: { notIn: ['98000'] } },
+            ],
+          },
           paidAt: {
             gte: new Date('2026-01-01T00:00:00.000Z'),
             lt: new Date('2027-01-01T00:00:00.000Z'),

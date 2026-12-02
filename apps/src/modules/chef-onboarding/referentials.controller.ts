@@ -53,6 +53,7 @@ const shaped = (c: CatalogCommune) => ({
   insee: c.insee,
   department: c.department,
   region: c.region,
+  country: c.country ?? 'FR',
 });
 
 const METRO_CODES: ReadonlySet<string> = new Set(METROPOLITAN_REGIONS.map((r) => r.code));
@@ -94,7 +95,8 @@ export class ReferentialsController {
     description:
       'All the communes of a metropolitan region (code from `GET /referentials/regions`), ' +
       'alphabetical, from the official commune base (INSEE COG, refreshed weekly from ' +
-      'geo.api.gouv.fr, served from memory). `name` and `insee` are what ' +
+      'geo.api.gouv.fr, served from memory). Monaco (`99138`, department and country ' +
+      "`MC`) comes with Provence-Alpes-Côte d'Azur. `name` and `insee` are what " +
       '`interventionZones[].cities` takes. 404 `REGION_NOT_FOUND` for any other code. Public.',
   })
   @ApiParam({ name: 'code', example: '11' })
@@ -102,7 +104,15 @@ export class ReferentialsController {
     description: 'Every commune, as name, INSEE code, department and region.',
     schema: {
       example: {
-        communes: [{ name: 'Arpajon', insee: '91021', department: '91', region: '11' }],
+        communes: [
+          {
+            name: 'Arpajon',
+            insee: '91021',
+            department: '91',
+            region: '11',
+            country: 'FR',
+          },
+        ],
       },
     },
   })
@@ -125,6 +135,7 @@ export class ReferentialsController {
       'commune of metropolitan France by name, accents, case and hyphens aside: a name ' +
       'that starts with it first, then the most populated; 20 at most. `postcode` lists ' +
       'the communes a postcode serves, anywhere in France (none for an unknown one). ' +
+      'Monaco (98000, `country` `MC`) is found both ways. ' +
       'From the official commune base, refreshed weekly, served from memory: never ' +
       'waits on geo.api.gouv.fr. 400 `COMMUNES_QUERY_INVALID` otherwise. Public.',
   })
@@ -134,7 +145,15 @@ export class ReferentialsController {
     description: 'The communes found, as name, INSEE code, department and region.',
     schema: {
       example: {
-        communes: [{ name: 'Mougins', insee: '06085', department: '06', region: '93' }],
+        communes: [
+          {
+            name: 'Mougins',
+            insee: '06085',
+            department: '06',
+            region: '93',
+            country: 'FR',
+          },
+        ],
       },
     },
   })

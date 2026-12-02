@@ -48,6 +48,29 @@ describe('CommunesCatalogService', () => {
     expect(catalog.byRegion('84')).toHaveLength(30_000);
   });
 
+  it('serves Monaco (98000, country MC) with PACA, and keeps it through a refresh', async () => {
+    const monaco = {
+      name: 'Monaco',
+      insee: '99138',
+      department: 'MC',
+      region: '93',
+      country: 'MC',
+    };
+    const shipped = new CommunesCatalogService();
+    expect(shipped.search('monac')[0]).toMatchObject(monaco);
+    expect(shipped.byPostcode('98000')).toEqual([expect.objectContaining(monaco)]);
+    expect(shipped.byRegion('93')).toContainEqual(expect.objectContaining(monaco));
+
+    const catalog = CommunesCatalogService.withRows([]);
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => Array.from({ length: 30_000 }, (_, i) => upstreamRow(i)),
+    });
+    await expect(catalog.refresh()).resolves.toBe(true);
+    expect(catalog.byPostcode('98000')).toEqual([expect.objectContaining(monaco)]);
+    expect(catalog.byRegion('84')).toHaveLength(30_000);
+  });
+
   it('keeps the current list when the answer looks truncated', async () => {
     const catalog = CommunesCatalogService.withRows(fromUpstream([upstreamRow(1)]) ?? []);
     fetchMock.mockResolvedValue({

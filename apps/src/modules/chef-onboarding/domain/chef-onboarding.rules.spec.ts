@@ -408,12 +408,15 @@ describe('isValidSiret', () => {
   );
 });
 
-describe('isValidPostcode (metropolitan France, Corsica included)', () => {
-  it.each(['69003', '01000', '95999', '20000', '75001'])('accepts %s', (value) => {
-    expect(isValidPostcode(value)).toBe(true);
-  });
+describe('isValidPostcode (metropolitan France, Corsica and Monaco included)', () => {
+  it.each(['69003', '01000', '95999', '20000', '75001', '98000'])(
+    'accepts %s',
+    (value) => {
+      expect(isValidPostcode(value)).toBe(true);
+    },
+  );
 
-  it.each(['97400', '98000', '00999', '9500', 'ABCDE', ''])('rejects %s', (value) => {
+  it.each(['97400', '98800', '00999', '9500', 'ABCDE', ''])('rejects %s', (value) => {
     expect(isValidPostcode(value)).toBe(false);
   });
 });

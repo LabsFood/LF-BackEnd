@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 
-import { communeKey } from '../common/commune.rules';
+import { COMMUNES_OUTSIDE_FRANCE, communeKey } from '../common/commune.rules';
 
 /**
  * Every current French commune, in memory, so that a list or a search never
@@ -26,6 +26,8 @@ export interface CatalogCommune {
   region: string;
   postcodes: string[];
   population: number;
+  /** ISO 3166-1 alpha-2; absent means France. `MC` for Monaco. */
+  country?: string;
 }
 
 interface Indexed extends CatalogCommune {
@@ -59,8 +61,25 @@ interface UpstreamCommune {
   population?: number;
 }
 
+/**
+ * Places served outside France (Monaco), added to whichever list is current: the
+ * weekly refresh replaces the French communes, never these.
+ */
+const OUTSIDE_FRANCE: CatalogCommune[] = COMMUNES_OUTSIDE_FRANCE.map((c) => ({
+  name: c.nom,
+  insee: c.code,
+  department: c.codeDepartement,
+  region: c.codeRegion,
+  postcodes: [...c.codesPostaux],
+  population: c.population,
+  country: c.country,
+}));
+
 const index = (rows: CatalogCommune[]): Indexed[] =>
-  rows
+  [
+    ...rows.filter((c) => !OUTSIDE_FRANCE.some((o) => o.insee === c.insee)),
+    ...OUTSIDE_FRANCE,
+  ]
     .map((c) => ({ ...c, key: communeKey(c.name) }))
     .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 

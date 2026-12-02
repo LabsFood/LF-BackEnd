@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { CARD_ONLY_OUTSIDE_FRANCE, isOutsideFrance } from '../../common/commune.rules';
 import { AuditService } from '../../common/audit/audit.service';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -155,7 +156,15 @@ export class BookingPaymentsService {
         },
       })) > 0;
 
-    if (this.urssaf.enabled && advanceAccepted(chef.sapProfile, chef.sepaMandate)) {
+    // Monaco (98000): card only (MajorD, 2026-12-02). The advance and CESU are left
+    // out, like a method the batch cooker does not take, and there is no tax credit.
+    const cardOnly = isOutsideFrance(booking.addressPostalCode);
+
+    if (
+      !cardOnly &&
+      this.urssaf.enabled &&
+      advanceAccepted(chef.sapProfile, chef.sepaMandate)
+    ) {
       const link = await this.prisma.urssafLink.findUnique({
         where: {
           clientId_chefProfileId: { clientId: client.id, chefProfileId: chef.id },
@@ -196,7 +205,7 @@ export class BookingPaymentsService {
         dueNowCents: remaining,
       });
     }
-    if (cesuAccepted(chef.sapProfile, chef.sepaMandate)) {
+    if (!cardOnly && cesuAccepted(chef.sapProfile, chef.sepaMandate)) {
       methods.push({
         id: 'cesu',
         available: true,
@@ -221,7 +230,9 @@ export class BookingPaymentsService {
         totalCents: coverage.amountTtcCents,
         paidCents: coverage.coveredAmountCents,
         remainingCents: remaining,
-        taxCreditCents: coverage.amountTtcCents - afterTaxCredit(coverage.amountTtcCents),
+        taxCreditCents: cardOnly
+          ? 0
+          : coverage.amountTtcCents - afterTaxCredit(coverage.amountTtcCents),
         currency: booking.currency.toLowerCase(),
       },
       methods,
@@ -311,6 +322,9 @@ export class BookingPaymentsService {
   private async sendToUrssaf(booking: PayBooking, clientId: string) {
     const client = { id: clientId };
     assertPayable(booking);
+    if (isOutsideFrance(booking.addressPostalCode)) {
+      throw new UnprocessableEntityException(CARD_ONLY_OUTSIDE_FRANCE);
+    }
     await assertMethodCombinable(this.prisma, booking.id, 'avance_immediate');
 
     const chef = booking.chefProfile;

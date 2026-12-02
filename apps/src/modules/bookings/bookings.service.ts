@@ -20,6 +20,7 @@ import {
   type PaymentMethod,
   Prisma,
 } from '../../generated/prisma/client';
+import { CARD_ONLY_OUTSIDE_FRANCE, isOutsideFrance } from '../../common/commune.rules';
 import { GeoService } from '../../integrations/geo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -347,6 +348,10 @@ export class BookingsService {
     // request the batch cooker accepts; nothing is charged before the session.
     const paymentMethod = caller.role === 'client' ? (dto.paymentMethod ?? null) : null;
     if (paymentMethod) {
+      // Monaco (98000): card only (MajorD, 2026-12-02).
+      if (paymentMethod !== 'cb' && isOutsideFrance(address.addressPostalCode)) {
+        throw new UnprocessableEntityException(CARD_ONLY_OUTSIDE_FRANCE);
+      }
       await this.assertPaymentMethod(offer.chefProfileId, clientId, paymentMethod);
     }
 
@@ -522,6 +527,14 @@ export class BookingsService {
         fields.addressCity ?? booking.addressCity,
         'addressCity',
       );
+      // A request made for France with the advance or CESU cannot move to Monaco.
+      if (
+        booking.paymentMethod &&
+        booking.paymentMethod !== 'cb' &&
+        isOutsideFrance(fields.addressPostalCode ?? booking.addressPostalCode)
+      ) {
+        throw new UnprocessableEntityException(CARD_ONLY_OUTSIDE_FRANCE);
+      }
     }
 
     // Recettes lot 3 (LF-0269, R40): 72 hours before the start the dishes no longer

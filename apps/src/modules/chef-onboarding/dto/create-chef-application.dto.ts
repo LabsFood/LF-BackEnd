@@ -78,7 +78,8 @@ export class ApplicationAddressDto {
 
   @ApiPropertyOptional({
     default: 'FR',
-    description: 'Two-letter country code. Only France is served.',
+    description:
+      'Two-letter country code. Ignored: the postcode decides, `MC` for 98000 (Monaco), `FR` otherwise.',
     example: 'FR',
   })
   @IsOptional()

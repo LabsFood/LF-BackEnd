@@ -93,6 +93,7 @@ describe('ReferentialsController: lists a dropdown shows', () => {
         insee: '91021',
         department: '91',
         region: '11',
+        country: 'FR',
       });
     });
 
@@ -111,7 +112,20 @@ describe('ReferentialsController: lists a dropdown shows', () => {
         insee: '06085',
         department: '06',
         region: '93',
+        country: 'FR',
       });
+    });
+
+    it('finds Monaco, by name or by 98000, with its country', () => {
+      const monaco = {
+        name: 'Monaco',
+        insee: '99138',
+        department: 'MC',
+        region: '93',
+        country: 'MC',
+      };
+      expect(controller.findCommunes('monaco').communes).toContainEqual(monaco);
+      expect(controller.findCommunes(undefined, '98000').communes).toEqual([monaco]);
     });
 
     it('ignores accents, case and hyphens', () => {
