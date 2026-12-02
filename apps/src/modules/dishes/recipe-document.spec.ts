@@ -1,4 +1,4 @@
-import { PDF_SPEC_TIMEOUT, textOf } from '../../common/pdf/pdf.test-helpers';
+import { PDF_SPEC_TIMEOUT, streamsOf, textOf } from '../../common/pdf/pdf.test-helpers';
 import {
   ingredientBlocks,
   RecipeDocumentInput,
@@ -106,7 +106,7 @@ describe('renderRecipePdf (Recettes §7)', () => {
     expect(text).not.toContain('Autres');
   });
 
-  it('wears the LAB’S FOOD watermark on every page', async () => {
+  it('wears the mascot watermark on every page', async () => {
     const steps = Array.from({ length: 40 }, (_, i) => ({
       order: i + 1,
       text: 'Une étape assez longue pour remplir la page. '.repeat(4),
@@ -115,7 +115,8 @@ describe('renderRecipePdf (Recettes §7)', () => {
     }));
     const raw = (await renderRecipePdf({ ...INPUT, steps })).toString('latin1');
     const pages = (raw.match(/\/Type \/Page\b/g) ?? []).length;
-    const marks = textOf(Buffer.from(raw, 'latin1')).split("LAB'S FOOD").length - 1;
+    // The mascot is the first image loaded (/I1, before the header's logo), drawn once per page.
+    const marks = (streamsOf(Buffer.from(raw, 'latin1')).match(/\/I1 Do/g) ?? []).length;
 
     expect(pages).toBeGreaterThan(1);
     expect(marks).toBe(pages);

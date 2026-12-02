@@ -12,6 +12,7 @@ import {
   section,
   TEXT,
   toBuffer,
+  watermarked,
 } from '../../common/pdf/brand';
 import type { InvoiceLine } from './domain/payment-invoices.rules';
 
@@ -89,19 +90,21 @@ export function renderPaymentInvoicePdf(
 ): Promise<Buffer> {
   const { seller, client, booking } = snapshot;
   const sas = snapshot.issuer === 'sas';
-  const doc = new PDFDocument({
-    size: 'A4',
-    margin: 50,
-    pdfVersion: '1.7',
-    subset: 'PDF/A-3b',
-    font: FONT.text,
-    lang: 'fr-FR',
-    info: {
-      Title: `Facture ${snapshot.invoiceNumber}`,
-      Author: seller.displayName,
-      Subject: `Facture de prestation${booking.reference ? ` ${booking.reference}` : ''}`,
-    },
-  });
+  const doc = watermarked(
+    new PDFDocument({
+      size: 'A4',
+      margin: 50,
+      pdfVersion: '1.7',
+      subset: 'PDF/A-3b',
+      font: FONT.text,
+      lang: 'fr-FR',
+      info: {
+        Title: `Facture ${snapshot.invoiceNumber}`,
+        Author: seller.displayName,
+        Subject: `Facture de prestation${booking.reference ? ` ${booking.reference}` : ''}`,
+      },
+    }),
+  );
   const done = toBuffer(doc);
 
   brandHeader(doc, 'Facture', snapshot.invoiceNumber);

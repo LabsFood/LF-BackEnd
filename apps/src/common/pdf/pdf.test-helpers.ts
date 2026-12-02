@@ -77,3 +77,16 @@ export function textOf(pdf: Buffer): string {
  * fails specs that are right. The PDF specs call `jest.setTimeout(PDF_SPEC_TIMEOUT)`.
  */
 export const PDF_SPEC_TIMEOUT = 30_000;
+
+/** Every stream of the PDF, inflated: what the pages draw, for counting operators. */
+export function streamsOf(pdf: Buffer): string {
+  const raw = pdf.toString('latin1');
+  return [...raw.matchAll(/(<<[\s\S]*?>>)\s*stream\n([\s\S]*?)\nendstream/g)]
+    .map(([, dict, body]) => {
+      const bytes = Buffer.from(body, 'latin1');
+      return (dict.includes('/FlateDecode') ? inflateSync(bytes) : bytes).toString(
+        'latin1',
+      );
+    })
+    .join('\n');
+}
