@@ -397,6 +397,8 @@ describe('DishesService', () => {
         () => service.remove('clerk_1', 'dish-1'),
         () => service.publish('clerk_1', 'dish-1'),
         () => service.unpublish('clerk_1', 'dish-1'),
+        () => service.archive('clerk_1', 'dish-1'),
+        () => service.restore('clerk_1', 'dish-1'),
       ]) {
         const error = await write().catch((e: unknown) => e);
         expect(codeOf(error).code).toBe('CONTENT_NOT_OWNED');
@@ -1790,5 +1792,89 @@ describe('DishesService', () => {
     await expect(
       new DishesService(prisma, access).remove('clerk_1', 'dish-1'),
     ).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  describe('archive and restore (02/12)', () => {
+    it('archives a published dish and takes it out of every menu', async () => {
+      const { meal, menuDish, access, prisma } = harness();
+      meal.findUnique.mockResolvedValue(dishRow({ status: MealStatus.published }));
+
+      const view = await new DishesService(prisma, access).archive('clerk_1', 'dish-1');
+
+      expect(menuDish.deleteMany).toHaveBeenCalledWith({ where: { mealId: 'dish-1' } });
+      const { where, data } = meal.update.mock.calls[0][0];
+      expect(where).toMatchObject({ id: 'dish-1', status: MealStatus.published });
+      expect(data).toEqual({ status: MealStatus.archived });
+      expect(view.status).toBe(MealStatus.archived);
+    });
+
+    it('leaves a suspended dish to Lab’s Food, answering 409 DISH_SUSPENDED', async () => {
+      const { meal, access, prisma } = harness();
+      meal.findUnique.mockResolvedValue(dishRow({ status: MealStatus.suspended }));
+
+      const error = await new DishesService(prisma, access)
+        .archive('clerk_1', 'dish-1')
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      expect(codeOf(error).code).toBe('DISH_SUSPENDED');
+      expect(meal.update).not.toHaveBeenCalled();
+    });
+
+    it('changes nothing for an archived dish', async () => {
+      const { meal, menuDish, access, prisma } = harness();
+      meal.findUnique.mockResolvedValue(dishRow({ status: MealStatus.archived }));
+
+      await new DishesService(prisma, access).archive('clerk_1', 'dish-1');
+
+      expect(meal.update).not.toHaveBeenCalled();
+      expect(menuDish.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('restores an archived dish as a draft', async () => {
+      const { meal, access, prisma } = harness();
+      meal.findUnique.mockResolvedValue(dishRow({ status: MealStatus.archived }));
+
+      await new DishesService(prisma, access).restore('clerk_1', 'dish-1');
+
+      expect(meal.update.mock.calls[0][0].data).toEqual({ status: MealStatus.draft });
+    });
+
+    it('keeps a dropped express dish once restored', async () => {
+      const { meal, access, prisma } = harness();
+      meal.findUnique.mockResolvedValue(
+        dishRow({ status: MealStatus.archived, expressDecision: 'dropped' }),
+      );
+
+      await new DishesService(prisma, access).restore('clerk_1', 'dish-1');
+
+      expect(meal.update.mock.calls[0][0].data).toMatchObject({
+        status: MealStatus.draft,
+        expressDecision: 'kept',
+      });
+    });
+
+    it('changes nothing for a dish that is not archived', async () => {
+      const { meal, access, prisma } = harness();
+      meal.findUnique.mockResolvedValue(dishRow({ status: MealStatus.published }));
+
+      await new DishesService(prisma, access).restore('clerk_1', 'dish-1');
+
+      expect(meal.update).not.toHaveBeenCalled();
+    });
+
+    it('lists dropped express dishes with the archived ones', async () => {
+      const { meal, access, prisma } = harness();
+
+      await new DishesService(prisma, access).list('clerk_1');
+
+      expect(meal.findMany.mock.calls[0][0]).toMatchObject({
+        where: {
+          OR: expect.arrayContaining([
+            { expressDecision: 'dropped', status: MealStatus.archived },
+          ]),
+        },
+      });
+    });
   });
 });

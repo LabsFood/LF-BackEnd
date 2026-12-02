@@ -89,9 +89,15 @@ export class DishesService {
     const chef = await this.access.chef(clerkUserId);
     const dishes = await this.prisma.meal.findMany({
       // An express dish (custom request, 15/11) joins the list once kept.
+      // An express dish dropped by the batch cooker is archived: it comes with the
+      // other archived dishes, which the site lists apart (02/12).
       where: {
         chefProfileId: chef.id,
-        OR: [{ expressQuoteId: null }, { expressDecision: 'kept' }],
+        OR: [
+          { expressQuoteId: null },
+          { expressDecision: 'kept' },
+          { expressDecision: 'dropped', status: MealStatus.archived },
+        ],
       },
       orderBy: { updatedAt: 'desc' },
     });
@@ -364,6 +370,63 @@ export class DishesService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Archive a dish that cannot be deleted (one that was booked or offered, 02/12):
+   * off the site, out of the chef's menus, listed apart. A draft or a published dish
+   * only: a suspended one stays under Lab's Food's eye (409 `DISH_SUSPENDED`).
+   * Archiving an archived dish changes nothing.
+   */
+  async archive(clerkUserId: string, id: string) {
+    const chef = await this.access.chef(clerkUserId);
+    this.access.assertVerified(chef);
+    const dish = await this.access.writableDish(chef, id);
+    if (dish.status === MealStatus.archived)
+      return toDishView(dish, await this.fridgeDays());
+    if (dish.status === MealStatus.suspended) {
+      throw new ConflictException({
+        code: 'DISH_SUSPENDED',
+        message: 'This dish is suspended by Lab’s Food. Correct it instead.',
+      });
+    }
+    const archived = await this.prisma
+      .$transaction(async (tx) => {
+        await tx.menuDish.deleteMany({ where: { mealId: id } });
+        // The status read above is part of the write: a suspension made meanwhile
+        // is never overwritten.
+        return tx.meal.update({
+          where: { id, chefProfileId: chef.id, status: dish.status },
+          data: { status: MealStatus.archived },
+        });
+      })
+      .catch(changedMeanwhile);
+    return toDishView(archived, await this.fridgeDays());
+  }
+
+  /**
+   * Bring an archived dish back, as a draft. An express dish the batch cooker had
+   * dropped is then kept. Restoring a dish that is not archived changes nothing.
+   */
+  async restore(clerkUserId: string, id: string) {
+    const chef = await this.access.chef(clerkUserId);
+    this.access.assertVerified(chef);
+    const dish = await this.access.writableDish(chef, id);
+    if (dish.status !== MealStatus.archived)
+      return toDishView(dish, await this.fridgeDays());
+    const restored = await this.prisma.meal
+      .update({
+        where: { id, chefProfileId: chef.id, status: MealStatus.archived },
+        data: {
+          status: MealStatus.draft,
+          ...(dish.expressDecision === 'dropped' && {
+            expressDecision: 'kept' as const,
+            expressDecidedAt: new Date(),
+          }),
+        },
+      })
+      .catch(changedMeanwhile);
+    return toDishView(restored, await this.fridgeDays());
   }
 
   /**
