@@ -322,8 +322,10 @@ export class VitrineService {
           ),
         ),
       ...extras.price(chef.id),
-      // The amounts the client reads before booking, signed in or not: the
-      // shopping fee comes with the offer, and the tax credit covers both.
+      // The amounts the client reads before booking, signed in or not. The
+      // formule alone comes first (MajorD, 02/12): the shopping fee is an option
+      // the client can decline, so it gets its own amounts. The tax credit covers
+      // both; `clientPriceCents` keeps the total, fee included.
       serviceOffers: serviceOffers.map((offer) => {
         const clientPriceCents = offerClientCents(offer);
         const {
@@ -344,6 +346,10 @@ export class VitrineService {
           ),
           clientPriceCents,
           afterTaxCreditCents: afterTaxCredit(clientPriceCents),
+          formulaAfterTaxCreditCents: afterTaxCredit(offer.priceCents),
+          shoppingFeeAfterTaxCreditCents: offer.shoppingIncluded
+            ? afterTaxCredit(offer.shoppingFeeCents)
+            : 0,
         };
       }),
       dishes: dishes.map(toPublicDish),
@@ -468,16 +474,16 @@ export class VitrineService {
       offersShopping: (chefId: string) =>
         offers.some((row) => row.chefProfileId === chefId && row.shoppingIncluded),
       /**
-       * ponytail: the cheapest active service offer, shopping fee included. The spec wants the
+       * ponytail: the cheapest active service offer, without its shopping fee. The spec wants the
        * client price (chef's net plus commission); the commission lives on the
        * payments branch. Add it here when that lands.
        */
       price: (chefId: string) => {
-        // What the client pays for the offer alone: the shopping fee is billed
-        // with it when the chef does the shopping (`bookingAmounts`).
+        // The formule alone (MajorD, 02/12): the shopping fee is an option the
+        // client can decline at booking, so a "from" price never carries it.
         const totals = offers
           .filter((row) => row.chefProfileId === chefId)
-          .map(offerClientCents);
+          .map((row) => row.priceCents);
         const from = totals.length > 0 ? Math.min(...totals) : null;
         return {
           sessionFromCents: from,
