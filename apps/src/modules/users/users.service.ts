@@ -493,6 +493,7 @@ export class UsersService {
         bio: true,
         stripeChargesEnabled: true,
         stripePayoutsEnabled: true,
+        bankAccount: { select: { status: true } },
       },
     });
     if (!profile) {
@@ -521,6 +522,7 @@ export class UsersService {
       bio: profile.bio,
       stripeChargesEnabled: profile.stripeChargesEnabled,
       stripePayoutsEnabled: profile.stripePayoutsEnabled,
+      bankAccountStatus: profile.bankAccount?.status ?? null,
       activeOffers,
       openings: workingHours + extras,
       publishedMenus,

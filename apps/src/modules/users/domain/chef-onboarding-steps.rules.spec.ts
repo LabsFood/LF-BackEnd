@@ -7,6 +7,7 @@ const NOTHING = {
   bio: null,
   stripeChargesEnabled: false,
   stripePayoutsEnabled: false,
+  bankAccountStatus: null,
   activeOffers: 0,
   openings: 0,
   publishedMenus: 0,
@@ -19,13 +20,14 @@ describe('chefOnboarding (2026-11-24)', () => {
     expect(checklist.steps.map((s) => s.code)).toEqual([
       'showcase',
       'payouts',
+      'bank_account',
       'service_offer',
       'availability',
       'first_menu',
     ]);
     expect(checklist).toMatchObject({
       completed: 0,
-      total: 5,
+      total: 6,
       allDone: false,
       verified: true,
       online: false,
@@ -69,14 +71,26 @@ describe('chefOnboarding (2026-11-24)', () => {
       bio: 'Cuisine du Sud',
       stripeChargesEnabled: true,
       stripePayoutsEnabled: true,
+      bankAccountStatus: 'pending',
       activeOffers: 1,
       openings: 3,
       publishedMenus: 2,
     });
 
-    expect(checklist).toMatchObject({ completed: 5, allDone: true, online: true });
+    expect(checklist).toMatchObject({ completed: 6, allDone: true, online: true });
     expect(chefOnboarding({ ...NOTHING, isVerified: false, isActive: true }).online).toBe(
       false,
     );
+  });
+
+  it('counts a RIB once deposited, checked or not, and not once refused (02/12)', () => {
+    const step = (status: 'pending' | 'verified' | 'rejected' | null) =>
+      chefOnboarding({ ...NOTHING, bankAccountStatus: status }).steps.find(
+        (s) => s.code === 'bank_account',
+      )?.done;
+    expect(step(null)).toBe(false);
+    expect(step('pending')).toBe(true);
+    expect(step('verified')).toBe(true);
+    expect(step('rejected')).toBe(false);
   });
 });

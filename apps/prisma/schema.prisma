@@ -122,6 +122,7 @@ model ChefProfile {
   stripeDetailsSubmitted Boolean                     @default(false) @map("stripe_details_submitted")
   sapProfile             SapProfile?
   sepaMandate            SepaMandate?
+  bankAccount            ChefBankAccount?
   commissions            Commission[]
   commissionInvoices     CommissionInvoice[]
   paymentInvoices        PaymentInvoice[]
@@ -2413,4 +2414,53 @@ enum ReviewStatus {
   hidden
 
   @@map("review_status")
+}
+
+/// The bank account of the batch cooker's business, deposited in their space (MajorD
+/// 02/12): where Lab's Food sends a manual transfer (CESU, immediate advance, or a
+/// Stripe account that cannot be opened). One per chef: a new deposit replaces it
+/// and is checked again before any transfer.
+///
+/// The IBAN is sealed (`field-cipher`, `KYC_ENCRYPTION_KEY`); only an admin reads it
+/// back, and every read is audited (`bank_account.revealed`). The RIB itself sits in
+/// the private KYC bucket.
+model ChefBankAccount {
+  id            String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  chefProfileId String @unique(map: "uq_chef_bank_accounts_chef_profile_id") @map("chef_profile_id") @db.Uuid
+
+  holderName  String @map("holder_name") @db.VarChar(140)
+  /// `v1:<iv>:<tag>:<ciphertext>` of the normalised IBAN. Never logged.
+  ibanSealed  String @map("iban_sealed")
+  ibanLast4   String @map("iban_last4") @db.VarChar(4)
+  ibanCountry String @map("iban_country") @db.VarChar(2)
+  bic         String @db.VarChar(11)
+
+  documentPath      String @map("document_path") @db.VarChar(512)
+  documentFileName  String @map("document_file_name") @db.VarChar(255)
+  documentMimeType  String @map("document_mime_type") @db.VarChar(120)
+  documentSizeBytes Int    @map("document_size_bytes")
+
+  status          ChefBankAccountStatus @default(pending)
+  submittedAt     DateTime              @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  decidedAt       DateTime?             @map("decided_at") @db.Timestamptz(6)
+  /// The admin who decided; the audit log keeps the history.
+  decidedByUserId String?               @map("decided_by_user_id") @db.Uuid
+  /// Read verbatim by the batch cooker.
+  rejectionReason String?               @map("rejection_reason")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  chefProfile ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_chef_bank_accounts_chef_profile")
+
+  @@index([status], map: "ix_chef_bank_accounts_status")
+  @@map("chef_bank_accounts")
+}
+
+enum ChefBankAccountStatus {
+  pending
+  verified
+  rejected
+
+  @@map("chef_bank_account_status")
 }

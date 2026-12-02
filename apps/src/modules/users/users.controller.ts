@@ -159,8 +159,8 @@ export class UsersController {
           { code: 'tastes', done: false },
           { code: 'first_booking', done: false },
         ],
-        completed: 2,
-        total: 5,
+        completed: 3,
+        total: 6,
         allDone: false,
       },
     },
@@ -177,7 +177,9 @@ export class UsersController {
     description:
       'The steps a batch cooker is invited to take once the dossier is approved, so ' +
       'clients can find and book them, in order — `showcase` (photo and bio), ' +
-      '`payouts` (Stripe charges and payouts enabled), `service_offer` (an active ' +
+      '`payouts` (Stripe charges and payouts enabled), `bank_account` (a RIB of the ' +
+      'business deposited, being checked or verified; a refused one is to send again), ' +
+      '`service_offer` (an active ' +
       'formule), `availability` (weekly hours or an upcoming extra opening), ' +
       '`first_menu` (a published menu) — each `done` as soon as the data exists. ' +
       'Nothing here blocks or publishes: `online` mirrors `isVerified && isActive`, ' +
@@ -191,6 +193,7 @@ export class UsersController {
         steps: [
           { code: 'showcase', done: true },
           { code: 'payouts', done: true },
+          { code: 'bank_account', done: true },
           { code: 'service_offer', done: false },
           { code: 'availability', done: false },
           { code: 'first_menu', done: false },
