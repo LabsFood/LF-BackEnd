@@ -75,6 +75,10 @@ export type ChefOnboardingEmail =
   | 'reviewInvite'
   | 'reviewLastDay'
   | 'reviewReportedAdmin'
+  // The RIB of a batch cooker's business (MajorD 02/12).
+  | 'bankAccountSaved'
+  | 'bankAccountRejected'
+  | 'bankAccountToReviewAdmin'
   | 'reviewDecisionChef'
   | 'reviewDecisionAuthor';
 

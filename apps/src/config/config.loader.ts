@@ -148,6 +148,9 @@ export interface AppConfig {
       reviewInvite?: number;
       reviewLastDay?: number;
       reviewReportedAdmin?: number;
+      bankAccountSaved?: number;
+      bankAccountRejected?: number;
+      bankAccountToReviewAdmin?: number;
       reviewDecisionChef?: number;
       reviewDecisionAuthor?: number;
     };
@@ -340,6 +343,11 @@ export const configLoader = (): AppConfig => ({
       reviewInvite: optionalNumber(process.env.BREVO_TPL_REVIEW_INVITE),
       reviewLastDay: optionalNumber(process.env.BREVO_TPL_REVIEW_LAST_DAY),
       reviewReportedAdmin: optionalNumber(process.env.BREVO_TPL_REVIEW_REPORTED_ADMIN),
+      bankAccountSaved: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_SAVED),
+      bankAccountRejected: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_REJECTED),
+      bankAccountToReviewAdmin: optionalNumber(
+        process.env.BREVO_TPL_BANK_ACCOUNT_TO_REVIEW_ADMIN,
+      ),
       reviewDecisionChef: optionalNumber(process.env.BREVO_TPL_REVIEW_DECISION_CHEF),
       reviewDecisionAuthor: optionalNumber(process.env.BREVO_TPL_REVIEW_DECISION_AUTHOR),
     },
