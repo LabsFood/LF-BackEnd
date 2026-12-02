@@ -21,7 +21,7 @@ import { displayQuantity } from './domain/units.rules';
 
 /**
  * The recipe sheet as a PDF (Recettes §7), for the batch cooker. Every page wears
- * a LAB'S FOOD watermark. Labels, not codes: the document is printed as read.
+ * the Lab’s Food mascot watermark (brandDocument). Labels, not codes: the document is printed as read.
  */
 export interface RecipeDocumentInput {
   name: string;
@@ -243,32 +243,8 @@ export function renderRecipePdf(input: RecipeDocumentInput): Promise<Buffer> {
   if (input.storage) section(doc, 'Conservation', input.storage);
   if (input.reheating) section(doc, 'Réchauffage', input.reheating);
 
-  // Last, on every page, over the content: a mark too light to hide anything.
-  const pages = doc.bufferedPageRange();
-  for (let i = pages.start; i < pages.start + pages.count; i++) {
-    doc.switchToPage(i);
-    watermark(doc);
-  }
   doc.end();
   return done;
-}
-
-function watermark(doc: PDFKit.PDFDocument) {
-  doc.page.margins.bottom = 0;
-  doc.save();
-  doc.rotate(-35, { origin: [PAGE.left + PAGE.width / 2, PAGE.height / 2] });
-  doc
-    .font(FONT.display)
-    .fontSize(84)
-    .fillColor(COLOR.terra)
-    .fillOpacity(0.08)
-    .text("LAB'S FOOD", PAGE.left - 80, PAGE.height / 2 - 50, {
-      ...TEXT,
-      width: PAGE.width + 160,
-      align: 'center',
-      lineBreak: false,
-    });
-  doc.restore();
 }
 
 /** The batchcooking site's storage methods (lib/recipe-fields.ts). */
