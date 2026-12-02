@@ -328,12 +328,22 @@ fact. Module: `modules/dishes/`. Spec:
   deducted from the next facture B. Relevé de débours: booking document
   `groceries-statement`; monthly chef statement `GET /me/chef/groceries/statement`.
   Integration test on a real database: `GROCERIES_IT_DB=… npx jest groceries.integration`.
+- **Showcases and city pages** (decision of 02/12). Each approved batch cooker gets
+  a public address the site serves at `/menu/{citySlug}/{slug}` and the chef shares
+  on social networks: `chef_profiles.public_slug`, the first name and the first
+  three letters of the last name (`camille-rou`, then `-2`…), given once and kept
+  (`chef-slugs.ts`, on first listing or `/me`). `citySlug` is a zone page
+  (`batch-cooker-sur-la-cote-d-azur`: depts 06 and 83; `batch-cooker-a-monaco`;
+  `batch-cooker-a-montpellier`), else `batch-cooker-a-{town}` for a chef outside them
+  (`domain/city-pages.rules.ts`). `GET /chefs/by-slug/:slug` is the showcase,
+  `GET /city-pages` the pages with their counts and every address (sitemap),
+  `GET /menus/week?cityPage=` a page's cards; `/me` gives the chef `slug` and `citySlug`.
 - **Photos** on Cloudflare R2 (`R2_*`), presigned like KYC documents; without R2
   the photo routes answer 503.
 
 | Actor                             | Routes                                                                                                                                                                                                                                                                            |
 | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Public                            | `GET /menus/week`, `GET /chefs/:id`, `GET /chefs/:id/showcase`, `GET /referentials/{allergens,diets,dish-categories}`                                                                                                                                                             |
+| Public                            | `GET /menus/week`, `GET /city-pages`, `GET /chefs/by-slug/:slug`, `GET /chefs/:id`, `GET /chefs/:id/showcase`, `GET /referentials/{allergens,diets,dish-categories}`                                                                                                                                                             |
 | Chef                              | `/me/dishes[/:id][/publish\|unpublish\|photo/…]`, `/me/menus[/:id][/publish\|unpublish]`, `GET\|PUT /me/showcase/weeks`, `GET /me/suggestions`, `POST /me/suggestions/:id/adopt`, `GET /me/offers`, `POST /me/offers/:id/{accept,decline}`, `GET\|PUT /me/chef/pantry-staples`                                        |
 | Chef, admin, the booking's client | `GET /chef-missions/:id/shopping-list`, `GET .../dishes/:dishId/recipe-sheet` (client: once done), `GET .../conservation[.pdf]` (client: once delivered); chef only: `PUT .../shopping-list`, `POST .../shopping-list/reset`, `PATCH .../shopping-list/replies`, `POST .../recipes/repin`, `PUT .../dishes/:dishId/eat-before`, `POST .../groceries/validate` |
 | Client                            | `GET /me/culinary-map`, `POST /me/bookings/:id/shopping-list/submit`, `PATCH /me/bookings/:id/shopping-list/marks`                                                                                                                                                                                                                                                            |

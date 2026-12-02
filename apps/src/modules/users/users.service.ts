@@ -45,6 +45,8 @@ import { InterventionZoneDto } from '../chef-onboarding/dto/create-chef-applicat
 import { assertInterventionZones, sortZones } from './intervention-zones.check';
 import { UpdateChefLegalDto } from './dto/chef-legal.dto';
 import { chefTierLabels } from '../platform-settings/chef-tiers';
+import { ensureChefSlugs } from '../dishes/chef-slugs';
+import { homeCityPage, type PageZone } from '../dishes/domain/city-pages.rules';
 import { parisToday } from '../../common/paris-time';
 import { clientOnboarding } from './domain/client-onboarding.rules';
 import { chefOnboarding } from './domain/chef-onboarding-steps.rules';
@@ -546,10 +548,21 @@ export class UsersService {
     });
     if (chef) {
       const tierLabels = await chefTierLabels(this.prisma);
+      // The showcase address the chef shares (/menu/{citySlug}/{slug}): given
+      // once approved, never before.
+      const slug = chef.isVerified
+        ? ((await ensureChefSlugs(this.prisma, [chef])).get(chef.id) ?? null)
+        : null;
+      const citySlug = homeCityPage({
+        city: chef.city,
+        zones: Array.isArray(chef.interventionZones)
+          ? (chef.interventionZones as unknown as PageZone[])
+          : [],
+      });
       return {
         user,
         profileType: 'chef' as const,
-        profile: { ...chef, tierLabel: tierLabels[chef.tier] },
+        profile: { ...chef, tierLabel: tierLabels[chef.tier], slug, citySlug },
         notificationPreferences,
       };
     }

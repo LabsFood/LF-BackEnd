@@ -58,6 +58,18 @@ export class WeekMenusQueryDto extends PaginationQueryDto {
 
   @ApiPropertyOptional({
     description:
+      'A city page of the client site, from `GET /city-pages`: only the batch ' +
+      'cookers it lists. The three zone pages list everyone who goes there; a ' +
+      'town page, the batch cookers based in that town.',
+    example: 'batch-cooker-a-montpellier',
+  })
+  @IsOptional()
+  @IsString()
+  @Matches(/^batch-cooker-(a|sur)-[a-z0-9-]{1,100}$/)
+  cityPage?: string;
+
+  @ApiPropertyOptional({
+    description:
       'Diets the **whole** menu must satisfy, comma-separated, from ' +
       '`GET /referentials/diets`.',
     example: 'vegetarian,gluten-free',
