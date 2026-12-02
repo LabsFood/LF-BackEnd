@@ -277,9 +277,9 @@ describe('VitrineService', () => {
       expect(data).toHaveLength(1);
       expect(data[0]).toMatchObject({
         shoppingIncluded: true,
-        // 50 € + 15 € of shopping is 65 €: the 60 € offer is the cheapest.
-        sessionFromCents: 6000,
-        afterTaxCreditCents: 3000,
+        // The formule alone (02/12): 50 €, its 15 € of shopping left out.
+        sessionFromCents: 5000,
+        afterTaxCreditCents: 2500,
       });
     });
 
@@ -433,6 +433,9 @@ describe('VitrineService', () => {
       description: 'Un plat, courses faites.',
       clientPriceCents: 6500,
       afterTaxCreditCents: 3250,
+      // The formule alone first, the shopping fee as its own option.
+      formulaAfterTaxCreditCents: 2500,
+      shoppingFeeAfterTaxCreditCents: 750,
     });
   });
 
