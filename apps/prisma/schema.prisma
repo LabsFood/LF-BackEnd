@@ -46,6 +46,8 @@ model User {
   urssafLinks                UrssafLink[]              @relation("UrssafLinkClient")
   urssafDossier              UrssafClientDossier?
   notifications              Notification[]
+  reviewsWritten             Review[]                  @relation("ReviewAuthor")
+  reviewsModerated           Review[]                  @relation("ReviewModerator")
 
   @@map("users")
 }
@@ -120,6 +122,7 @@ model ChefProfile {
   stripeDetailsSubmitted Boolean                     @default(false) @map("stripe_details_submitted")
   sapProfile             SapProfile?
   sepaMandate            SepaMandate?
+  bankAccount            ChefBankAccount?
   commissions            Commission[]
   commissionInvoices     CommissionInvoice[]
   paymentInvoices        PaymentInvoice[]
@@ -133,30 +136,39 @@ model ChefProfile {
   recipeImports          RecipeImport[]
   chefPayouts            ChefPayout[]
   payoutStatements       PayoutStatement[]
+  reviews                Review[]
 
   @@map("chef_profiles")
 }
 
 model ServiceOffer {
-  id               String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  chefProfileId    String      @map("provider_id") @db.Uuid
-  name             String      @db.VarChar(160)
-  description      String?
-  durationMinutes  Int         @map("duration_minutes")
-  priceCents       Int         @map("price_cents")
-  currency         String      @default("EUR") @db.VarChar(3)
-  isActive         Boolean     @default(true) @map("is_active")
+  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  chefProfileId     String      @map("provider_id") @db.Uuid
+  name              String      @db.VarChar(160)
+  description       String?
+  durationMinutes   Int         @map("duration_minutes")
+  priceCents        Int         @map("price_cents")
+  currency          String      @default("EUR") @db.VarChar(3)
+  isActive          Boolean     @default(true) @map("is_active")
   /// The chef does the shopping for this offer. Priced by `shoppingFeeCents`, which stays 0 otherwise.
-  shoppingIncluded Boolean     @default(false) @map("shopping_included")
-  shoppingFeeCents Int         @default(0) @map("shopping_fee_cents")
+  shoppingIncluded  Boolean     @default(false) @map("shopping_included")
+  shoppingFeeCents  Int         @default(0) @map("shopping_fee_cents")
   /// Dishes the offer includes, a fixed count (« Douceur : 3 repas »): the client picks
   /// exactly that many and buys no extra dish. Null on the offers made before 19/11,
   /// which take any count. 1 to 20, checked in the database.
-  mealsIncluded    Int?        @map("meals_included")
-  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  bookings         Booking[]
-  chefProfile      ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_service_offers_chef_profile_id")
+  mealsIncluded     Int?        @map("meals_included")
+  /// The adults the price covers and what one more costs (decision of 29/11). Null: the
+  /// platform's rule (`booking_supplements`). 1 to 20, and 0 to 1 000 €, checked.
+  includedPersons   Int?        @map("included_persons")
+  extraPersonCents  Int?        @map("extra_person_cents")
+  /// Portions of each dish the price covers, and what one more costs on one dish. Null:
+  /// portions are free, they only size the shopping list. 1 to 50, and 0 to 1 000 €.
+  includedPortions  Int?        @map("included_portions")
+  extraPortionCents Int?        @map("extra_portion_cents")
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  bookings          Booking[]
+  chefProfile       ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_service_offers_chef_profile_id")
 
   @@index([chefProfileId], map: "ix_service_offers_chef_profile_id")
   @@map("service_offers")
@@ -203,6 +215,8 @@ model Booking {
   /// already counted in `amountTtc`. Always 0 on a formule, which is a package.
   extraPersonsCents         Int                     @default(0) @map("extra_persons_cents")
   extraMealsCents           Int                     @default(0) @map("extra_meals_cents")
+  /// Portions beyond those the offer covers, dish by dish (decision of 29/11).
+  extraPortionsCents        Int                     @default(0) @map("extra_portions_cents")
   addressLine               String?                 @map("address_line") @db.VarChar(255)
   /// The city, apart, so the agenda can show it without the street.
   addressCity               String?                 @map("address_city") @db.VarChar(120)
@@ -267,6 +281,10 @@ model Booking {
   /// client's to settle on the payment screen (7.5).
   autoChargedAt             DateTime?               @map("auto_charged_at") @db.Timestamptz(6)
   cesuReminderSentAt        DateTime?               @map("cesu_reminder_sent_at") @db.Timestamptz(6)
+  /// Avis clients: when the invitation to review (the day after) and the last-day
+  /// reminder (the 30th day) went out, mail and bell, so each goes out once.
+  reviewInviteSentAt        DateTime?               @map("review_invite_sent_at") @db.Timestamptz(6)
+  reviewReminderSentAt      DateTime?               @map("review_reminder_sent_at") @db.Timestamptz(6)
   createdAt                 DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                 DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookingMeals              BookingMeal[]
@@ -282,6 +300,7 @@ model Booking {
   photos                    BookingPhoto[]
   mealDateChanges           BookingMealDateChange[]
   reschedules               BookingReschedule[]
+  review                    Review?
 
   @@index([clientId], map: "ix_bookings_client_id")
   @@index([chefProfileId], map: "ix_bookings_chef_profile_id")
@@ -502,6 +521,9 @@ model BookingMeal {
   allergensSnapshot    String[]           @default([]) @map("allergens_snapshot")
   /// When the version and the allergens were pinned: the menu was written (lot 3).
   pinnedAt             DateTime?          @map("pinned_at") @db.Timestamptz(6)
+  /// When the client booked this dish knowingly: it holds an allergen they declared, or
+  /// its allergens are not verified (decision of 29/11). Null: no alert was accepted.
+  allergyAckAt         DateTime?          @map("allergy_ack_at") @db.Timestamptz(6)
   /// Recettes lot 3 (LF-0270): the « à manger avant » date the chef set; null: the
   /// platform's (prestation day + the pinned recipe's fridge days).
   eatBefore            DateTime?          @map("eat_before") @db.Date
@@ -542,6 +564,8 @@ model ShoppingList {
   marksUpdatedAt  DateTime?      @map("marks_updated_at") @db.Timestamptz(6)
   /// The batch cooker's answers to comments: `ChefReply[]` in shopping-list.rules.ts.
   chefReplies     Json           @default("[]") @map("chef_replies")
+  /// When the batch cooker sent the final version (MajorD, 01/12): the list is frozen.
+  finalSentAt     DateTime?      @map("final_sent_at") @db.Timestamptz(6)
   booking         Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "shopping_lists_booking_id_fkey")
   items           ShoppingItem[]
 
@@ -1447,7 +1471,7 @@ model Commission {
 }
 
 /// "Service à la personne" declaration for a chef. Type A = the chef holds their own
-/// NOVA declaration; Type B = the chef declares through a cooperative (Unipros-style).
+/// NOVA declaration; Type B = the chef declares through a cooperative (cooperative route).
 /// The URSSAF status stays admin-maintained until the URSSAF API integration exists.
 model SapProfile {
   id                          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -2087,7 +2111,11 @@ model GroceryLine {
   clientApprovedAt DateTime?               @map("client_approved_at") @db.Timestamptz(6)
   contestedAt      DateTime?               @map("contested_at") @db.Timestamptz(6)
   contestReason    String?                 @map("contest_reason")
+  /// The article contested, in cents (one article of a ticket); null: the whole line.
+  contestedCents   Int?                    @map("contested_cents")
   decision         GroceryContestDecision?
+  /// What an upheld contest takes off the line; null: the contested part.
+  upheldCents      Int?                    @map("upheld_cents")
   decidedAt        DateTime?               @map("decided_at") @db.Timestamptz(6)
   decidedByUserId  String?                 @map("decided_by_user_id") @db.Uuid
   decisionNote     String?                 @map("decision_note")
@@ -2255,7 +2283,6 @@ model RecipeImport {
   @@map("recipe_imports")
 }
 
-
 enum ChefPayoutStatus {
   payable
   paid
@@ -2323,24 +2350,117 @@ model BankCredit {
 /// price of the payouts marked paid together, issued by the SAS in their name. Numbered
 /// `LF-AF-<year>-NNNN`; `snapshot` is everything the PDF is drawn from.
 model PayoutStatement {
-  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  number        String       @unique(map: "uq_payout_statements_number") @db.VarChar(32)
-  chefProfileId String       @map("chef_profile_id") @db.Uuid
-  issuedAt      DateTime     @default(now()) @map("issued_at") @db.Timestamptz(6)
-  netCents      Int          @map("net_cents")
-  snapshot      Json
+  id                 String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  number             String       @unique(map: "uq_payout_statements_number") @db.VarChar(32)
+  chefProfileId      String       @map("chef_profile_id") @db.Uuid
+  issuedAt           DateTime     @default(now()) @map("issued_at") @db.Timestamptz(6)
+  netCents           Int          @map("net_cents")
+  snapshot           Json
   /// Object key in the invoices bucket. Null while the PDF is not stored.
-  storagePath   String?      @map("storage_path") @db.VarChar(512)
-  archivedAt    DateTime?    @map("archived_at") @db.Timestamptz(6)
+  storagePath        String?      @map("storage_path") @db.VarChar(512)
+  archivedAt         DateTime?    @map("archived_at") @db.Timestamptz(6)
   /// Approved e-invoicing platform (`b2brouter`), its id and status. Null until sent.
-  einvoiceProvider   String?   @map("einvoice_provider") @db.VarChar(32)
-  einvoiceExternalId String?   @map("einvoice_external_id") @db.VarChar(128)
-  einvoiceStatus     String?   @map("einvoice_status") @db.VarChar(32)
-  einvoiceSentAt     DateTime? @map("einvoice_sent_at") @db.Timestamptz(6)
-  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  chefProfile   ChefProfile  @relation(fields: [chefProfileId], references: [id], onDelete: Restrict, map: "fk_payout_statements_chef_profile_id")
-  payouts       ChefPayout[]
+  einvoiceProvider   String?      @map("einvoice_provider") @db.VarChar(32)
+  einvoiceExternalId String?      @map("einvoice_external_id") @db.VarChar(128)
+  einvoiceStatus     String?      @map("einvoice_status") @db.VarChar(32)
+  einvoiceSentAt     DateTime?    @map("einvoice_sent_at") @db.Timestamptz(6)
+  createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  chefProfile        ChefProfile  @relation(fields: [chefProfileId], references: [id], onDelete: Restrict, map: "fk_payout_statements_chef_profile_id")
+  payouts            ChefPayout[]
 
   @@index([chefProfileId, issuedAt], map: "ix_payout_statements_chef_issued")
   @@map("payout_statements")
+}
+
+/// Avis clients (FLOW-06, CGU art. 9): one per completed prestation, written by its
+/// client within 30 days, about its batch cooker. Published at once (the booking is
+/// the verification); the batch cooker replies once or reports it, and only an admin,
+/// with a reason, can hide it. A hidden review leaves the average.
+model Review {
+  id                String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId         String       @unique(map: "reviews_booking_id_key") @map("booking_id") @db.Uuid
+  chefProfileId     String       @map("chef_profile_id") @db.Uuid
+  authorId          String       @map("author_id") @db.Uuid
+  /// 1 to 5, whole stars.
+  rating            Int          @db.SmallInt
+  comment           String?      @db.VarChar(2000)
+  status            ReviewStatus @default(published)
+  /// The batch cooker's one public reply.
+  replyBody         String?      @map("reply_body") @db.VarChar(1000)
+  repliedAt         DateTime?    @map("replied_at") @db.Timestamptz(6)
+  /// The batch cooker's one report: a reason code and their explanation.
+  reportedAt        DateTime?    @map("reported_at") @db.Timestamptz(6)
+  reportReason      String?      @map("report_reason") @db.VarChar(40)
+  reportDetail      String?      @map("report_detail") @db.VarChar(1000)
+  /// The admin's decision on the report (kept or hidden), and its reason.
+  moderatedAt       DateTime?    @map("moderated_at") @db.Timestamptz(6)
+  moderatedByUserId String?      @map("moderated_by_user_id") @db.Uuid
+  moderationReason  String?      @map("moderation_reason") @db.VarChar(40)
+  moderationNote    String?      @map("moderation_note") @db.VarChar(1000)
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  booking           Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_reviews_booking_id")
+  chefProfile       ChefProfile  @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_reviews_chef_profile_id")
+  author            User         @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_reviews_author_id")
+  moderatedBy       User?        @relation("ReviewModerator", fields: [moderatedByUserId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_reviews_moderated_by_user_id")
+
+  @@index([chefProfileId, status, createdAt], map: "ix_reviews_chef_status_created_at")
+  @@index([reportedAt], map: "ix_reviews_reported_at")
+  @@map("reviews")
+}
+
+enum ReviewStatus {
+  published
+  hidden
+
+  @@map("review_status")
+}
+
+/// The bank account of the batch cooker's business, deposited in their space (MajorD
+/// 02/12): where Lab's Food sends a manual transfer (CESU, immediate advance, or a
+/// Stripe account that cannot be opened). One per chef: a new deposit replaces it
+/// and is checked again before any transfer.
+///
+/// The IBAN is sealed (`field-cipher`, `KYC_ENCRYPTION_KEY`); only an admin reads it
+/// back, and every read is audited (`bank_account.revealed`). The RIB itself sits in
+/// the private KYC bucket.
+model ChefBankAccount {
+  id            String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  chefProfileId String @unique(map: "uq_chef_bank_accounts_chef_profile_id") @map("chef_profile_id") @db.Uuid
+
+  holderName  String @map("holder_name") @db.VarChar(140)
+  /// `v1:<iv>:<tag>:<ciphertext>` of the normalised IBAN. Never logged.
+  ibanSealed  String @map("iban_sealed")
+  ibanLast4   String @map("iban_last4") @db.VarChar(4)
+  ibanCountry String @map("iban_country") @db.VarChar(2)
+  bic         String @db.VarChar(11)
+
+  documentPath      String @map("document_path") @db.VarChar(512)
+  documentFileName  String @map("document_file_name") @db.VarChar(255)
+  documentMimeType  String @map("document_mime_type") @db.VarChar(120)
+  documentSizeBytes Int    @map("document_size_bytes")
+
+  status          ChefBankAccountStatus @default(pending)
+  submittedAt     DateTime              @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  decidedAt       DateTime?             @map("decided_at") @db.Timestamptz(6)
+  /// The admin who decided; the audit log keeps the history.
+  decidedByUserId String?               @map("decided_by_user_id") @db.Uuid
+  /// Read verbatim by the batch cooker.
+  rejectionReason String?               @map("rejection_reason")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  chefProfile ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_chef_bank_accounts_chef_profile")
+
+  @@index([status], map: "ix_chef_bank_accounts_status")
+  @@map("chef_bank_accounts")
+}
+
+enum ChefBankAccountStatus {
+  pending
+  verified
+  rejected
+
+  @@map("chef_bank_account_status")
 }

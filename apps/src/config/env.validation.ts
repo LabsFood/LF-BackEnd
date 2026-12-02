@@ -166,6 +166,10 @@ export const envValidationSchema = Joi.object({
   BREVO_API_KEY: Joi.string().allow('').optional(),
   BREVO_SENDER_EMAIL: Joi.string().email().default('noreply@labsfood.com'),
   BREVO_SENDER_NAME: Joi.string().default('Lab’s Food'),
+  /** Where the email layout's images live: batchcooking-web `public/email/` of this environment. */
+  BREVO_ASSETS_URL: Joi.string()
+    .uri({ scheme: ['https'] })
+    .optional(),
 
   /**
    * Brevo template ids for the FLOW-01 emails. Each is optional: an unset id makes
@@ -212,6 +216,14 @@ export const envValidationSchema = Joi.object({
   BREVO_TPL_BOOKING_REQUEST_DECLINED: Joi.number().optional(),
   BREVO_TPL_BOOKING_CHARGE_FAILED: Joi.number().optional(),
   BREVO_TPL_BOOKING_CESU_REMINDER: Joi.number().optional(),
+  BREVO_TPL_REVIEW_INVITE: Joi.number().optional(),
+  BREVO_TPL_REVIEW_LAST_DAY: Joi.number().optional(),
+  BREVO_TPL_REVIEW_REPORTED_ADMIN: Joi.number().optional(),
+  BREVO_TPL_BANK_ACCOUNT_SAVED: Joi.number().optional(),
+  BREVO_TPL_BANK_ACCOUNT_REJECTED: Joi.number().optional(),
+  BREVO_TPL_BANK_ACCOUNT_TO_REVIEW_ADMIN: Joi.number().optional(),
+  BREVO_TPL_REVIEW_DECISION_CHEF: Joi.number().optional(),
+  BREVO_TPL_REVIEW_DECISION_AUTHOR: Joi.number().optional(),
 
   /** Contact forms: who is told about a new message, and where the console lives. */
   CONTACT_NOTIFICATION_EMAIL: Joi.string().email().allow('').optional(),

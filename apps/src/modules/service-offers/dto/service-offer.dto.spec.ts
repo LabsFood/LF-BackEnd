@@ -1,7 +1,11 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
-import { CreateServiceOfferDto, UpdateServiceOfferDto } from './service-offer.dto';
+import {
+  CreateServiceOfferDto,
+  OfferPriceQueryDto,
+  UpdateServiceOfferDto,
+} from './service-offer.dto';
 
 const VALID = { name: 'Douceur', priceCents: 18000, mealsIncluded: 3 };
 
@@ -34,6 +38,56 @@ describe('CreateServiceOfferDto', () => {
     expect(await check(CreateServiceOfferDto, { ...VALID, mealsIncluded: 21 })).toEqual([
       'mealsIncluded',
     ]);
+  });
+});
+
+describe('people and portions of an offer (decision of 29/11)', () => {
+  const OWN = {
+    includedPersons: 2,
+    extraPersonCents: 1800,
+    includedPortions: 4,
+    extraPortionCents: 300,
+  };
+
+  it('are optional, and may be put back to the platform’s rule', async () => {
+    expect(await check(CreateServiceOfferDto, { ...VALID, ...OWN })).toEqual([]);
+    expect(
+      await check(UpdateServiceOfferDto, {
+        includedPersons: null,
+        extraPersonCents: null,
+        includedPortions: null,
+        extraPortionCents: null,
+      }),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ['includedPersons', 0],
+    ['includedPersons', 21],
+    ['includedPersons', 2.5],
+    ['includedPersons', '2'],
+    ['extraPersonCents', -1],
+    ['extraPersonCents', 100_001],
+    ['extraPersonCents', 17.5],
+    ['includedPortions', 0],
+    ['includedPortions', 51],
+    ['extraPortionCents', -300],
+    ['extraPortionCents', Number.NaN],
+  ])('refuses %s = %p', async (field, value) => {
+    for (const type of [CreateServiceOfferDto, UpdateServiceOfferDto]) {
+      expect(await check(type, { ...VALID, ...OWN, [field]: value })).toEqual([field]);
+    }
+  });
+});
+
+describe('OfferPriceQueryDto', () => {
+  it('bounds the portions and the dishes asked for', async () => {
+    expect(await check(OfferPriceQueryDto, { portions: 2.5, meals: 3 })).toEqual([]);
+    expect(await check(OfferPriceQueryDto, { portions: 0, meals: 21 })).toEqual([
+      'portions',
+      'meals',
+    ]);
+    expect(await check(OfferPriceQueryDto, { portions: 51 })).toEqual(['portions']);
   });
 });
 

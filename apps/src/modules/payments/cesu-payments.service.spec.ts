@@ -455,6 +455,21 @@ describe('CesuPaymentsService', () => {
       expect(prisma.payment.create).not.toHaveBeenCalled();
     });
 
+    it('declares e-CESU without any proof (CRCESU flow)', async () => {
+      await service.declare('clerk_1', { ...DECLARATION, proofUploadId: undefined });
+
+      expect(proofs.statObject).not.toHaveBeenCalled();
+      expect(prisma.payment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            cesuSettlement: {
+              create: expect.objectContaining({ medium: 'ecesu', clientProofPath: null }),
+            },
+          }),
+        }),
+      );
+    });
+
     it('declares paper CESU without any proof', async () => {
       await service.declare('clerk_1', {
         ...DECLARATION,

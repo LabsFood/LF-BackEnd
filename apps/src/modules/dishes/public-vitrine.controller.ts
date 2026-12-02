@@ -37,14 +37,15 @@ const CHEF_CARD = {
   id: CHEF_ID,
   displayName: 'Ivy Siyaptze',
   city: 'Nice',
+  serviceRadiusKm: 30,
   regionCode: '93',
   badges: ['haccp', 'insured'],
   sessionsDone: 30,
   newcomer: false,
   avatarUrl: `https://photos.labsfood.fr/users/a0eebc99…/avatar/ph_9f2a1c4e7b30d85a61c2e4f7.jpg`,
   acceptsCesu: true,
-  rating: null,
-  reviewCount: null,
+  rating: 4.8,
+  reviewCount: 9,
   languages: ['fr', 'en'],
 };
 
@@ -124,11 +125,13 @@ export class PublicVitrineController {
       '- Never a recipe: no ingredients, no steps. No prep or cook time and no ' +
       'calories either; `portions` stays.\n\n' +
       '`avatarUrl` is the profile photo, `null` until the batch cooker adds one. ' +
-      '`rating` and `reviewCount` are empty until reviews exist. `languages` are codes ' +
+      '`reviewCount` counts published reviews; `rating` is their average, null below 3 ' +
+      '(details on `GET /chefs/{id}/reviews`). `languages` are codes ' +
       'from `GET /referentials/languages`, `[]` until the batch cooker sets them. ' +
       '`acceptsCesu`: the cook takes prefinanced CESU (details on ' +
       '`GET /chefs/{id}/cesu-info`). ' +
-      '`sessionFromCents` is the cheapest service offer, before commission.\n\n' +
+      '`sessionFromCents` is the cheapest service offer alone, before commission and ' +
+      'without its shopping fee (an option the client can decline at booking).\n\n' +
       'Example: `?week=2026-09-21&region=93&diets=vegetarian&shoppingIncluded=true`.',
   })
   @ApiOkResponse({ description: 'The week and its cards.', example: WEEK_EXAMPLE })
@@ -201,8 +204,16 @@ export class PublicVitrineController {
           shoppingIncluded: true,
           shoppingFeeCents: 1500,
           mealsIncluded: 3,
+          supplements: {
+            includedPersons: 2,
+            extraPersonCents: 1800,
+            includedPortions: 4,
+            extraPortionCents: 300,
+          },
           clientPriceCents: 19500,
           afterTaxCreditCents: 9750,
+          formulaAfterTaxCreditCents: 9000,
+          shoppingFeeAfterTaxCreditCents: 750,
         },
       ],
       dishes: [CARD_DISH],

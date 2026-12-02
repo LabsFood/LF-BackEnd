@@ -13,7 +13,12 @@ import { StripeService } from '../../integrations/stripe.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 import { StripeConnectLinkDto, StripeConnectStatusDto } from './dto/stripe-connect.dto';
-import { createConnectedAccount, createOnboardingLink } from './stripe-accounts-v2';
+import {
+  createConnectedAccount,
+  createOnboardingLink,
+  getAccountRequirements,
+} from './stripe-accounts-v2';
+import { onboardingProgress } from './stripe-onboarding-progress';
 
 @Injectable()
 export class StripeConnectService {
@@ -109,11 +114,32 @@ export class StripeConnectService {
    */
   async getStatus(clerkUserId: string): Promise<StripeConnectStatusDto> {
     const { chefProfile } = await this.requireChefProfile(clerkUserId);
-    return {
+    const flags = {
       stripeAccountId: chefProfile.stripeAccountId,
       chargesEnabled: chefProfile.stripeChargesEnabled,
       payoutsEnabled: chefProfile.stripePayoutsEnabled,
       detailsSubmitted: chefProfile.stripeDetailsSubmitted,
+    };
+    // What is still missing lives only at Stripe: read it live while the account has an
+    // id, so the chef space can say what to do next. `null` if Stripe cannot be read.
+    let entries: Awaited<ReturnType<typeof getAccountRequirements>> = [];
+    if (chefProfile.stripeAccountId && this.stripe.configured) {
+      entries = await getAccountRequirements(
+        this.stripe.getClient(),
+        chefProfile.stripeAccountId,
+      );
+    }
+    return {
+      ...flags,
+      onboarding:
+        entries === null
+          ? null
+          : onboardingProgress({
+              hasAccount: Boolean(chefProfile.stripeAccountId),
+              payoutsEnabled: chefProfile.stripePayoutsEnabled,
+              detailsSubmitted: chefProfile.stripeDetailsSubmitted,
+              entries,
+            }),
     };
   }
 

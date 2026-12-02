@@ -23,7 +23,7 @@ const STATUS_LABEL: Record<BookingStatus, string> = {
   confirmed: 'confirmée',
   shopping: 'courses en cours',
   cooking: 'en cuisine',
-  delivered: 'livrée',
+  delivered: 'réalisée',
   completed: 'terminée',
   cancelled: 'annulée',
   disputed: 'en litige',

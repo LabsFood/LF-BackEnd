@@ -11,6 +11,7 @@ describe('ShoppingRemindersCron (Recettes lot 4, LF-0285)', () => {
     startsAt,
     clientId: 'client-1',
     groceriesValidatedAt: null,
+    shoppingByClient: false,
     listReminderChefAt: null,
     listReminderClientAt: null,
     listFrozenNotifiedAt: null,
@@ -79,6 +80,46 @@ describe('ShoppingRemindersCron (Recettes lot 4, LF-0285)', () => {
       ['client-1', 'shopping_list.frozen'],
       ['chef-user', 'groceries.reminder'],
     ]);
+  });
+
+  it('tells the client who does the shopping that their list is ready', async () => {
+    const { prisma, notifications, cron } = harness([row({ shoppingByClient: true })]);
+    const now = new Date('2026-11-01T08:00:00.000Z');
+
+    const sent = await cron.run(now);
+
+    expect(prisma.booking.updateMany).toHaveBeenCalledWith({
+      where: { id: 'b1', listReminderClientAt: null },
+      data: { listReminderClientAt: now },
+    });
+    expect(notifications.notify.mock.calls).toEqual([
+      ['client-1', 'shopping_list.ready', { type: 'booking', id: 'b1' }],
+    ]);
+    expect(sent).toMatchObject({ client_list_ready: 1, chef_send: 0 });
+  });
+
+  it('reads the client’s own shopping however far away, the other only 4 days ahead', async () => {
+    const { prisma, cron } = harness([]);
+    const now = new Date('2026-11-01T08:00:00.000Z');
+
+    await cron.run(now);
+
+    const { where } = (
+      prisma.booking.findMany.mock.calls as unknown as [
+        { where: Record<string, unknown> },
+      ][]
+    )[0][0];
+    expect(where).toMatchObject({
+      startsAt: { gt: now },
+      bookingMeals: { some: {} },
+      OR: [
+        { shoppingByClient: true, listReminderClientAt: null },
+        {
+          shoppingByClient: false,
+          startsAt: { lte: new Date('2026-11-05T08:00:00.000Z') },
+        },
+      ],
+    });
   });
 
   it('keeps going when a notification fails: the reminder stays claimed', async () => {

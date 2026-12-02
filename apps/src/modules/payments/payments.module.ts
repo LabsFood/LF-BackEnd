@@ -33,6 +33,12 @@ import { SepaMandatesController } from './sepa-mandates.controller';
 import { SepaMandatesService } from './sepa-mandates.service';
 import { StripeConnectController } from './stripe-connect.controller';
 import { StripeConnectService } from './stripe-connect.service';
+import { BankAccountMailer } from './bank-accounts/bank-account.mailer';
+import {
+  AdminChefBankAccountController,
+  ChefBankAccountController,
+} from './bank-accounts/chef-bank-accounts.controller';
+import { ChefBankAccountsService } from './bank-accounts/chef-bank-accounts.service';
 import { UrssafGateway } from './urssaf.gateway';
 import {
   AdminUrssafDossiersController,
@@ -71,6 +77,8 @@ import { UrssafDossiersService } from './urssaf-dossiers.service';
     AdminChefPayoutsController,
     ChefPayoutStatementsController,
     ChefOwnPayoutsController,
+    ChefBankAccountController,
+    AdminChefBankAccountController,
   ],
   providers: [
     PaymentsService,
@@ -88,6 +96,8 @@ import { UrssafDossiersService } from './urssaf-dossiers.service';
     AccountingExportService,
     BankReconciliationService,
     PayoutStatementsService,
+    ChefBankAccountsService,
+    BankAccountMailer,
   ],
   exports: [
     PaymentsService,

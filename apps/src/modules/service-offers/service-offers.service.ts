@@ -10,9 +10,14 @@ import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   bookingAmounts,
+  coveredPortions,
+  OFFER_SUPPLEMENTS_SELECT,
+  offerRules,
   shoppingFee,
+  shownSupplements,
   supplementRulesInForce,
   supplementsFor,
+  type SupplementRules,
 } from '../bookings/domain/pricing';
 import { CUSTOM_OFFER_NAME } from '../quotes/quote-offers.service';
 import { UsersService } from '../users/users.service';
@@ -33,14 +38,20 @@ const SELECT = {
   shoppingIncluded: true,
   shoppingFeeCents: true,
   mealsIncluded: true,
+  ...OFFER_SUPPLEMENTS_SELECT,
   isActive: true,
 } satisfies Prisma.ServiceOfferSelect;
 
 type Row = Prisma.ServiceOfferGetPayload<{ select: typeof SELECT }>;
 
-function view(row: Row) {
+/** With what applies to it: its own people and portions, else the platform's. */
+function view(row: Row, platform: SupplementRules) {
   const { isActive, ...rest } = row;
-  return { ...rest, active: isActive };
+  return {
+    ...rest,
+    active: isActive,
+    supplements: shownSupplements(offerRules(row, platform)),
+  };
 }
 
 function unprocessable(code: string, message: string) {
@@ -59,13 +70,14 @@ export class ServiceOffersService {
 
   async list(clerkUserId: string) {
     const chef = await this.users.chefIdentity(clerkUserId);
+    const platform = await supplementRulesInForce(this.prisma);
     const rows = await this.prisma.serviceOffer.findMany({
       // The hidden offer behind accepted custom quotes is not the chef's to manage.
       where: { chefProfileId: chef.chefProfileId, name: { not: CUSTOM_OFFER_NAME } },
       orderBy: [{ isActive: 'desc' }, { priceCents: 'asc' }, { createdAt: 'asc' }],
       select: SELECT,
     });
-    return rows.map(view);
+    return rows.map((row) => view(row, platform));
   }
 
   /**
@@ -77,6 +89,7 @@ export class ServiceOffersService {
    * when the catalogue outgrows one page.
    */
   async listAll() {
+    const platform = await supplementRulesInForce(this.prisma);
     const rows = await this.prisma.serviceOffer.findMany({
       where: { name: { not: CUSTOM_OFFER_NAME } },
       orderBy: [
@@ -91,7 +104,7 @@ export class ServiceOffersService {
       },
     });
     return rows.map(({ chefProfile, _count, ...row }) => ({
-      ...view(row),
+      ...view(row, platform),
       chef: chefProfile,
       bookingsCount: _count.bookings,
     }));
@@ -101,6 +114,7 @@ export class ServiceOffersService {
     const chef = await this.users.chefIdentity(clerkUserId);
     this.assertName(dto.name);
     this.assertShopping(dto.shoppingIncluded ?? false, dto.shoppingFeeCents ?? 0);
+    this.assertPortions(dto.includedPortions, dto.extraPortionCents);
     const row = await this.prisma.serviceOffer.create({
       data: {
         chefProfileId: chef.chefProfileId,
@@ -111,6 +125,10 @@ export class ServiceOffersService {
         shoppingIncluded: dto.shoppingIncluded ?? false,
         shoppingFeeCents: dto.shoppingFeeCents ?? 0,
         mealsIncluded: dto.mealsIncluded,
+        includedPersons: dto.includedPersons ?? null,
+        extraPersonCents: dto.extraPersonCents ?? null,
+        includedPortions: dto.includedPortions ?? null,
+        extraPortionCents: dto.extraPortionCents ?? null,
         isActive: dto.active ?? true,
       },
       select: SELECT,
@@ -123,7 +141,7 @@ export class ServiceOffersService {
       priceCents: row.priceCents,
       mealsIncluded: row.mealsIncluded,
     });
-    return view(row);
+    return view(row, await supplementRulesInForce(this.prisma));
   }
 
   async update(clerkUserId: string, id: string, dto: UpdateServiceOfferDto) {
@@ -138,6 +156,15 @@ export class ServiceOffersService {
     );
     const shoppingFeeCents =
       dto.shoppingIncluded === false ? 0 : (dto.shoppingFeeCents ?? undefined);
+    // Making the portions free clears the price of one more.
+    const extraPortionCents =
+      dto.includedPortions === null ? null : dto.extraPortionCents;
+    this.assertPortions(
+      dto.includedPortions === undefined
+        ? current.includedPortions
+        : dto.includedPortions,
+      extraPortionCents === undefined ? current.extraPortionCents : extraPortionCents,
+    );
     const row = await this.prisma.serviceOffer.update({
       where: { id },
       data: {
@@ -148,6 +175,10 @@ export class ServiceOffersService {
         shoppingIncluded: dto.shoppingIncluded,
         shoppingFeeCents,
         mealsIncluded: dto.mealsIncluded,
+        includedPersons: dto.includedPersons,
+        extraPersonCents: dto.extraPersonCents,
+        includedPortions: dto.includedPortions,
+        extraPortionCents,
         isActive: dto.active,
       },
       select: SELECT,
@@ -158,7 +189,7 @@ export class ServiceOffersService {
       offerId: id,
       fields: Object.keys(dto),
     });
-    return view(row);
+    return view(row, await supplementRulesInForce(this.prisma));
   }
 
   async remove(clerkUserId: string, id: string): Promise<void> {
@@ -199,6 +230,8 @@ export class ServiceOffersService {
         currency: true,
         shoppingIncluded: true,
         shoppingFeeCents: true,
+        mealsIncluded: true,
+        ...OFFER_SUPPLEMENTS_SELECT,
       },
     });
     if (!offer) {
@@ -207,7 +240,9 @@ export class ServiceOffersService {
         message: 'Offer not found.',
       });
     }
-    const rules = await supplementRulesInForce(this.prisma);
+    const rules = offerRules(offer, await supplementRulesInForce(this.prisma));
+    const covered = coveredPortions(query.persons, rules);
+    const dishes = query.meals ?? offer.mealsIncluded ?? 0;
     return {
       serviceOfferId: offer.id,
       currency: offer.currency,
@@ -216,6 +251,7 @@ export class ServiceOffersService {
         supplementsFor(
           {
             persons: query.persons,
+            portions: Array<number>(dishes).fill(query.portions ?? covered ?? 0),
             extraMeals: query.extraMeals ?? 0,
             shoppingFeeCents: shoppingFee(offer, query.shoppingByClient ?? false),
             formule: false,
@@ -223,6 +259,8 @@ export class ServiceOffersService {
           rules,
         ),
       ),
+      /** Portions of each dish at no extra cost, for these people; null: any number. */
+      coveredPortions: covered,
       rules,
     };
   }
@@ -245,6 +283,18 @@ export class ServiceOffersService {
   private assertName(name: string) {
     if (name.trim() === '' || name.trim() === CUSTOM_OFFER_NAME) {
       throw unprocessable('OFFER_NAME_INVALID', 'Choose another name for this offer.');
+    }
+  }
+
+  private assertPortions(
+    included: number | null | undefined,
+    priceCents: number | null | undefined,
+  ) {
+    if (included == null && priceCents != null) {
+      throw unprocessable(
+        'PORTION_PRICE_WITHOUT_PORTIONS',
+        '`extraPortionCents` needs `includedPortions`.',
+      );
     }
   }
 

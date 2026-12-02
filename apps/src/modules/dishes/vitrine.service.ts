@@ -6,13 +6,22 @@ import {
   ChefDocumentType,
   ChefProfile,
   MealStatus,
+  ReviewStatus,
 } from '../../generated/prisma/client';
 import { buildPaginationMeta, resolvePageBounds } from '../../common/dto/pagination.dto';
 import { GeoService } from '../../integrations/geo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AvailabilityService } from '../calendar/availability.service';
+import { METROPOLITAN_REGIONS } from '../chef-onboarding/domain/chef-onboarding.rules';
 import { cesuAccepted } from '../payments/chef-cesu-info';
+import {
+  OFFER_SUPPLEMENTS_SELECT,
+  offerRules,
+  shownSupplements,
+  supplementRulesInForce,
+} from '../bookings/domain/pricing';
 import { afterTaxCredit } from '../quotes/domain/quote.rules';
+import { publicAverage } from '../reviews/domain/review.rules';
 import { MENU_DISHES, MenuWithDishes } from './chef-content.service';
 import { toPublicDish } from './dishes.views';
 import {
@@ -51,6 +60,8 @@ const PUBLIC_CHEF_FIELDS = {
   id: true,
   displayName: true,
   city: true,
+  // Shown beside the town (« Nice · 30 km »), as the chef sets it in « Ma vitrine ».
+  serviceRadiusKm: true,
   bio: true,
   interventionZones: true,
   languages: true,
@@ -62,7 +73,13 @@ const PUBLIC_CHEF_FIELDS = {
 
 type PublicChef = Pick<
   ChefProfile,
-  'id' | 'displayName' | 'city' | 'bio' | 'interventionZones' | 'languages'
+  | 'id'
+  | 'displayName'
+  | 'city'
+  | 'serviceRadiusKm'
+  | 'bio'
+  | 'interventionZones'
+  | 'languages'
 > & {
   user: { avatarUrl: string | null };
   sapProfile: { acceptsCesu: boolean } | null;
@@ -85,6 +102,15 @@ const publishedDishes = (menu: MenuWithDishes) =>
  * dishes, and each cook's page. Nothing here needs a token, so nothing here ever
  * returns a recipe, a draft, a suspended dish, or a chef who is not listed.
  */
+/** A card's review figures: the average shows from 3 published reviews (FLOW-06). */
+function reviewFigures(row?: {
+  _count: { _all: number };
+  _sum: { rating: number | null };
+}) {
+  const count = row?._count._all ?? 0;
+  return { rating: publicAverage(row?._sum.rating ?? 0, count), reviewCount: count };
+}
+
 @Injectable()
 export class VitrineService {
   private readonly logger = new Logger(VitrineService.name);
@@ -201,7 +227,10 @@ export class VitrineService {
       ];
     });
 
-    const q = query.q?.trim().toLowerCase();
+    // Feedback of 26/11: « Cannes » must find the chef whose zones list Cannes, and
+    // « frejus » find Fréjus. The towns and regions of the zones are searched too.
+    const q = foldText(query.q ?? '');
+    const zoneWords = new Map(chefs.map((chef) => [chef.id, zoneTexts(zonesOf(chef))]));
     const wanted = cards.filter(
       (card) =>
         (query.diets ?? []).every((diet) => card.coveredDiets.includes(diet)) &&
@@ -212,9 +241,10 @@ export class VitrineService {
             card.chef.city,
             card.title,
             ...card.dishes.map((d) => d.name),
+            ...(zoneWords.get(card.chef.id) ?? []),
           ]
             .filter(Boolean)
-            .some((text) => text!.toLowerCase().includes(q))),
+            .some((text) => foldText(text!).includes(q))),
     );
 
     const ordered = vitrineOrder(
@@ -233,6 +263,7 @@ export class VitrineService {
   async chef(id: string) {
     const chef = await this.listedChef(id);
     const week = weekOf(parisDay(new Date()));
+    const platform = await supplementRulesInForce(this.prisma);
     const [extras, dishes, menus, slotsLeft, serviceOffers, legal] = await Promise.all([
       this.cardExtras([chef.id]),
       this.prisma.meal.findMany({
@@ -261,6 +292,7 @@ export class VitrineService {
           shoppingIncluded: true,
           shoppingFeeCents: true,
           mealsIncluded: true,
+          ...OFFER_SUPPLEMENTS_SELECT,
         },
       }),
       this.prisma.chefProfile.findUnique({
@@ -290,14 +322,34 @@ export class VitrineService {
           ),
         ),
       ...extras.price(chef.id),
-      // The amounts the client reads before booking, signed in or not: the
-      // shopping fee comes with the offer, and the tax credit covers both.
+      // The amounts the client reads before booking, signed in or not. The
+      // formule alone comes first (MajorD, 02/12): the shopping fee is an option
+      // the client can decline, so it gets its own amounts. The tax credit covers
+      // both; `clientPriceCents` keeps the total, fee included.
       serviceOffers: serviceOffers.map((offer) => {
         const clientPriceCents = offerClientCents(offer);
+        const {
+          includedPersons,
+          extraPersonCents,
+          includedPortions,
+          extraPortionCents,
+          ...shown
+        } = offer;
         return {
-          ...offer,
+          ...shown,
+          // What applies, the batch cooker's own or the platform's: never to be merged.
+          supplements: shownSupplements(
+            offerRules(
+              { includedPersons, extraPersonCents, includedPortions, extraPortionCents },
+              platform,
+            ),
+          ),
           clientPriceCents,
           afterTaxCreditCents: afterTaxCredit(clientPriceCents),
+          formulaAfterTaxCreditCents: afterTaxCredit(offer.priceCents),
+          shoppingFeeAfterTaxCreditCents: offer.shoppingIncluded
+            ? afterTaxCredit(offer.shoppingFeeCents)
+            : 0,
         };
       }),
       dishes: dishes.map(toPublicDish),
@@ -352,7 +404,7 @@ export class VitrineService {
    * the chefs on the page.
    */
   private async cardExtras(ids: string[]) {
-    const [documents, sessions, offers] = await Promise.all([
+    const [documents, sessions, offers, reviews] = await Promise.all([
       this.prisma.chefDocument.findMany({
         where: {
           chefProfileId: { in: ids },
@@ -376,6 +428,13 @@ export class VitrineService {
           shoppingFeeCents: true,
         },
       }),
+      // Published reviews only: a hidden one leaves the average (CGU art. 9).
+      this.prisma.review.groupBy({
+        by: ['chefProfileId'],
+        where: { chefProfileId: { in: ids }, status: ReviewStatus.published },
+        _count: { _all: true },
+        _sum: { rating: true },
+      }),
     ]);
 
     // Only the latest version of each document counts, as in the dossier.
@@ -397,6 +456,7 @@ export class VitrineService {
           id: chef.id,
           displayName: chef.displayName,
           city: chef.city,
+          serviceRadiusKm: chef.serviceRadiusKm,
           regionCode: zonesOf(chef)[0]?.regionCode ?? null,
           badges: (Object.entries(BADGE) as [ChefDocumentType, string][])
             .filter(([type]) => valid.has(latest.get(`${chef.id}:${type}`)!))
@@ -406,9 +466,7 @@ export class VitrineService {
           avatarUrl: chef.user.avatarUrl,
           // The NAN itself is on `GET /chefs/{id}/cesu-info`, read before paying.
           acceptsCesu: cesuAccepted(chef.sapProfile, chef.sepaMandate),
-          // No source for these yet: shown empty rather than invented.
-          rating: null,
-          reviewCount: null,
+          ...reviewFigures(reviews.find((row) => row.chefProfileId === chef.id)),
           languages: chef.languages,
         };
       },
@@ -416,16 +474,16 @@ export class VitrineService {
       offersShopping: (chefId: string) =>
         offers.some((row) => row.chefProfileId === chefId && row.shoppingIncluded),
       /**
-       * ponytail: the cheapest active service offer, shopping fee included. The spec wants the
+       * ponytail: the cheapest active service offer, without its shopping fee. The spec wants the
        * client price (chef's net plus commission); the commission lives on the
        * payments branch. Add it here when that lands.
        */
       price: (chefId: string) => {
-        // What the client pays for the offer alone: the shopping fee is billed
-        // with it when the chef does the shopping (`bookingAmounts`).
+        // The formule alone (MajorD, 02/12): the shopping fee is an option the
+        // client can decline at booking, so a "from" price never carries it.
         const totals = offers
           .filter((row) => row.chefProfileId === chefId)
-          .map(offerClientCents);
+          .map((row) => row.priceCents);
         const from = totals.length > 0 ? Math.min(...totals) : null;
         return {
           sessionFromCents: from,
@@ -461,6 +519,27 @@ function zonesOf(chef: Pick<ChefProfile, 'interventionZones'>): StoredZone[] {
   return Array.isArray(chef.interventionZones)
     ? (chef.interventionZones as unknown as StoredZone[])
     : [];
+}
+
+/** Lower case, no accents, single spaces: how the storefront search compares texts. */
+function foldText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** The region and the towns of each zone, as the search reads them. */
+function zoneTexts(zones: StoredZone[]): string[] {
+  return zones
+    .flatMap((zone) => [
+      zone.regionLabel ??
+        METROPOLITAN_REGIONS.find((region) => region.code === zone.regionCode)?.label,
+      ...(zone.cities ?? []).map((city) => city.name),
+    ])
+    .filter((text): text is string => Boolean(text));
 }
 
 const toDate = (day: string) => new Date(`${day}T00:00:00Z`);

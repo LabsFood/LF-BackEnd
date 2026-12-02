@@ -260,7 +260,71 @@ describe('StripeConnectService', () => {
       chargesEnabled: true,
       payoutsEnabled: true,
       detailsSubmitted: true,
+      onboarding: { state: 'active', missing: [], withErrors: [] },
     });
+  });
+
+  it('says what the chef still owes Stripe, read from the account requirements', async () => {
+    prisma.chefProfile.findUnique.mockResolvedValue({
+      id: 'chef-1',
+      stripeAccountId: 'acct_1',
+      stripeChargesEnabled: false,
+      stripePayoutsEnabled: false,
+      stripeDetailsSubmitted: false,
+    });
+    stripeClient.rawRequest.mockResolvedValue({
+      requirements: {
+        entries: [
+          { description: 'external_account', awaiting_action_from: 'user', errors: [] },
+          {
+            description: 'representative.verification.document',
+            awaiting_action_from: 'user',
+            errors: [{ code: 'verification_document_failed' }],
+          },
+          {
+            description: 'identity.entity_type',
+            awaiting_action_from: 'stripe',
+            errors: [],
+          },
+        ],
+      },
+    });
+
+    const status = await service.getStatus('clerk_1');
+
+    expect(stripeClient.rawRequest).toHaveBeenCalledWith(
+      'GET',
+      '/v2/core/accounts/acct_1',
+      { include: ['requirements'] },
+      expect.anything(),
+    );
+    expect(status.onboarding).toEqual({
+      state: 'incomplete',
+      missing: ['identity', 'bank_account'],
+      withErrors: ['identity'],
+    });
+  });
+
+  it('keeps the flags when Stripe cannot be read', async () => {
+    prisma.chefProfile.findUnique.mockResolvedValue({
+      id: 'chef-1',
+      stripeAccountId: 'acct_1',
+      stripeChargesEnabled: false,
+      stripePayoutsEnabled: false,
+      stripeDetailsSubmitted: false,
+    });
+    stripeClient.rawRequest.mockRejectedValue(new Error('down'));
+
+    const status = await service.getStatus('clerk_1');
+
+    expect(status.detailsSubmitted).toBe(false);
+    expect(status.onboarding).toBeNull();
+  });
+
+  it('does not call Stripe before the account exists', async () => {
+    const status = await service.getStatus('clerk_1');
+    expect(stripeClient.rawRequest).not.toHaveBeenCalled();
+    expect(status.onboarding).toEqual({ state: 'none', missing: [], withErrors: [] });
   });
 
   describe('handleAccountUpdated', () => {

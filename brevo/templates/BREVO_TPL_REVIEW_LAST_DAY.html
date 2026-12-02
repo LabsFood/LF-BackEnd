@@ -1,0 +1,10 @@
+<!-- subject: Dernier jour pour noter votre session avec {{ params.chefName }} -->
+{% comment %}
+params: firstName chefName date lastDay reviewUrl
+To the client on the 30th day after the prestation, the last one to review it, if they have not. Also a notification in their space. Sent once.
+{% endcomment %}
+<h1 class="h1" style="margin:0 0 20px;font-family:'Fraunces',Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-0.01em;color:#2C3E50;">Dernier jour pour noter votre session</h1>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">{% if params.firstName %}Bonjour {{ params.firstName }},{% else %}Bonjour,{% endif %}</p>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">C’est aujourd’hui, {{ params.lastDay }}, le dernier jour pour donner votre avis sur votre session du {{ params.date }} avec {{ params.chefName }}. Demain, il ne sera plus possible de la noter.</p>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">Une note suffit&nbsp;: cela prend moins d’une minute.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 24px;"><tr><td align="center" style="border-radius:12px;background:#F39C12;"><a href="{{ params.reviewUrl }}" style="display:block;padding:16px 24px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.2;font-weight:700;color:#2C3E50;text-decoration:none;border-radius:12px;">Noter ma session&nbsp;&nbsp;→</a></td></tr></table>

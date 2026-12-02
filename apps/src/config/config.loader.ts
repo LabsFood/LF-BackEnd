@@ -104,6 +104,8 @@ export interface AppConfig {
     apiKey?: string;
     senderEmail: string;
     senderName: string;
+    /** Base URL of the email layout's images, no trailing slash. */
+    assetsUrl: string;
     /** Brevo template ids; an absent id turns that email into a logged no-op. */
     templates: {
       applicationReceived?: number;
@@ -142,6 +144,15 @@ export interface AppConfig {
       groceriesNotice?: number;
       // Budget IA: an admin heads-up when AI spending crosses its alert or its cap.
       aiBudgetAlert?: number;
+      // Avis clients: invitation, last-day reminder, report, decision.
+      reviewInvite?: number;
+      reviewLastDay?: number;
+      reviewReportedAdmin?: number;
+      bankAccountSaved?: number;
+      bankAccountRejected?: number;
+      bankAccountToReviewAdmin?: number;
+      reviewDecisionChef?: number;
+      reviewDecisionAuthor?: number;
     };
     webhookToken?: string;
   };
@@ -269,6 +280,10 @@ export const configLoader = (): AppConfig => ({
     apiKey: process.env.BREVO_API_KEY,
     senderEmail: process.env.BREVO_SENDER_EMAIL ?? 'noreply@labsfood.com',
     senderName: process.env.BREVO_SENDER_NAME ?? 'Lab’s Food',
+    assetsUrl: (process.env.BREVO_ASSETS_URL ?? 'https://www.labsfood.fr/email').replace(
+      /\/$/,
+      '',
+    ),
     templates: {
       applicationReceived: optionalNumber(process.env.BREVO_TPL_APPLICATION_RECEIVED),
       applicationReceivedAdmin: optionalNumber(
@@ -325,6 +340,16 @@ export const configLoader = (): AppConfig => ({
       bookingCesuReminder: optionalNumber(process.env.BREVO_TPL_BOOKING_CESU_REMINDER),
       groceriesNotice: optionalNumber(process.env.BREVO_TPL_GROCERIES_NOTICE),
       aiBudgetAlert: optionalNumber(process.env.BREVO_TPL_AI_BUDGET_ALERT),
+      reviewInvite: optionalNumber(process.env.BREVO_TPL_REVIEW_INVITE),
+      reviewLastDay: optionalNumber(process.env.BREVO_TPL_REVIEW_LAST_DAY),
+      reviewReportedAdmin: optionalNumber(process.env.BREVO_TPL_REVIEW_REPORTED_ADMIN),
+      bankAccountSaved: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_SAVED),
+      bankAccountRejected: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_REJECTED),
+      bankAccountToReviewAdmin: optionalNumber(
+        process.env.BREVO_TPL_BANK_ACCOUNT_TO_REVIEW_ADMIN,
+      ),
+      reviewDecisionChef: optionalNumber(process.env.BREVO_TPL_REVIEW_DECISION_CHEF),
+      reviewDecisionAuthor: optionalNumber(process.env.BREVO_TPL_REVIEW_DECISION_AUTHOR),
     },
     /** Recettes lot 6: the secret the Brevo webhook URL carries (`?token=`). */
     webhookToken: process.env.BREVO_WEBHOOK_TOKEN,

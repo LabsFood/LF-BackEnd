@@ -44,6 +44,38 @@ describe('GeoService', () => {
     );
   });
 
+  describe('Monaco — 98000 is Monaco, not France, and the official base has none', () => {
+    const monaco = {
+      nom: 'Monaco',
+      code: '99138',
+      codeDepartement: 'MC',
+      codeRegion: '93',
+      country: 'MC',
+    };
+
+    it('answers 98000 without asking geo.api.gouv.fr', async () => {
+      await expect(geo.communesByPostcode('98000')).resolves.toEqual([monaco]);
+      await expect(geo.assertCommune('98000', 'monaco', 'addressCity')).resolves.toEqual(
+        monaco,
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('adds Monaco to Provence-Alpes-Côte d’Azur, and to no other region', async () => {
+      answer(200, [montreuil]);
+      await expect(geo.communesByRegion('93')).resolves.toEqual([montreuil, monaco]);
+      answer(200, [montreuil]);
+      await expect(geo.communesByRegion('11')).resolves.toEqual([montreuil]);
+    });
+
+    it('does not look for a street of Monaco in the French address base', async () => {
+      await expect(
+        geo.checkStreet('1 avenue Princesse Grace', '98000', 'addressLine'),
+      ).resolves.toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
   describe('assertCommune — one check for every address the API stores', () => {
     it('refuses a town the postcode does not serve, naming those it does', async () => {
       answer(200, [montreuil]);

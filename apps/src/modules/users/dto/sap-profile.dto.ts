@@ -14,12 +14,20 @@ import { SapDeclarationType, SapExternalStatus } from '../../../generated/prisma
 /**
  * How a chef is declared for "service à la personne" activity:
  * - `type_a_nova` — the chef holds their own NOVA declaration (`novaCode` required).
- * - `type_b_cooperative` — the chef declares through a cooperative such as Unipros
+ * - `type_b_cooperative` — the chef declares through a cooperative such as a SAP cooperative
  *   (`cooperativeName` + `cooperativeMembershipProof` required).
  */
 export const SAP_DECLARATION_TYPES = [
   'type_a_nova',
   'type_b_cooperative',
+] as const satisfies readonly SapDeclarationType[];
+
+/**
+ * What a chef may now declare: their own NOVA only. `type_b_cooperative` stays in the
+ * database enum for existing rows, but nobody can set it any more (27/11/2026).
+ */
+export const SAP_DECLARATION_TYPES_ALLOWED = [
+  'type_a_nova',
 ] as const satisfies readonly SapDeclarationType[];
 
 export const SAP_EXTERNAL_STATUSES = [
@@ -39,13 +47,13 @@ export const SAP_EXTERNAL_STATUSES = [
  */
 export class UpdateMeSapProfileDto {
   @ApiProperty({
-    enum: SAP_DECLARATION_TYPES,
+    enum: SAP_DECLARATION_TYPES_ALLOWED,
     description:
-      'Declaration route. `type_a_nova` requires `novaCode`; `type_b_cooperative` ' +
-      'requires `cooperativeName` and `cooperativeMembershipProof`.',
+      'Declaration route: the chef own NOVA, which requires `novaCode`. The ' +
+      'cooperative route is closed.',
     example: 'type_a_nova',
   })
-  @IsIn(SAP_DECLARATION_TYPES)
+  @IsIn(SAP_DECLARATION_TYPES_ALLOWED)
   declarationType!: SapDeclarationType;
 
   @ApiPropertyOptional({
@@ -65,7 +73,7 @@ export class UpdateMeSapProfileDto {
     description:
       'Cooperative the chef declares through. Required when `declarationType` is ' +
       '`type_b_cooperative`.',
-    example: 'Unipros',
+    example: 'Coop SAP',
   })
   @ValidateIf(
     (dto: UpdateMeSapProfileDto) => dto.declarationType === 'type_b_cooperative',
@@ -80,7 +88,7 @@ export class UpdateMeSapProfileDto {
     description:
       'URL or storage key of the membership proof. Required when `declarationType` is ' +
       '`type_b_cooperative`.',
-    example: 'https://files.labsfood.fr/sap/unipros-membership-2026.pdf',
+    example: 'https://files.labsfood.fr/sap/coop-membership-2026.pdf',
   })
   @ValidateIf(
     (dto: UpdateMeSapProfileDto) => dto.declarationType === 'type_b_cooperative',

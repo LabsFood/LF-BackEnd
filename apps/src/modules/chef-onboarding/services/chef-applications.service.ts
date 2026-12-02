@@ -18,6 +18,7 @@ import {
   WorkAuthorizationStatus,
 } from '../../../generated/prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
+import { countryOfPostcode } from '../../../common/commune.rules';
 import { ClerkService } from '../../../integrations/clerk.service';
 import { GeoService } from '../../../integrations/geo.service';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -567,7 +568,9 @@ export class ChefApplicationsService {
     };
 
     if (!isValidPostcode(payload.address.postcode)) {
-      fail('address.postcode must be a metropolitan French postcode (01000–95999).');
+      fail(
+        'address.postcode must be a metropolitan French postcode (01000–95999) or Monaco’s (98000).',
+      );
     }
 
     const zonesProblem = interventionZonesProblem(payload.interventionZones);
@@ -654,7 +657,8 @@ export class ChefApplicationsService {
       addressLine2: payload.address.line2 ?? null,
       addressPostcode: payload.address.postcode,
       addressCity: payload.address.city,
-      addressCountry: payload.address.country ?? 'FR',
+      // 98000 is Monaco whatever the form sent: the postcode says the country.
+      addressCountry: countryOfPostcode(payload.address.postcode),
       interventionZones: payload.interventionZones as unknown as Prisma.InputJsonValue,
       workAuthorizationStatus: fromWire(
         payload.workAuthorization.status,

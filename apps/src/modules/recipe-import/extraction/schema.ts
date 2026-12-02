@@ -27,6 +27,8 @@ export interface ExtractedIngredient {
   name: string;
   preparation: string | null;
   optional: boolean;
+  /** Ne suit pas le nombre de personnes (un sachet de levure, un moule). */
+  fixedQuantity?: boolean;
   group: string | null;
   certain: boolean;
 }
@@ -96,6 +98,7 @@ const ingredient = strict({
   name: str,
   preparation: optionalText,
   optional: { type: 'boolean' },
+  fixedQuantity: { type: 'boolean' },
   group: optionalText,
   certain: { type: 'boolean' },
 });
@@ -176,6 +179,7 @@ export function extractionPrompt(): string {
     `- Unités autorisées : ${UNIT_CODES.join(', ')}. Convertis « c. à s. » en tbsp, « c. à c. » en tsp, « une pincée » en pinch, « QS » ou « selon le goût » en to_taste. Sans unité claire, unit = null.`,
     '- rawText recopie la ligne d’ingrédient telle qu’écrite. name est le nom simple de l’ingrédient au singulier (« oignon », pas « 2 oignons émincés ») ; la préparation (« émincé ») va dans preparation.',
     '- certain = false quand la ligne est mal lisible ou ambiguë.',
+    '- fixedQuantity = true seulement pour une quantité qui ne se multiplie pas avec le nombre de personnes : un sachet de levure, un moule, une feuille de gélatine pour une forme, une pâte qu’on ne coupe pas. false pour tout le reste, y compris dans un dessert (farine, sucre, œufs suivent les personnes).',
     `- Types d’étape : ${STEP_TYPE_CODES.join(', ')}. Donne toujours un type à chaque étape, y compris la dernière (répartir en boîtes : mise_en_boite).`,
     '- Temps de cuisson, temps de préparation et durée de conservation au réfrigérateur : si la source ne les donne pas, estime une valeur réaliste et mets le nom du champ (cookMinutes, prepMinutes, storageDays) dans estimatedFields.',
     '- Source publiée par un tiers (page web, photo ou PDF d’un livre ou d’un magazine : numéro de page, éditeur, ISBN, mise en page imprimée, signature d’un autre auteur) : reprends la liste des ingrédients, mais reformule chaque étape avec tes propres mots, sans recopier aucune phrase, et ajoute l’avertissement « source publiée » dans warnings. Les notes personnelles du cuisinier (capture de Notes, texte collé, fiche maison) gardent leurs étapes telles qu’écrites.',

@@ -1,4 +1,4 @@
-import { matchCommune } from './commune.rules';
+import { countryOfPostcode, isOutsideFrance, matchCommune } from './commune.rules';
 
 describe('matchCommune — the town must be one the postcode serves', () => {
   // geo.api.gouv.fr, `communes?codePostal=…`.
@@ -20,5 +20,20 @@ describe('matchCommune — the town must be one the postcode serves', () => {
 
   it('finds nothing for a postcode that serves no commune', () => {
     expect(matchCommune('Montreuil', [])).toBeUndefined();
+  });
+});
+
+describe('Monaco — 98000 is Monaco, not France', () => {
+  it('names the country of a postcode', () => {
+    expect(countryOfPostcode('98000')).toBe('MC');
+    expect(countryOfPostcode(' 98000 ')).toBe('MC');
+    expect(countryOfPostcode('06000')).toBe('FR');
+    expect(countryOfPostcode(null)).toBe('FR');
+  });
+
+  it('puts only Monaco outside France (card only there)', () => {
+    expect(isOutsideFrance('98000')).toBe(true);
+    expect(isOutsideFrance('06500')).toBe(false);
+    expect(isOutsideFrance(undefined)).toBe(false);
   });
 });

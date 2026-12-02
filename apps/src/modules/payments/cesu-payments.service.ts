@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { CARD_ONLY_OUTSIDE_FRANCE, isOutsideFrance } from '../../common/commune.rules';
 import type { CesuSettlementStatus } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { cesuCollector } from './cesu-collector';
@@ -114,6 +115,10 @@ export class CesuPaymentsService {
       throw new NotFoundException('Booking not found.');
     }
     assertPayable(booking);
+    // Monaco (98000): card only (MajorD, 2026-12-02).
+    if (isOutsideFrance(booking.addressPostalCode)) {
+      throw new UnprocessableEntityException(CARD_ONLY_OUTSIDE_FRANCE);
+    }
 
     const chef = booking.chefProfile;
     // Re-checked here, not only at booking time: vetting can be revoked in between, and
@@ -155,8 +160,8 @@ export class CesuPaymentsService {
       );
     }
 
-    // Required for e-CESU by the DTO: the issuer's confirmation, Lab's Food's evidence
-    // in a dispute. It settles nothing: the chef still confirms receipt.
+    // Optional since the CRCESU flow: receipt is confirmed by matching the transfer on
+    // the SAS account. A file sent anyway is checked and kept as evidence.
     const proofPath = payload.proofUploadId
       ? await this.checkedProof(booking.id, payload.proofUploadId)
       : null;

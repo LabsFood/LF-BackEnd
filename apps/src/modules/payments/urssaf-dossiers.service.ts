@@ -20,6 +20,7 @@ import {
   normalizeDossier,
   type UrssafDossier,
 } from './domain/urssaf-dossier.rules';
+import { sasIdentity } from './sas-identity';
 
 const PROBLEM_MESSAGES: Record<string, string> = {
   REQUIRED: 'Required.',
@@ -39,7 +40,7 @@ const PROBLEM_MESSAGES: Record<string, string> = {
 
 /**
  * The client's URSSAF dossier for the immediate advance, manual route: collected
- * here, entered by an admin on the intermediary's space (Unipros).
+ * here, entered by an admin on the intermediary's space.
  *
  * Sealed (AES-256-GCM, `KYC_ENCRYPTION_KEY`) before it reaches the private KYC
  * bucket; Postgres only knows it exists. Nothing from it is ever logged: events
@@ -76,11 +77,20 @@ export class UrssafDossiersService {
 
     // The town must be a commune of the postcode (ADDRESS_CITY_MISMATCH, naming the
     // right ones); fails closed when geo.api.gouv.fr does not answer.
-    await this.geo.assertCommune(
+    const commune = await this.geo.assertCommune(
       dossier.address.postalCode,
       dossier.address.city,
       'address.city',
     );
+    // Monaco (98000) is served by Lab's Food but is not France: URSSAF's immediate
+    // advance is a French tax credit, for a home in France.
+    if (commune?.country && commune.country !== 'FR') {
+      throw new UnprocessableEntityException({
+        code: 'ADDRESS_OUTSIDE_FRANCE',
+        message:
+          "The immediate advance only serves a home in France; Monaco's postcode 98000 is not one.",
+      });
+    }
 
     const sealed = this.sealed(user.id, JSON.stringify(dossier));
     const previous = await this.prisma.urssafClientDossier.findUnique({
@@ -179,7 +189,10 @@ export class UrssafDossiersService {
       linkId: link.id,
       clientId: link.clientId,
       chefProfileId: link.chefProfileId,
+      // Dossier check only: the request is entered under `sapDeclarationNumber`.
       chefNovaCode: link.chefProfile.sapProfile?.novaCode ?? null,
+      /** The SAS SAP declaration the request is entered under (MajorD 26/11). */
+      sapDeclarationNumber: sasIdentity().sapDeclarationNumber,
       filledAt: row.filledAt,
       updatedAt: row.updatedAt,
       dossier,

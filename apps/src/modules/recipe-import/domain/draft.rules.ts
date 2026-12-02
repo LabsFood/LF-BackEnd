@@ -55,6 +55,8 @@ export interface DraftLine {
   toVerify: boolean;
   rawText: string | null;
   optional: boolean;
+  /** Proposé par Artemis : la quantité ne suit pas le nombre de personnes. */
+  fixedQuantity: boolean;
   preparation: string | null;
   group: string | null;
 }
@@ -146,6 +148,7 @@ function line(
     toVerify,
     rawText: toVerify ? (clip(raw.rawText, 200) ?? name) : null,
     optional: raw.optional,
+    fixedQuantity: raw.fixedQuantity === true,
     preparation: clip(raw.preparation, 120),
     group: clip(raw.group, 60),
   };

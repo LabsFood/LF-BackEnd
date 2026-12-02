@@ -519,6 +519,59 @@ export class MeContentController {
     return this.dishes.unpublish(user.userId, id);
   }
 
+  @Post('dishes/:id/archive')
+  @ApiTags(TAGS.chefContent)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Archive one of my dishes',
+    description:
+      'For a dish that cannot be deleted because it was booked or offered: it leaves ' +
+      'the public site and my menus, and the site lists it apart. A draft or a ' +
+      'published dish only. Changes nothing for an archived dish. ' +
+      '`POST /me/dishes/{id}/restore` brings it back as a draft.',
+  })
+  @ApiDishIdParam()
+  @ApiOkResponse({
+    description: 'The dish, now archived.',
+    example: { ...DISH_EXAMPLE, status: 'archived' },
+  })
+  @ApiConflictResponse({
+    description: '`DISH_SUSPENDED`: Lab’s Food suspended this dish; correct it instead.',
+  })
+  @ApiForbiddenResponse(NOT_OWNED)
+  @ApiNotFoundResponse({ description: 'No dish with this id.' })
+  @ApiClerkAuthResponses()
+  archiveDish(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.dishes.archive(user.userId, id);
+  }
+
+  @Post('dishes/:id/restore')
+  @ApiTags(TAGS.chefContent)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Restore one of my archived dishes',
+    description:
+      'Brings an archived dish back as a draft (an express dish I had dropped is then ' +
+      'kept). Changes nothing for a dish that is not archived.',
+  })
+  @ApiDishIdParam()
+  @ApiOkResponse({
+    description: 'The dish, now a draft.',
+    example: { ...DISH_EXAMPLE, status: 'draft' },
+  })
+  @ApiForbiddenResponse(NOT_OWNED)
+  @ApiNotFoundResponse({ description: 'No dish with this id.' })
+  @ApiClerkAuthResponses()
+  restoreDish(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.dishes.restore(user.userId, id);
+  }
+
   @Get('menus')
   @ApiTags(TAGS.chefContent)
   @ApiOperation({
@@ -751,7 +804,8 @@ export class MeContentController {
     description:
       "Dishes and menus Lab's Food offers every batch cooker as a starting point. A " +
       'preview only: never the ingredients or steps.\n\n' +
-      '`adoptedCopyId` is the id of your copy when you already adopted it, else `null`.',
+      '`adoptedCopyId` is the id of your copy when you already adopted it, else `null`. ' +
+      'Dishes the team featured (`isFeatured`) come first, then the others, by name.',
   })
   @ApiOkResponse({ description: 'The suggestions.', example: SUGGESTIONS_EXAMPLE })
   @ApiNotFoundResponse({ description: 'This account has no batch cooker profile.' })
@@ -806,7 +860,8 @@ export class MeContentController {
     summary: "See what Lab's Food prepared for me",
     description:
       'Dishes and menus Lab’s Food prepared for you alone. Nobody else sees them. ' +
-      'Accept one to make it yours, or decline it. A preview only, like suggestions.',
+      'Accept one to make it yours, or decline it. A preview only, like suggestions. ' +
+      'Featured dishes (`isFeatured`) come first, then the latest.',
   })
   @ApiOkResponse({
     description: 'The offers.',

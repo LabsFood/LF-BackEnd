@@ -35,6 +35,7 @@ import {
   PutDishNotesDto,
   PutEatBeforeDto,
   ValidateGroceriesDto,
+  PatchDishPortionsDto,
   PatchShoppingRepliesDto,
   PutPantryStaplesDto,
   PutShoppingListDto,
@@ -236,8 +237,10 @@ const CLIENT_SHOPPING_LIST_EXAMPLE = {
 const LIST_FIELDS =
   '\n\n**The exchange with the client** (Recettes §10.7, when the batch cooker shops): ' +
   '`status` is `preparing` (not sent yet), `sent`, `update_sent` (sent again since the ' +
-  "client's last answer), `final_received` or `frozen` (from `deadline`: noon, Paris " +
-  'time, the day before). `version` counts the sends.' +
+  "client's last answer), `final_received`, `final_sent` (the batch cooker sent the " +
+  'final version, `finalSentAt`: frozen for both) or `frozen` (from `deadline`: noon, ' +
+  'Paris time, the day before). `version` counts the sends. Each line carries ' +
+  '`fromDishes`, the dishes that ask for it.' +
   '\n\n**What each side reads.** The client reads only what was sent: `groups: []` ' +
   'until the first send, then the version sent (a snapshot), never the corrections ' +
   'made since; the lines the batch cooker brings come apart in `providedByChef`, ' +
@@ -566,6 +569,60 @@ export class MissionsController {
   @ApiClerkAuthResponses()
   send(@CurrentClerkUser() user: ClerkUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.missions.sendShoppingList(user.userId, id);
+  }
+
+  @Post('chef-missions/:id/shopping-list/finalize')
+  @ApiTags(TAGS.missions)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Send the final version of the shopping list',
+    description:
+      'Once both sides have ticked: the list as it is now goes to the client (a new ' +
+      'version if it changed) and is **frozen** for both, whoever does the shopping. ' +
+      'The client is told (`shopping_list.final_sent`). Every later change answers ' +
+      '`409 SHOPPING_LIST_FINAL`.' +
+      LIST_FIELDS,
+  })
+  @ApiMissionIdParam()
+  @ApiOkResponse({ description: 'The final list.', example: SHOPPING_LIST_EXAMPLE })
+  @ApiConflictResponse({ description: '`SHOPPING_LIST_FINAL`: already sent.' })
+  @ApiForbiddenResponse(CHEF_ONLY)
+  @ApiNotFoundResponse(NOT_FOUND)
+  @ApiClerkAuthResponses()
+  finalize(@CurrentClerkUser() user: ClerkUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.missions.finalizeShoppingList(user.userId, id);
+  }
+
+  @Patch('chef-missions/:id/dish-portions')
+  @ApiTags(TAGS.missions)
+  @ApiOperation({
+    summary: 'Cook one dish for another number of portions',
+    description:
+      'MajorD, 01/12: the client books persons (1 person = 1 portion of each dish); ' +
+      'the batch cooker may cook a dish for more or fewer portions (a whole cake of 7 ' +
+      'for 5 persons). The shopping list is recomputed pro rata, corrections kept; ' +
+      "the price does not move. `dishes` in the list answer gives each dish's " +
+      'portions and those its recipe is written for.',
+  })
+  @ApiMissionIdParam()
+  @ApiOkResponse({ description: 'The list.', example: SHOPPING_LIST_EXAMPLE })
+  @ApiConflictResponse({
+    description: '`SHOPPING_LIST_FINAL`: the final version is sent.',
+  })
+  @ApiForbiddenResponse(CHEF_ONLY)
+  @ApiNotFoundResponse(NOT_FOUND)
+  @ApiClerkAuthResponses()
+  dishPortions(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() payload: PatchDishPortionsDto,
+  ) {
+    return this.missions.setDishPortions(
+      user.userId,
+      id,
+      payload.mealId,
+      payload.portions,
+    );
   }
 
   @Post('chef-missions/:id/groceries/validate')

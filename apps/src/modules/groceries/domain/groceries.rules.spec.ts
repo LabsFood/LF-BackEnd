@@ -9,6 +9,7 @@ import {
   groceriesShown,
   holdExpiry,
   instantPayoutFee,
+  lineDue,
   lockAt,
   mandateRules,
   noticeRefusal,
@@ -18,6 +19,7 @@ import {
   safetyCaptureDue,
   settles,
   StoredLine,
+  upheldRefusal,
 } from './groceries.rules';
 
 const H = 60 * 60 * 1000;
@@ -232,6 +234,8 @@ describe('the capture', () => {
     clientApprovedAt: null,
     contestedAt: null,
     decision: null,
+    contestedCents: null,
+    upheldCents: null,
     refundedCents: 0,
     ...over,
   });
@@ -256,7 +260,44 @@ describe('the capture', () => {
   });
 
   it('refunds what is left of an upheld line', () => {
-    expect(refundDue({ amountCents: 1_000, refundedCents: 400 })).toBe(600);
+    expect(refundDue(line({ decision: 'upheld', refundedCents: 400 }))).toBe(600);
+    expect(refundDue(line({ decision: 'rejected' }))).toBe(0);
+  });
+
+  it('takes only the contested article off an upheld line, never the whole ticket', () => {
+    const upheld = line({
+      amountCents: 4_745,
+      contestedAt: new Date(),
+      contestedCents: 450,
+      decision: 'upheld',
+    });
+    expect(lineDue(upheld)).toBe(4_295);
+    expect(captureAmount([upheld, line({ amountCents: 320 })], 10_000)).toBe(4_615);
+    expect(refundDue(upheld)).toBe(450);
+    expect(refundDue({ ...upheld, refundedCents: 450 })).toBe(0);
+    // The admin may set another amount than the client asked.
+    expect(lineDue({ ...upheld, upheldCents: 300 })).toBe(4_445);
+    // A contest on the whole line takes the whole line off.
+    expect(lineDue(line({ contestedAt: new Date(), decision: 'upheld' }))).toBe(0);
+    // An open contest is charged in full.
+    expect(lineDue(line({ contestedAt: new Date(), contestedCents: 450 }))).toBe(1_000);
+  });
+
+  it('refuses a contested or upheld amount above the line', () => {
+    const closes = new Date('2026-12-11T12:00:00.000Z');
+    const before = new Date(closes.getTime() - 1);
+    const open = { contestedAt: null, amountCents: 1_000 };
+    expect(contestRefusal(open, closes, before, 450)).toBeNull();
+    expect(code(contestRefusal(open, closes, before, 1_001))).toBe(
+      'GROCERY_CONTEST_AMOUNT_INVALID',
+    );
+    expect(code(contestRefusal(open, closes, before, 0))).toBe(
+      'GROCERY_CONTEST_AMOUNT_INVALID',
+    );
+    expect(upheldRefusal({ amountCents: 1_000 }, 1_000)).toBeNull();
+    expect(code(upheldRefusal({ amountCents: 1_000 }, 1_200))).toBe(
+      'GROCERY_CONTEST_AMOUNT_INVALID',
+    );
   });
 
   it('settles once the contests are closed and decided', () => {
@@ -279,15 +320,19 @@ describe('the capture', () => {
   it('refuses a contest after 48 h, and a second one', () => {
     const closes = new Date('2026-12-11T12:00:00.000Z');
     expect(
-      contestRefusal({ contestedAt: null }, closes, new Date(closes.getTime() - 1)),
+      contestRefusal(
+        { contestedAt: null, amountCents: 1_000 },
+        closes,
+        new Date(closes.getTime() - 1),
+      ),
     ).toBeNull();
-    expect(code(contestRefusal({ contestedAt: null }, closes, closes))).toBe(
-      'GROCERY_CONTEST_CLOSED',
-    );
+    expect(
+      code(contestRefusal({ contestedAt: null, amountCents: 1_000 }, closes, closes)),
+    ).toBe('GROCERY_CONTEST_CLOSED');
     expect(
       code(
         contestRefusal(
-          { contestedAt: new Date() },
+          { contestedAt: new Date(), amountCents: 1_000 },
           closes,
           new Date(closes.getTime() - 1),
         ),

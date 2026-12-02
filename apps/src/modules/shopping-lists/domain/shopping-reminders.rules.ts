@@ -3,8 +3,11 @@ import { ListState, marksApply, shoppingDeadline } from './shopping-list.rules';
 
 /**
  * Recettes lot 4 (LF-0285, §10.10 and §10.11): the in-app reminders of the shopping
- * list, when the batch cooker shops. Pure: the job reads the bookings, asks which
- * reminders are due, and claims each one before telling anyone.
+ * list. Pure: the job reads the bookings, asks which reminders are due, and claims
+ * each one before telling anyone.
+ *
+ * When the client does the shopping, one only: their list is ready, as soon as the
+ * prestation is going ahead (decision of 29/11). When the batch cooker shops:
  *
  * - the chef, from 4 days before, while the list is not sent;
  * - the client, from 2 days before, while their final list is not sent back;
@@ -14,7 +17,11 @@ import { ListState, marksApply, shoppingDeadline } from './shopping-list.rules';
  * Each goes out once (its own timestamp on the booking), and never by e-mail.
  */
 export type ReminderKind =
-  'chef_send' | 'client_answer' | 'client_frozen' | 'chef_groceries';
+  | 'chef_send'
+  | 'client_answer'
+  | 'client_frozen'
+  | 'chef_groceries'
+  | 'client_list_ready';
 
 /** The notification type each reminder creates, and who receives it. */
 export const REMINDER: Record<
@@ -40,6 +47,12 @@ export const REMINDER: Record<
     type: 'groceries.reminder',
     to: 'chef',
     column: 'groceriesReminderAt',
+  },
+  // The client's own shopping: the two reminders to the client never meet.
+  client_list_ready: {
+    type: 'shopping_list.ready',
+    to: 'client',
+    column: 'listReminderClientAt',
   },
 };
 
@@ -70,10 +83,13 @@ export interface ReminderBooking {
 
 /** The reminders due now for one booking, none already sent. */
 export function dueReminders(booking: ReminderBooking, now: Date): ReminderKind[] {
-  if (!booking.active || booking.shoppingByClient || !booking.hasMeals) return [];
+  if (!booking.active || !booking.hasMeals) return [];
   const start = booking.startsAt.getTime();
   const at = now.getTime();
   if (at >= start) return [];
+  if (booking.shoppingByClient) {
+    return booking.listReminderClientAt ? [] : ['client_list_ready'];
+  }
   const deadline = shoppingDeadline(booking.startsAt).getTime();
   const sent = (booking.list?.version ?? 0) > 0;
   const answered = !!booking.list && marksApply(booking.list);

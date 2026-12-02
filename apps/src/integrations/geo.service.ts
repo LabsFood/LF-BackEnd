@@ -6,7 +6,12 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 
-import { Commune, matchCommune } from '../common/commune.rules';
+import {
+  Commune,
+  matchCommune,
+  outsideFranceByPostcode,
+  outsideFranceByRegion,
+} from '../common/commune.rules';
 
 /** Official commune base (INSEE COG + La Poste postcodes), public, no key. */
 const UPSTREAM = 'geo.api.gouv.fr';
@@ -104,6 +109,8 @@ export class GeoService {
     const street = line?.trim();
     const code = postcode?.trim();
     if (!street || !code) return true;
+    // The French address base has no street of Monaco: nothing to compare with.
+    if (outsideFranceByPostcode(code).length > 0) return true;
     const score = await this.bestStreetScore(street, code);
     const found = score !== null && score >= MIN_STREET_SCORE;
     // Never the street or the postcode: they belong to someone's address.
@@ -155,14 +162,26 @@ export class GeoService {
     return scores.length ? Math.max(...scores) : null;
   }
 
-  /** The communes a postcode serves; none for a postcode that does not exist. */
+  /**
+   * The communes a postcode serves; none for a postcode that does not exist. 98000
+   * is Monaco, which the official base does not hold: answered without it.
+   */
   communesByPostcode(postcode: string): Promise<Commune[]> {
+    const outside = outsideFranceByPostcode(postcode);
+    if (outside.length > 0) return Promise.resolve(outside);
     return this.get('postcode', `codePostal=${encodeURIComponent(postcode)}`);
   }
 
-  /** Every commune of a region: about 250 KB for the largest, one call per region. */
-  communesByRegion(regionCode: string): Promise<Commune[]> {
-    return this.get('region', `codeRegion=${encodeURIComponent(regionCode)}`);
+  /**
+   * Every commune of a region: about 250 KB for the largest, one call per region.
+   * Monaco comes with Provence-Alpes-Côte d'Azur.
+   */
+  async communesByRegion(regionCode: string): Promise<Commune[]> {
+    const communes = await this.get(
+      'region',
+      `codeRegion=${encodeURIComponent(regionCode)}`,
+    );
+    return [...communes, ...outsideFranceByRegion(regionCode)];
   }
 
   private async get(lookup: 'postcode' | 'region', filter: string): Promise<Commune[]> {

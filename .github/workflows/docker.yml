@@ -8,7 +8,7 @@ name: LF API Server image
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main]
     tags: ['v*.*.*']
     paths-ignore:
       - '**/*.md'
@@ -16,7 +16,7 @@ on:
       - 'graphify-out/**'
       - 'LICENSE'
   pull_request:
-    branches: [develop, main]
+    branches: [main]
     paths-ignore:
       - '**/*.md'
       - 'docs/**'

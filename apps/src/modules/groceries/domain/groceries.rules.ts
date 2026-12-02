@@ -3,6 +3,7 @@ import { HttpException } from '@nestjs/common';
 import {
   groceriesAboveMandate,
   groceryCancelClosed,
+  groceryContestAmountInvalid,
   groceryContestClosed,
   groceryDeadlineInvalid,
   groceryDeadlineTooSoon,
@@ -41,7 +42,12 @@ export interface MandateRules {
   contestHours: number;
 }
 
-export const MANDATE_VERSION = '2.0';
+/**
+ * 2.1 (MajorD, 01/12): the purchases follow the validated list, the nearest format
+ * when the exact one is not sold, an equivalent when a product is missing. A run
+ * keeps the model its client accepted: a 2.0 mandate reads as it did.
+ */
+export const MANDATE_VERSION = '2.1';
 
 export const mandateRules = (budgetCents: number): MandateRules => ({
   budgetCents,
@@ -253,32 +259,61 @@ export interface StoredLine {
   clientApprovedAt: Date | null;
   contestedAt: Date | null;
   decision: 'upheld' | 'rejected' | null;
+  /** The part of the line the client contests (one article of a ticket); null: all. */
+  contestedCents: number | null;
+  /** The part an upheld contest takes off the line; null: the contested part. */
+  upheldCents: number | null;
   refundedCents: number;
 }
 
+/** What an upheld contest takes off the line: the article contested, never the rest. */
+export const upheldPart = (
+  line: Pick<StoredLine, 'amountCents' | 'decision' | 'contestedCents' | 'upheldCents'>,
+): number =>
+  line.decision === 'upheld'
+    ? Math.min(
+        line.amountCents,
+        line.upheldCents ?? line.contestedCents ?? line.amountCents,
+      )
+    : 0;
+
 /**
- * What the card pays: every line with a receipt, or that the client approved without
- * one, except a contest already upheld. A contested line still open is charged, and
- * refunded if the contest is upheld (decision of 16/11).
+ * What the card pays for one line: a line with a receipt, or that the client approved
+ * without one, less the part of an upheld contest. A contested line still open is
+ * charged, and refunded if the contest is upheld (decision of 16/11).
  */
-export const reimbursable = (line: StoredLine): boolean =>
-  (line.receiptId !== null || line.clientApprovedAt !== null) &&
-  line.decision !== 'upheld';
+export const lineDue = (line: StoredLine): number =>
+  line.receiptId !== null || line.clientApprovedAt !== null
+    ? line.amountCents - upheldPart(line)
+    : 0;
 
 export const captureAmount = (lines: StoredLine[], budgetCents: number): number =>
   Math.min(
     budgetCents,
-    lines.filter(reimbursable).reduce((sum, line) => sum + line.amountCents, 0),
+    lines.reduce((sum, line) => sum + lineDue(line), 0),
   );
 
 export function contestRefusal(
-  line: Pick<StoredLine, 'contestedAt'>,
+  line: Pick<StoredLine, 'contestedAt' | 'amountCents'>,
   contestClosesAt: Date | null,
   now: Date,
+  contestedCents?: number | null,
 ): HttpException | null {
   if (!contestClosesAt || now >= contestClosesAt)
     return groceryContestClosed(contestClosesAt);
   if (line.contestedAt) return groceryLineContested();
+  if (contestedCents != null && (contestedCents < 1 || contestedCents > line.amountCents))
+    return groceryContestAmountInvalid(line.amountCents);
+  return null;
+}
+
+/** The part an admin upholds: within the line, defaulting to what was contested. */
+export function upheldRefusal(
+  line: Pick<StoredLine, 'amountCents'>,
+  upheldCents?: number | null,
+): HttpException | null {
+  if (upheldCents != null && (upheldCents < 1 || upheldCents > line.amountCents))
+    return groceryContestAmountInvalid(line.amountCents);
   return null;
 }
 
@@ -315,7 +350,10 @@ export const instantPayoutFee = (
     ),
   );
 
-/** An upheld contest refunds what is left of the line once captured. */
+/** An upheld contest refunds its part of the line, once captured, and only once. */
 export const refundDue = (
-  line: Pick<StoredLine, 'amountCents' | 'refundedCents'>,
-): number => Math.max(0, line.amountCents - line.refundedCents);
+  line: Pick<
+    StoredLine,
+    'amountCents' | 'decision' | 'contestedCents' | 'upheldCents' | 'refundedCents'
+  >,
+): number => Math.max(0, upheldPart(line) - line.refundedCents);

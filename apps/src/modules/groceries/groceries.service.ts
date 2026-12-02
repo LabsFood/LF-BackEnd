@@ -51,6 +51,9 @@ import {
   readMandateRules,
   receiptsRefusal,
   refundDue,
+  upheldPart,
+  upheldRefusal,
+  lineDue,
   RunStatus,
   safetyCaptureDue,
   settles,
@@ -334,13 +337,22 @@ export class GroceriesService {
         clientApprovedAt: line.clientApprovedAt,
         contestedAt: line.contestedAt,
         contestReason: line.contestReason,
+        contestedCents: line.contestedCents,
         decision: line.decision,
         decidedAt: line.decidedAt,
         decisionNote: line.decisionNote,
+        upheldCents: line.decision === 'upheld' ? upheldPart(line) : null,
+        dueCents: lineDue(line),
         refundedCents: line.refundedCents,
       })),
       receiptsSubmittedAt: run?.receiptsSubmittedAt ?? null,
       receiptsTotalCents: run?.receiptsTotalCents ?? null,
+      /**
+       * What the card pays (or paid): lines with a receipt or approved, less upheld
+       * contests, within the Budget. Not the deposited total, which counts lines
+       * without a receipt the client has not approved.
+       */
+      dueCents: run?.receiptsSubmittedAt ? captureAmount(lines, run.budgetCents) : null,
       contestClosesAt: run?.contestClosesAt ?? null,
       captureDueAt: run?.captureDueAt ?? null,
       capture: run?.capturedAt
@@ -1160,16 +1172,23 @@ export class GroceriesService {
     bookingId: string,
     lineId: string,
     reason: string,
+    contestedCents?: number,
   ) {
     const { booking, role } = await this.as('client', clerkUserId, bookingId);
     const run = await this.runOrThrow(bookingId);
     const line = run.lines.find((l) => l.id === lineId);
     if (!line) throw groceryLineNotFound();
-    const refusal = contestRefusal(line, run.contestClosesAt, new Date());
+    const refusal = contestRefusal(line, run.contestClosesAt, new Date(), contestedCents);
     if (refusal) throw refusal;
     await this.prisma.groceryLine.update({
       where: { id: line.id },
-      data: { contestedAt: new Date(), contestReason: reason.trim().slice(0, 1000) },
+      data: {
+        contestedAt: new Date(),
+        contestReason: reason.trim().slice(0, 1000),
+        // One article of the ticket, not the whole line (MajorD, 01/12).
+        contestedCents:
+          contestedCents && contestedCents < line.amountCents ? contestedCents : null,
+      },
     });
     await this.tell(booking.chefProfile.userId, 'groceries.line_contested', booking.id);
     await this.audit.record({
@@ -1178,7 +1197,7 @@ export class GroceriesService {
       action: 'groceries.line_contested',
       subjectType: 'grocery_line',
       subjectId: line.id,
-      metadata: { amountCents: line.amountCents },
+      metadata: { amountCents: line.amountCents, contestedCents: contestedCents ?? null },
     });
     return this.toView(booking, await this.run(bookingId), role);
   }
@@ -1192,7 +1211,7 @@ export class GroceriesService {
     clerkUserId: string,
     bookingId: string,
     lineId: string,
-    input: { decision: 'upheld' | 'rejected'; note?: string },
+    input: { decision: 'upheld' | 'rejected'; note?: string; upheldCents?: number },
   ) {
     const { user, booking, role } = await this.as('admin', clerkUserId, bookingId);
     const run = await this.runOrThrow(bookingId);
@@ -1204,17 +1223,25 @@ export class GroceriesService {
         message: 'This contest is already decided.',
       });
     }
-    await this.prisma.groceryLine.update({
+    const upheld = input.decision === 'upheld';
+    const refusal = upheld ? upheldRefusal(line, input.upheldCents) : null;
+    if (refusal) throw refusal;
+    // Upheld: only the article contested comes off the line, never the whole ticket.
+    const upheldCents = upheld
+      ? (input.upheldCents ?? line.contestedCents ?? line.amountCents)
+      : null;
+    const decided = await this.prisma.groceryLine.update({
       where: { id: line.id },
       data: {
         decision: input.decision,
         decidedAt: new Date(),
         decidedByUserId: user.id,
         decisionNote: input.note?.trim() || null,
+        upheldCents,
       },
     });
-    if (input.decision === 'upheld' && run.capturedAt) {
-      await this.refundLine(run, line.id, refundDue(line));
+    if (upheld && run.capturedAt) {
+      await this.refundLine(run, line.id, refundDue(decided));
     }
     await this.tell(booking.clientId, 'groceries.contest_decided', booking.id);
     await this.tell(booking.chefProfile.userId, 'groceries.contest_decided', booking.id);
@@ -1224,7 +1251,7 @@ export class GroceriesService {
       action: 'groceries.contest_decided',
       subjectType: 'grocery_line',
       subjectId: line.id,
-      metadata: { decision: input.decision, amountCents: line.amountCents },
+      metadata: { decision: input.decision, amountCents: line.amountCents, upheldCents },
     });
     return this.toView(booking, await this.run(bookingId), role);
   }

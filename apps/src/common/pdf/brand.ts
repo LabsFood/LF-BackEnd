@@ -43,6 +43,21 @@ export const TEXT = {
   features: { liga: false } as unknown as PDFKit.Mixins.OpenTypeFeatures[],
 };
 
+/**
+ * Running text (paragraphs) is justified on every document (MajorD, 02/12). PDFKit
+ * leaves the last line of each paragraph, and any line ended by a line break, flush
+ * left, so a list joined with `\n` stays a list.
+ */
+export const PARAGRAPH = { ...TEXT, align: 'justify' as const };
+
+/**
+ * French spacing for justified text: the space before « : ; ? ! » and inside « »
+ * becomes non-breaking, so justification never stretches it and a line never starts
+ * with the sign.
+ */
+export const frenchSpaces = (text: string) =>
+  text.replace(/ ([:;?!»])/g, '\u00a0$1').replace(/« /g, '«\u00a0');
+
 /** The site's `.label-brand`: DM Mono, uppercase, 0.18em tracking. */
 export const LABEL = { ...TEXT, characterSpacing: 7 * 0.18 };
 
@@ -100,7 +115,11 @@ export function section(doc: PDFKit.PDFDocument, title: string, body: string) {
     .font(FONT.text)
     .fontSize(9.5)
     .fillColor(COLOR.ink)
-    .text(body, PAGE.left, doc.y, { ...TEXT, width: PAGE.width, lineGap: 2 });
+    .text(frenchSpaces(body), PAGE.left, doc.y, {
+      ...PARAGRAPH,
+      width: PAGE.width,
+      lineGap: 2,
+    });
 }
 
 /**
@@ -165,7 +184,11 @@ export function footer(doc: PDFKit.PDFDocument, text: string) {
     .font(FONT.mono)
     .fontSize(6.5)
     .fillColor(COLOR.inkSoft)
-    .text(text, PAGE.left, y + 9, { ...TEXT, characterSpacing: 0.3, width: PAGE.width });
+    .text(frenchSpaces(text), PAGE.left, y + 9, {
+      ...PARAGRAPH,
+      characterSpacing: 0.3,
+      width: PAGE.width,
+    });
 }
 
 export function rule(doc: PDFKit.PDFDocument, y: number) {

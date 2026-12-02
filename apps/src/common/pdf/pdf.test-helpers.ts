@@ -50,10 +50,20 @@ export function textOf(pdf: Buffer): string {
         font = fonts.get(name);
         continue;
       }
+      // Justified text (PARAGRAPH) draws no space glyph: PDFKit moves each word by a
+      // wide negative offset instead, which a reader turns back into a space. Kerning
+      // offsets stay far below that, so only the wide ones count as a space.
       lines.push(
-        [...array.matchAll(/<([0-9a-f]*)>/g)]
-          .flatMap(([, hex]) => hex.match(/.{4}/g) ?? [])
-          .map((glyph) => font!.get(glyph) ?? '�')
+        [...array.matchAll(/<([0-9a-f]*)>|(-?[\d.]+)/g)]
+          .map(([, hex, offset]) =>
+            hex === undefined
+              ? Number(offset) < -100
+                ? ' '
+                : ''
+              : (hex.match(/.{4}/g) ?? [])
+                  .map((glyph) => font!.get(glyph) ?? '�')
+                  .join(''),
+          )
           .join(''),
       );
     }

@@ -5,7 +5,7 @@ The repo is the source of truth for their text; Brevo holds a copy that `upload.
 
 | File | What it is |
 |---|---|
-| `layout.html` | Shared shell: header, footer, `<!-- title -->` and `<!-- content -->` slots |
+| `layout.html` | Shared shell: header, footer, `<!-- title -->` and `<!-- content -->` slots. Its images (mascot, brand shape) are served by batchcooking-web from `public/email/` at `https://www.labsfood.fr/email/` |
 | `templates/BREVO_TPL_*.html` | One email each. The file name is the env var holding its Brevo id |
 | `templates.mjs` | Loads layout + templates. No runtime data ever goes through it |
 | `upload.mjs` | Creates, checks and updates the templates in Brevo |

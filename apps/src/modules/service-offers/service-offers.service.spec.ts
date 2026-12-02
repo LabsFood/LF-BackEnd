@@ -71,8 +71,106 @@ describe('ServiceOffersService', () => {
       shoppingIncluded: true,
       shoppingFeeCents: 1500,
       active: true,
+      supplements: {
+        includedPersons: 3,
+        extraPersonCents: 1500,
+        includedPortions: null,
+        extraPortionCents: 0,
+      },
       chef: { id: 'chef-1', displayName: 'Chef Marie D.' },
       bookingsCount: 3,
+    });
+  });
+
+  describe('people and portions (decision of 29/11)', () => {
+    const OWN = {
+      includedPersons: 2,
+      extraPersonCents: 1800,
+      includedPortions: 4,
+      extraPortionCents: 300,
+    };
+
+    it('shows what applies: the offer’s own, else the platform’s', async () => {
+      prisma.serviceOffer.findMany.mockResolvedValue([{ ...ROW, ...OWN }, ROW]);
+
+      const [own, unset] = await service.list('clerk-1');
+
+      // The stored portion fields stay, but nothing applies them (MajorD, 01/12).
+      expect(own).toMatchObject({
+        ...OWN,
+        supplements: { ...OWN, includedPortions: null, extraPortionCents: 0 },
+      });
+      expect(unset.supplements).toEqual({
+        includedPersons: 3,
+        extraPersonCents: 1500,
+        includedPortions: null,
+        extraPortionCents: 0,
+      });
+    });
+
+    it('saves what the batch cooker sets', async () => {
+      await service.create('clerk-1', {
+        name: 'Douceur',
+        priceCents: 9000,
+        mealsIncluded: 3,
+        ...OWN,
+      });
+      expect(prisma.serviceOffer.create.mock.calls[0][0].data).toMatchObject(OWN);
+
+      await service.update('clerk-1', 'offer-1', { extraPersonCents: 0 });
+      expect(prisma.serviceOffer.update.mock.calls[0][0].data).toMatchObject({
+        extraPersonCents: 0,
+      });
+    });
+
+    it('refuses the price of an extra portion without portions included', async () => {
+      await expect(
+        service.create('clerk-1', {
+          name: 'Douceur',
+          priceCents: 9000,
+          mealsIncluded: 3,
+          extraPortionCents: 300,
+        }),
+      ).rejects.toMatchObject({
+        response: { code: 'PORTION_PRICE_WITHOUT_PORTIONS' },
+      });
+      await expect(
+        service.update('clerk-1', 'offer-1', { extraPortionCents: 300 }),
+      ).rejects.toMatchObject({
+        response: { code: 'PORTION_PRICE_WITHOUT_PORTIONS' },
+      });
+    });
+
+    it('clears the price with the portions: free portions cost nothing', async () => {
+      prisma.serviceOffer.findFirst.mockResolvedValue({ ...ROW, ...OWN });
+
+      await service.update('clerk-1', 'offer-1', { includedPortions: null });
+
+      expect(prisma.serviceOffer.update.mock.calls[0][0].data).toMatchObject({
+        includedPortions: null,
+        extraPortionCents: null,
+      });
+    });
+
+    it('prices the persons beyond what the offer includes, never portions', async () => {
+      prisma.serviceOffer.findFirst.mockResolvedValue({
+        ...ROW,
+        ...OWN,
+        shoppingIncluded: false,
+        shoppingFeeCents: 0,
+        mealsIncluded: 3,
+      });
+
+      await expect(
+        service.price('offer-1', { persons: 3, portions: 7, meals: 3 }),
+      ).resolves.toMatchObject({
+        priceCents: 18000,
+        extraPersonsCents: 1800,
+        extraPortionsCents: 0,
+        amountTtc: 19800,
+        // 1 person = 1 portion of each dish.
+        coveredPortions: 3,
+      });
     });
   });
 

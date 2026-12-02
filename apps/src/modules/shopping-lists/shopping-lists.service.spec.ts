@@ -51,7 +51,16 @@ function lists(
       }),
       findMany: jest.fn(async () => [...kept.values()]),
     },
-    bookingMeal: { update: jest.fn((args: unknown) => args) },
+    bookingMeal: {
+      update: jest.fn((args: unknown) => args),
+      updateMany: jest.fn(async () => ({ count: 1 })),
+      // The dishes behind each line (`fromDishes`): the live recipe, nothing pinned.
+      findMany: jest.fn(async () =>
+        (bookingMeals as { mealId: string; portions: number; meal: object }[]).map(
+          (bm) => ({ ...bm, recipe: null }),
+        ),
+      ),
+    },
     // No saved aisle list: the defaults, in store order.
     platformSetting: { findUnique: jest.fn(async () => null) },
     shoppingList: {
@@ -259,6 +268,7 @@ describe('ShoppingListsService (FLOW-02 §7)', () => {
             toBuyQty: 6,
             chefReply: null,
             providedByChef: false,
+            fromDishes: [],
           },
           {
             name: 'Citron',
@@ -271,6 +281,7 @@ describe('ShoppingListsService (FLOW-02 §7)', () => {
             toBuyQty: 2,
             chefReply: null,
             providedByChef: false,
+            fromDishes: [],
           },
         ],
       },
@@ -491,8 +502,38 @@ describe('ShoppingListsService (FLOW-02 §7)', () => {
       expect(view.groups).toHaveLength(1);
       expect(view.groups[0].lines.map((l) => l.name)).toEqual(['Ail']);
       expect((view as { providedByChef: unknown }).providedByChef).toEqual([
-        { ...salt, providedByChef: true },
+        { ...salt, providedByChef: true, fromDishes: [] },
       ]);
+    });
+
+    it('gives a client who does the shopping the live list, though nothing is ever sent', async () => {
+      const salt = { name: 'Sel', qty: 5, unit: 'g', aisle: 'epicerie' };
+      const items = [
+        garlicItem,
+        { ...garlic, qty: 8, quantity: '8 gousse', edited: true, removed: false },
+        {
+          ...salt,
+          quantity: '5 g',
+          edited: true,
+          removed: false,
+          providedByChef: true,
+        },
+      ];
+
+      const view = await lists([], items).service.view('b1', {
+        forClient: true,
+        clientShops: true,
+      });
+
+      expect(view).toMatchObject({ version: 0, sentAt: null });
+      expect(view.groups.flatMap((g) => g.lines)).toEqual([
+        expect.objectContaining({ name: 'Ail', qty: 8 }),
+      ]);
+      expect((view as { providedByChef: unknown[] }).providedByChef).toEqual([
+        expect.objectContaining({ name: 'Sel', providedByChef: true }),
+      ]);
+      // What the chef reads of the exchange stays theirs.
+      expect(view).not.toHaveProperty('changesSinceSent');
     });
 
     it('tells the chef nothing is pending before the first send', async () => {
@@ -762,6 +803,58 @@ describe('ShoppingListsService (FLOW-02 §7)', () => {
           data: expect.objectContaining({ sentAt: expect.any(Date) }),
         }),
       );
+    });
+  });
+
+  describe('the final version (MajorD, 01/12)', () => {
+    const garlicItem = { ...garlic, quantity: '4 gousse', edited: false, removed: false };
+    const tagine = meal('m1', { name: 'Tajine' });
+    it('sends the list as it is and freezes it for both sides', async () => {
+      const { prisma, service } = lists([], [garlicItem], {
+        version: 1,
+        sentAt: new Date('2026-09-20'),
+        sentLines: [{ ...garlic, edited: false }],
+      });
+
+      await service.finalize('b1');
+
+      const data = (
+        prisma.shoppingList.update.mock.calls.at(-1) as unknown as [
+          { data: Record<string, unknown> },
+        ]
+      )[0].data;
+      // Nothing changed since the last send: same version, frozen now.
+      expect(data.version).toBe(1);
+      expect(data.finalSentAt).toBeInstanceOf(Date);
+    });
+
+    it('refuses any change once the final version is sent', async () => {
+      const { service } = lists([], [garlicItem], {
+        version: 1,
+        finalSentAt: new Date('2026-09-21'),
+      });
+
+      await expect(service.finalize('b1')).rejects.toMatchObject({
+        response: { code: 'SHOPPING_LIST_FINAL' },
+      });
+      await expect(service.reset('b1')).rejects.toMatchObject({
+        response: { code: 'SHOPPING_LIST_FINAL' },
+      });
+      await expect(service.setDishPortions('b1', 'm1', 7)).rejects.toMatchObject({
+        response: { code: 'SHOPPING_LIST_FINAL' },
+      });
+    });
+
+    it('tells which dishes ask for each line', async () => {
+      const view = await lists(
+        [{ mealId: 'm1', portions: 4, recipeVersion: null, meal: tagine }],
+        [garlicItem],
+      ).service.view('b1');
+
+      expect(view.groups[0].lines[0].fromDishes).toEqual(['Tajine']);
+      expect((view as { dishes: unknown }).dishes).toEqual([
+        { mealId: 'm1', name: 'Tajine', portions: 4, recipePortions: 4 },
+      ]);
     });
   });
 });

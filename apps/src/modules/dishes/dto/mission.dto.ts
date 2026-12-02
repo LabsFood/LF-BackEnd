@@ -253,3 +253,24 @@ export class ValidateGroceriesDto {
   @Max(500_000)
   amountCents?: number | null;
 }
+
+/** MajorD, 01/12: the batch cooker cooks one dish for another number of portions. */
+export class PatchDishPortionsDto {
+  @ApiProperty({ format: 'uuid', description: 'A dish of the prestation.' })
+  @IsString()
+  @Matches(/^[0-9a-f-]{36}$/i)
+  mealId!: string;
+
+  @ApiProperty({
+    minimum: 0.5,
+    maximum: 100,
+    description:
+      'Portions to cook (1 portion = 1 person). The shopping list follows, pro rata; ' +
+      'the price does not move.',
+    example: 7,
+  })
+  @IsNumber({ maxDecimalPlaces: 1 })
+  @Min(0.5)
+  @Max(100)
+  portions!: number;
+}

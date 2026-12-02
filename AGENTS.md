@@ -263,6 +263,20 @@ fact. Module: `modules/dishes/`. Spec:
   The allergy-conflict replacement still goes through; an admin may still
   change them (`menuFrozenOverride` in the audit log); the chef's re-pin is
   refused, and checks the client's allergies again before the freeze.
+- **Allergies warn, the client decides** (decision of 29/11): a menu still needs
+  the client's answer to the allergy question (`ALLERGIES_NOT_DECLARED`). A dish
+  holding a declared allergen, or whose allergens are not verified, is refused
+  until the client names it in `acknowledgedMealIds`; the date is kept on that dish
+  (`booking_meals.allergy_ack_at`) and audited without the allergen. It covers
+  neither an allergy declared since nor an allergen the dish did not hold. Only the
+  client can accept, never a batch cooker or an admin.
+- **An offer's own prices** (decision of 29/11): a batch cooker sets the people and
+  the portions of each dish an offer covers, and what one more costs
+  (`service_offers.included_persons`, `extra_person_cents`, `included_portions`,
+  `extra_portion_cents`). Null follows `booking_supplements`, and leaves portions
+  free. A person paid in addition brings their own portions (`coveredPortions`).
+  Fronts read `supplements` on an offer and `GET /service-offers/:id/price`; they
+  never add anything up.
 - **« À manger avant » and conservation (lot 3)**: each dish's date is the
   prestation day plus the pinned recipe's fridge days, or the chef's
   (`booking_meals.eat_before`, every change kept in
@@ -281,7 +295,10 @@ fact. Module: `modules/dishes/`. Spec:
   frozen and the chef reminded to shop. The client reads only the snapshot taken
   at send (`shopping_lists.sent_lines`, empty while `version` is 0); marks and
   chef replies answer that snapshot; `shopping_list.changed` (WebSocket) tells
-  the other side to re-read.
+  the other side to re-read. **When the client does the shopping** nothing is ever
+  sent: they read the list live, corrections included, and are told once that it
+  is ready (`shopping_list.ready`); the batch cooker has no `shopping` step
+  (`SHOPPING_BY_CLIENT`).
 - **Lot 6, groceries paid apart** (`modules/groceries`, decisions of 31/10, 11/11,
   16/11): one `grocery_runs` row per prestation the chef shops for. The mandate is
   accepted by the booking box (no Clerk reverification); the proof (model version
@@ -495,7 +512,7 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
 - **What a batch cooker takes is derived, not declared twice**: card when their
   Stripe account can be charged and paid out, CESU when `sap_profiles.accepts_cesu`,
   an active SEPA mandate and the platform's `CESU_PLATFORM_NAN` (the client pays
-  Labs Food Batchcooking SAS, never the batch cooker), immediate advance when
+  Lab’s Food Batchcooking SAS, never the batch cooker), immediate advance when
   `sap_profiles.urssaf_tiers_prestation_status = active`.
 - **Card**: `POST /payments/checkout-session` returns a Stripe Checkout `url`. A
   destination charge: the batch cooker receives the amount less the commission,

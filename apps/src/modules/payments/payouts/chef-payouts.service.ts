@@ -331,6 +331,7 @@ export class ChefPayoutsService {
         city: true,
         tier: true,
         sepaMandate: { select: { ibanLast4: true } },
+        bankAccount: { select: { status: true, ibanCountry: true, ibanLast4: true } },
       },
     });
     if (!chef) throw new NotFoundException('No batch cooker with this id.');
@@ -373,6 +374,8 @@ export class ChefPayoutsService {
         city: chef.city,
         tierLabel: labels[chef.tier],
         ibanLast4: chef.sepaMandate?.ibanLast4 ?? null,
+        /** The RIB the transfer goes to (`GET /admin/chefs/{id}/bank-account`); null without one. */
+        bankAccount: chef.bankAccount ?? null,
         /** Empty when an autofacture can be issued, so « Marquer versé » can go. */
         statementBlockers,
       },

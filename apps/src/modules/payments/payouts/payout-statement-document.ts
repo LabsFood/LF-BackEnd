@@ -6,6 +6,8 @@ import {
   footer,
   label,
   PAGE,
+  frenchSpaces,
+  PARAGRAPH,
   panel,
   rule,
   section,
@@ -176,11 +178,13 @@ export function renderPayoutStatementPdf(s: PayoutStatementSnapshot): Promise<Bu
     .fontSize(9.5)
     .fillColor(COLOR.inkMid)
     .text(
-      'Net = prix HT − part Lab’s Food − frais CESU. La TVA payée par le client est reversée à ' +
-        'l’État : elle ne revient ni à Lab’s Food ni au prestataire.',
+      frenchSpaces(
+        'Net = prix HT − part Lab’s Food − frais CESU. La TVA payée par le client est reversée à ' +
+          'l’État : elle ne revient ni à Lab’s Food ni au prestataire.',
+      ),
       PAGE.left,
       doc.y,
-      { ...TEXT, width: PAGE.width, lineGap: 2 },
+      { ...PARAGRAPH, width: PAGE.width, lineGap: 2 },
     );
   doc.y += 14;
   drawTable(doc, s, money);

@@ -45,6 +45,9 @@ function vitrine(data: {
     menu: { findMany: jest.fn(async () => []) },
     chefDocument: { findMany: jest.fn(async () => data.documents ?? []) },
     booking: { groupBy: jest.fn(async () => []) },
+    review: { groupBy: jest.fn(async () => []) },
+    // No rule saved: the platform's default supplements.
+    platformSetting: { findUnique: jest.fn(async () => null) },
     serviceOffer: {
       findMany: jest.fn(
         async () =>
@@ -103,6 +106,7 @@ describe('VitrineService', () => {
         'languages',
         'sapProfile',
         'sepaMandate',
+        'serviceRadiusKm',
         'user',
       ]);
       // Of the account, the photo only: never the email or the phone.
@@ -208,6 +212,47 @@ describe('VitrineService', () => {
       expect((await service.week({ shoppingIncluded: true })).data).toEqual([]);
     });
 
+    it('finds a chef by a town or a region of their zones, accents aside (26/11: « Cannes »)', async () => {
+      const { service } = vitrine({
+        chefs: [
+          chef('riviera', {
+            interventionZones: [
+              {
+                regionCode: '93',
+                regionLabel: "Provence-Alpes-Côte d'Azur",
+                scope: 'cities',
+                cities: [
+                  { insee: '06029', name: 'Cannes' },
+                  { insee: '83061', name: 'Fréjus' },
+                ],
+              },
+            ],
+          }),
+          // No label stored: the region is named from its code.
+          chef('lyon', {
+            city: 'Lyon',
+            interventionZones: [{ regionCode: '84', scope: 'region', cities: [] }],
+          }),
+        ],
+      });
+      const found = async (q: string) =>
+        (await service.week({ q })).data.map((card) => card.chef.id);
+
+      expect(await found('Cannes')).toEqual(['riviera']);
+      expect(await found('frejus')).toEqual(['riviera']);
+      expect(await found('provence')).toEqual(['riviera']);
+      expect(await found('rhone')).toEqual(['lyon']);
+      expect(await found('Marseille')).toEqual([]);
+    });
+
+    it('shows the chef’s intervention radius on their card (26/11)', async () => {
+      const { service } = vitrine({ chefs: [chef('a', { serviceRadiusKm: 30 })] });
+
+      const { data } = await service.week({});
+
+      expect(data[0].chef.serviceRadiusKm).toBe(30);
+    });
+
     it('counts an offer that does the shopping: its fee in the price, and the filter finds the chef', async () => {
       const { service } = vitrine({
         chefs: [chef('a')],
@@ -232,9 +277,9 @@ describe('VitrineService', () => {
       expect(data).toHaveLength(1);
       expect(data[0]).toMatchObject({
         shoppingIncluded: true,
-        // 50 € + 15 € of shopping is 65 €: the 60 € offer is the cheapest.
-        sessionFromCents: 6000,
-        afterTaxCreditCents: 3000,
+        // The formule alone (02/12): 50 €, its 15 € of shopping left out.
+        sessionFromCents: 5000,
+        afterTaxCreditCents: 2500,
       });
     });
 
@@ -367,6 +412,10 @@ describe('VitrineService', () => {
           priceCents: 5000,
           shoppingIncluded: true,
           shoppingFeeCents: 1500,
+          includedPersons: 2,
+          extraPersonCents: 1800,
+          includedPortions: null,
+          extraPortionCents: null,
         },
       ],
     });
@@ -374,9 +423,19 @@ describe('VitrineService', () => {
     const { serviceOffers } = await service.chef('a');
 
     expect(serviceOffers[0]).toMatchObject({
+      // What is included and what one more costs, read before booking.
+      supplements: {
+        includedPersons: 2,
+        extraPersonCents: 1800,
+        includedPortions: null,
+        extraPortionCents: 0,
+      },
       description: 'Un plat, courses faites.',
       clientPriceCents: 6500,
       afterTaxCreditCents: 3250,
+      // The formule alone first, the shopping fee as its own option.
+      formulaAfterTaxCreditCents: 2500,
+      shoppingFeeAfterTaxCreditCents: 750,
     });
   });
 

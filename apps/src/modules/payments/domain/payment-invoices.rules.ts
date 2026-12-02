@@ -13,6 +13,7 @@ export interface InvoiceBookingFacts {
   shoppingFeeCents: number;
   extraPersonsCents: number;
   extraMealsCents: number;
+  extraPortionsCents: number;
 }
 
 export interface InvoiceLine {
@@ -91,6 +92,7 @@ export function invoiceLines(
     { label: 'Forfait courses', amountCents: booking.shoppingFeeCents },
     { label: 'Adultes supplémentaires', amountCents: booking.extraPersonsCents },
     { label: 'Plats supplémentaires', amountCents: booking.extraMealsCents },
+    { label: 'Portions supplémentaires', amountCents: booking.extraPortionsCents },
   ].filter((line) => line.amountCents > 0);
   const baseCents =
     booking.amountTtcCents - extras.reduce((total, line) => total + line.amountCents, 0);
