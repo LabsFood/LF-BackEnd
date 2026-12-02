@@ -5,6 +5,7 @@ import {
   FONT,
   label,
   PAGE,
+  PARAGRAPH,
   panel,
   TEXT,
   toBuffer,
@@ -54,7 +55,7 @@ export function renderConservationPdf(input: ConservationDocumentInput): Promise
     .text(
       'Du plus court au plus long délai. Gardez vos plats au réfrigérateur dès leur ' +
         'livraison, et réchauffez-les à cœur.',
-      { ...TEXT, width: PAGE.width },
+      { ...PARAGRAPH, width: PAGE.width },
     );
 
   for (const dish of input.dishes) {

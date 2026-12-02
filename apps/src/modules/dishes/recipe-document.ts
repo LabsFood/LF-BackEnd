@@ -6,6 +6,8 @@ import {
   FONT,
   label,
   PAGE,
+  frenchSpaces,
+  PARAGRAPH,
   panel,
   section,
   TEXT,
@@ -194,7 +196,7 @@ export function renderRecipePdf(input: RecipeDocumentInput): Promise<Buffer> {
       .font(FONT.text)
       .fontSize(10)
       .fillColor(COLOR.inkMid)
-      .text(input.description, { ...TEXT, width: PAGE.width });
+      .text(frenchSpaces(input.description), { ...PARAGRAPH, width: PAGE.width });
   }
 
   doc.y += 18;
@@ -231,7 +233,11 @@ export function renderRecipePdf(input: RecipeDocumentInput): Promise<Buffer> {
       .font(FONT.text)
       .fontSize(9.5)
       .fillColor(COLOR.ink)
-      .text(step.text, PAGE.left, doc.y, { ...TEXT, width: PAGE.width, lineGap: 2 });
+      .text(frenchSpaces(step.text), PAGE.left, doc.y, {
+        ...PARAGRAPH,
+        width: PAGE.width,
+        lineGap: 2,
+      });
   }
 
   if (input.storage) section(doc, 'Conservation', input.storage);
