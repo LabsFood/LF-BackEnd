@@ -5,7 +5,7 @@
 export const TRADE_NAME = 'Lab’s Food';
 
 /** The company behind the trade name, as registered: only for the legal mentions. */
-export const DEFAULT_SAS_LEGAL_NAME = 'Labs Food Batchcooking SAS';
+export const DEFAULT_SAS_LEGAL_NAME = 'Lab’s Food Batchcooking SAS';
 
 /** Lab's Food as it appears on the documents it issues or receives. */
 export interface SasIdentity {

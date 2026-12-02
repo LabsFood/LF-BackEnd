@@ -190,7 +190,7 @@ Two declaration routes:
 | `type_b_cooperative` | `cooperativeName`, `cooperativeMembershipProof` | The chef declares through a cooperative (cooperative route) |
 
 Batch cookers hold no CRCESU number (removed 25/11/2026): prefinanced CESU is paid to the
-platform's own affiliation (`CESU_PLATFORM_NAN`, Labs Food Batchcooking SAS), with the
+platform's own affiliation (`CESU_PLATFORM_NAN`, Lab’s Food Batchcooking SAS), with the
 booking reference. `acceptsCesu` remains the chef's opt-in. Switching type **clears the other type's fields**, so a cooperative chef cannot
 keep a stale NOVA code.
 
