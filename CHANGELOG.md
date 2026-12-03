@@ -1,3 +1,10 @@
+## [2.9.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.8.0...v2.9.0) (2026-12-03)
+
+### Features
+
+* **pdf:** filigrane mascotte sur tous les PDF générés et légaux ([#146](https://github.com/LabsFood/LF-BackEnd/issues/146)) ([64969c0](https://github.com/LabsFood/LF-BackEnd/commit/64969c02cbf6aff4d16e2ec6f62ac23ecd0e54be))
+* **vitrine:** adresse publique des batch cookers et pages villes ([ac515e3](https://github.com/LabsFood/LF-BackEnd/commit/ac515e35d594e3cc882e9fa59f01840f38684cf1))
+
 ## [2.8.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.7.0...v2.8.0) (2026-12-02)
 
 ### Features
