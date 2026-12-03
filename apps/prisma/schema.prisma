@@ -56,6 +56,10 @@ model ChefProfile {
   id                     String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId                 String                      @unique(map: "uq_chef_profiles_user_id") @map("user_id") @db.Uuid
   displayName            String                      @map("display_name") @db.VarChar(255)
+  /// The public showcase slug (`/menu/<city page>/<slug>` on the client site):
+  /// first name and a three-letter trigram of the last name (`camille-rou`), taken
+  /// the first time the profile is listed and never changed (MajorD, 02/12).
+  publicSlug             String?                     @unique(map: "uq_chef_profiles_public_slug") @map("public_slug") @db.VarChar(80)
   bio                    String?
   city                   String?                     @db.VarChar(120)
   serviceRadiusKm        Int                         @default(10) @map("service_radius_km")

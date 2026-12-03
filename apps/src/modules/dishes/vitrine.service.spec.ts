@@ -39,7 +39,10 @@ function vitrine(data: {
       findMany: jest.fn(async () => data.chefs ?? []),
       findFirst: jest.fn(async () => (data.chefs ?? [])[0] ?? null),
       findUnique: jest.fn(async () => data.legal ?? null),
+      updateMany: jest.fn(async () => ({ count: 1 })),
     },
+    // Public slugs: given from the candidature's names, else the display name.
+    chefApplication: { findMany: jest.fn(async () => []) },
     chefShowcaseWeek: { findMany: jest.fn(async () => data.showcase ?? []) },
     meal: { findMany: jest.fn(async () => data.dishes ?? []) },
     menu: { findMany: jest.fn(async () => []) },
@@ -104,6 +107,7 @@ describe('VitrineService', () => {
         'id',
         'interventionZones',
         'languages',
+        'publicSlug',
         'sapProfile',
         'sepaMandate',
         'serviceRadiusKm',
@@ -243,6 +247,96 @@ describe('VitrineService', () => {
       expect(await found('provence')).toEqual(['riviera']);
       expect(await found('rhone')).toEqual(['lyon']);
       expect(await found('Marseille')).toEqual([]);
+    });
+
+    it('lists a city page’s batch cookers and gives each card its showcase address (03/12)', async () => {
+      const { service, prisma } = vitrine({
+        chefs: [
+          chef('nice', {
+            displayName: 'Camille Rousseau',
+            publicSlug: null,
+            interventionZones: [
+              {
+                regionCode: '93',
+                scope: 'cities',
+                cities: [{ insee: '06088', name: 'Nice' }],
+              },
+            ],
+          }),
+          chef('monaco', {
+            displayName: 'Léa Martin',
+            publicSlug: 'lea-mar',
+            interventionZones: [
+              {
+                regionCode: '93',
+                scope: 'cities',
+                cities: [{ insee: '99138', name: 'Monaco' }],
+              },
+            ],
+          }),
+          chef('lyon', {
+            city: 'Lyon',
+            publicSlug: 'ivy-siy',
+            interventionZones: [{ regionCode: '84', scope: 'region', cities: [] }],
+          }),
+        ],
+      });
+      const page = async (cityPage: string) =>
+        (await service.week({ cityPage })).data.map((card) => card.chef.id);
+
+      expect(await page('batch-cooker-sur-la-cote-d-azur')).toEqual(['nice']);
+      expect(await page('batch-cooker-a-monaco')).toEqual(['monaco']);
+      expect(await page('batch-cooker-a-lyon')).toEqual(['lyon']);
+
+      const cards = (await service.week({})).data.map((card) => card.chef);
+      const nice = cards.find((card) => card.id === 'nice');
+      // A slug is given once, from the display name when there is no candidature.
+      expect(nice).toMatchObject({
+        slug: 'camille-rou',
+        citySlug: 'batch-cooker-sur-la-cote-d-azur',
+      });
+      expect(prisma.chefProfile.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 'nice', publicSlug: null } }),
+      );
+      expect(cards.find((card) => card.id === 'lyon')).toMatchObject({
+        slug: 'ivy-siy',
+        citySlug: 'batch-cooker-a-lyon',
+      });
+    });
+
+    it('lists the three zone pages, a page per town outside them, and every showcase', async () => {
+      const { service } = vitrine({
+        chefs: [
+          chef('nice', {
+            publicSlug: 'camille-rou',
+            interventionZones: [
+              {
+                regionCode: '93',
+                scope: 'cities',
+                cities: [{ insee: '06088', name: 'Nice' }],
+              },
+            ],
+          }),
+          chef('lyon', {
+            city: 'Lyon',
+            publicSlug: 'ivy-siy',
+            interventionZones: [{ regionCode: '84', scope: 'region', cities: [] }],
+          }),
+        ],
+      });
+
+      const { data, showcases } = await service.cityPages();
+
+      expect(data.map((page) => [page.slug, page.chefCount])).toEqual([
+        ['batch-cooker-sur-la-cote-d-azur', 1],
+        ['batch-cooker-a-montpellier', 0],
+        ['batch-cooker-a-monaco', 0],
+        ['batch-cooker-a-lyon', 1],
+      ]);
+      expect(showcases).toEqual([
+        { slug: 'camille-rou', citySlug: 'batch-cooker-sur-la-cote-d-azur' },
+        { slug: 'ivy-siy', citySlug: 'batch-cooker-a-lyon' },
+      ]);
     });
 
     it('shows the chef’s intervention radius on their card (26/11)', async () => {

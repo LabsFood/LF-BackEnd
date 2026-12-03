@@ -12,6 +12,7 @@ import {
   section,
   TEXT,
   toBuffer,
+  watermarked,
 } from '../../common/pdf/brand';
 
 /**
@@ -49,19 +50,21 @@ const parisTime = (date: Date) =>
 
 export function renderMandatePdf(input: MandateDocumentInput): Promise<Buffer> {
   const creditor = input.creditorName;
-  const doc = new PDFDocument({
-    size: 'A4',
-    margin: 50,
-    pdfVersion: '1.7',
-    subset: 'PDF/A-3b',
-    font: FONT.text,
-    lang: 'fr-FR',
-    info: {
-      Title: `Mandat de prélèvement SEPA ${input.reference}`,
-      Author: creditor,
-      Subject: 'Mandat de prélèvement SEPA (Core)',
-    },
-  });
+  const doc = watermarked(
+    new PDFDocument({
+      size: 'A4',
+      margin: 50,
+      pdfVersion: '1.7',
+      subset: 'PDF/A-3b',
+      font: FONT.text,
+      lang: 'fr-FR',
+      info: {
+        Title: `Mandat de prélèvement SEPA ${input.reference}`,
+        Author: creditor,
+        Subject: 'Mandat de prélèvement SEPA (Core)',
+      },
+    }),
+  );
   const done = toBuffer(doc);
 
   brandHeader(doc, 'Référence du mandat', input.reference);

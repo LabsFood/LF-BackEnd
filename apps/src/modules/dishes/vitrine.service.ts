@@ -41,6 +41,8 @@ import {
   WeekMenusQueryDto,
 } from './dto/vitrine.dto';
 import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.views';
+import { ensureChefSlugs } from './chef-slugs';
+import { homeCityPage, onCityPage, ZONE_PAGES } from './domain/city-pages.rules';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_SHOWCASE_WEEKS = 26;
@@ -59,6 +61,7 @@ const LISTED_CHEF = { isVerified: true, isActive: true };
 const PUBLIC_CHEF_FIELDS = {
   id: true,
   displayName: true,
+  publicSlug: true,
   city: true,
   // Shown beside the town (« Nice · 30 km »), as the chef sets it in « Ma vitrine ».
   serviceRadiusKm: true,
@@ -75,6 +78,7 @@ type PublicChef = Pick<
   ChefProfile,
   | 'id'
   | 'displayName'
+  | 'publicSlug'
   | 'city'
   | 'serviceRadiusKm'
   | 'bio'
@@ -159,7 +163,11 @@ export class VitrineService {
    * ponytail: filters and orders every listed chef in memory. Fine for hundreds of
    * chefs; move the area and diet filters into SQL when the list grows past that.
    */
-  async week(query: WeekMenusQueryDto) {
+  /**
+   * `only`: one listed chef, kept even when fully booked: his showcase
+   * (`GET /chefs/by-slug/{slug}`) shows his card whatever the week holds.
+   */
+  async week(query: WeekMenusQueryDto, only?: string) {
     const week = weekOf(query.week ?? parisDay(new Date()));
     // The showcase is keyed by a DATE; slots are instants, bounded by Paris midnights.
     const start = toDate(week.start);
@@ -171,9 +179,15 @@ export class VitrineService {
         where: LISTED_CHEF,
         select: PUBLIC_CHEF_FIELDS,
       })
-    ).filter((chef) =>
-      coversArea(zonesOf(chef), { region: query.region, city: query.city }),
+    ).filter(
+      (chef) =>
+        (!only || chef.id === only) &&
+        coversArea(zonesOf(chef), { region: query.region, city: query.city }) &&
+        (!query.cityPage ||
+          onCityPage(query.cityPage, { city: chef.city, zones: zonesOf(chef) })),
     );
+    // A listed chef always has a showcase: the first listing names it.
+    await ensureChefSlugs(this.prisma, chefs);
     const ids = chefs.map((chef) => chef.id);
 
     const started = Date.now();
@@ -200,7 +214,7 @@ export class VitrineService {
     const cards = chefs.flatMap((chef) => {
       const left = slotsLeft.get(chef.id) ?? null;
       // Fully booked drops out; no hours or no offer stays, "on request" (PRD).
-      if (left === 0) return [];
+      if (left === 0 && !only) return [];
 
       const menu = showcase.find((row) => row.chefProfileId === chef.id)?.menu;
       const live = menu && menu.status === MealStatus.published ? menu : null;
@@ -256,6 +270,79 @@ export class VitrineService {
       week,
       data: ordered.slice(bounds.skip, bounds.skip + bounds.take),
       meta: buildPaginationMeta(bounds, ordered.length),
+    };
+  }
+
+  /**
+   * A listed chef's showcase by its slug: the public page plus the card of this
+   * week, the same `/menus/week` would show, so the site lays out the same menu.
+   */
+  async bySlug(slug: string) {
+    const row = await this.prisma.chefProfile.findFirst({
+      where: { ...LISTED_CHEF, publicSlug: slug },
+      select: { id: true },
+    });
+    if (!row) throw new NotFoundException('No batch cooker has this page.');
+    const [page, week] = await Promise.all([
+      this.chef(row.id),
+      this.week({} as WeekMenusQueryDto, row.id),
+    ]);
+    return { ...page, weekCard: week.data[0] ?? null };
+  }
+
+  /**
+   * The city pages: the three zone pages, then each town a batch cooker outside
+   * them lives in, sorted as the site shows them; and every showcase address.
+   */
+  async cityPages() {
+    const rows = await this.prisma.chefProfile.findMany({
+      where: LISTED_CHEF,
+      select: {
+        id: true,
+        displayName: true,
+        publicSlug: true,
+        city: true,
+        interventionZones: true,
+      },
+    });
+    const slugs = await ensureChefSlugs(this.prisma, rows);
+    const chefs = rows.map((chef) => ({
+      slug: slugs.get(chef.id) ?? null,
+      city: chef.city,
+      zones: zonesOf(chef),
+    }));
+    const zones = ZONE_PAGES.map((page) => ({
+      slug: page.slug,
+      name: page.name,
+      zone: true,
+      chefCount: chefs.filter((chef) => page.covers(chef.zones)).length,
+    }));
+    const towns = new Map<
+      string,
+      { slug: string; name: string; zone: false; chefCount: number }
+    >();
+    for (const chef of chefs) {
+      const slug = homeCityPage(chef);
+      if (!slug || ZONE_PAGES.some((page) => page.slug === slug)) continue;
+      const town = towns.get(slug) ?? {
+        slug,
+        name: chef.city?.trim() || slug.replace(/^batch-cooker-a-/, ''),
+        zone: false as const,
+        chefCount: 0,
+      };
+      town.chefCount += 1;
+      towns.set(slug, town);
+    }
+    return {
+      data: [
+        ...zones,
+        ...[...towns.values()].sort((a, b) => a.name.localeCompare(b.name, 'fr')),
+      ],
+      // Every showcase address, for the site's sitemap.
+      showcases: chefs.flatMap((chef) => {
+        const citySlug = homeCityPage(chef);
+        return chef.slug && citySlug ? [{ slug: chef.slug, citySlug }] : [];
+      }),
     };
   }
 
@@ -454,6 +541,9 @@ export class VitrineService {
           sessions.find((row) => row.chefProfileId === chef.id)?._count._all ?? 0;
         return {
           id: chef.id,
+          // The public showcase: `/menu/<citySlug>/<slug>` on the client site.
+          slug: chef.publicSlug,
+          citySlug: homeCityPage({ city: chef.city, zones: zonesOf(chef) }),
           displayName: chef.displayName,
           city: chef.city,
           serviceRadiusKm: chef.serviceRadiusKm,

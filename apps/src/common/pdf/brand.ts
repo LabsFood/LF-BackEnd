@@ -20,6 +20,8 @@ export const FONT = {
   mono: join(ASSETS, 'fonts/DMMono-Medium.ttf'),
 };
 export const LOGO = join(ASSETS, 'brand/logo-orange.png');
+/** The chef mascot in light grey, taken from the CGU/CGV PDFs so every document wears the same mark. */
+export const MASCOT = join(ASSETS, 'brand/mascotte-filigrane.png');
 
 /** batchcooking-web's palette (tailwind.config.ts). */
 export const COLOR = {
@@ -210,16 +212,45 @@ export function toBuffer(doc: PDFKit.PDFDocument): Promise<Buffer> {
   });
 }
 
-/** A4, PDF/A-3b, the site's text face, French; every page kept until the end. */
+/**
+ * The Lab’s Food mark of the legal PDFs (CGU, CGV): the mascot, tilted, behind the
+ * text of every page. Drawn into the page's own content stream, first, so it is not a
+ * layer or an annotation a reader can hide in one click; light enough to hide nothing.
+ */
+export function watermark(doc: PDFKit.PDFDocument) {
+  const { x, y } = doc;
+  // The CGV's placement on A4 (same template as the CGU): 362 × 392 pt, 45°, centred.
+  const width = 362;
+  const height = (width * 496) / 458;
+  const cx = PAGE.left + PAGE.width / 2;
+  const cy = PAGE.height * 0.533;
+  doc.save();
+  doc.rotate(-45, { origin: [cx, cy] });
+  doc.image(MASCOT, cx - width / 2, cy - height / 2, { width, height });
+  doc.restore();
+  doc.x = x;
+  doc.y = y;
+}
+
+/** Every page of `doc`, the first and those added later, starts with the watermark. */
+export function watermarked(doc: PDFKit.PDFDocument) {
+  watermark(doc);
+  doc.on('pageAdded', () => watermark(doc));
+  return doc;
+}
+
+/** A4, PDF/A-3b, the site's text face, French, watermarked; every page kept until the end. */
 export function brandDocument(info: { Title: string; Author: string; Subject: string }) {
-  return new PDFDocument({
-    size: 'A4',
-    margin: 50,
-    pdfVersion: '1.7',
-    subset: 'PDF/A-3b',
-    font: FONT.text,
-    lang: 'fr-FR',
-    bufferPages: true,
-    info,
-  });
+  return watermarked(
+    new PDFDocument({
+      size: 'A4',
+      margin: 50,
+      pdfVersion: '1.7',
+      subset: 'PDF/A-3b',
+      font: FONT.text,
+      lang: 'fr-FR',
+      bufferPages: true,
+      info,
+    }),
+  );
 }

@@ -167,6 +167,65 @@ export class PublicVitrineController {
     return this.vitrine.covering(query);
   }
 
+  @Get('chefs/by-slug/:slug')
+  @ApiTags(TAGS.catalog)
+  @ApiOperation({
+    summary: 'Get a batch cooker’s showcase by its public address',
+    description:
+      'The page the site serves at `/menu/{citySlug}/{slug}`, the address a batch ' +
+      'cooker shares on their social networks: the public page of `GET /chefs/{id}` ' +
+      'plus `weekCard`, the card `GET /menus/week` shows for them this week (null when ' +
+      'they have no menu this week). A fully booked batch cooker keeps their page. ' +
+      'The slug is the first name and the first three letters of the last name ' +
+      '(`camille-rou`), given once and kept. Public.',
+  })
+  @ApiParam({ name: 'slug', example: 'camille-rou' })
+  @ApiOkResponse({
+    description: 'The showcase.',
+    example: {
+      ...CHEF_CARD,
+      slug: 'camille-rou',
+      citySlug: 'batch-cooker-sur-la-cote-d-azur',
+      weekCard: null,
+    },
+  })
+  @ApiNotFoundResponse({
+    description: 'No approved, online batch cooker has this address.',
+  })
+  getBySlug(@Param('slug') slug: string) {
+    return this.vitrine.bySlug(slug);
+  }
+
+  @Get('city-pages')
+  @ApiTags(TAGS.catalog)
+  @ApiOperation({
+    summary: 'List the city pages',
+    description:
+      'The pages the site serves at `/menu/{slug}`: the three zone pages (Côte d’Azur, ' +
+      'Monaco, Montpellier) always, then one page per town where a batch cooker outside ' +
+      'those zones lives. `chefCount` counts the approved, online batch cookers. Filter ' +
+      'the week with `GET /menus/week?cityPage={slug}`. `showcases` gives every ' +
+      'batch cooker’s address, `/menu/{citySlug}/{slug}`, for the sitemap. Public.',
+  })
+  @ApiOkResponse({
+    description: 'The city pages.',
+    example: {
+      data: [
+        {
+          slug: 'batch-cooker-sur-la-cote-d-azur',
+          name: 'Côte d’Azur',
+          zone: true,
+          chefCount: 4,
+        },
+        { slug: 'batch-cooker-a-lyon', name: 'Lyon', zone: false, chefCount: 1 },
+      ],
+      showcases: [{ slug: 'camille-rou', citySlug: 'batch-cooker-sur-la-cote-d-azur' }],
+    },
+  })
+  listCityPages() {
+    return this.vitrine.cityPages();
+  }
+
   @Get('chefs/:id')
   @ApiTags(TAGS.catalog)
   @ApiOperation({

@@ -1079,6 +1079,9 @@ describe('UsersService', () => {
         id: 'chef-1',
         tier: 'tier_2',
         tierLabel: 'Palier 2',
+        // Not approved: no showcase address yet, and no zone to file it under.
+        slug: null,
+        citySlug: null,
       });
       expect(prisma.clientProfile.findUnique).not.toHaveBeenCalled();
     });
