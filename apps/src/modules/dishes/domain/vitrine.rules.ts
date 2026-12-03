@@ -116,3 +116,13 @@ export function vitrineOrder<T extends { chefId: string; hasMenu: boolean }>(
       rotationKey(a.chefId, day).localeCompare(rotationKey(b.chefId, day)),
   );
 }
+
+/** Lower case, no accents, single spaces: how a search compares texts. */
+export function foldText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}

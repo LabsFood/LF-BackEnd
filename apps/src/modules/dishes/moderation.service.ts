@@ -1,6 +1,8 @@
 import {
   ConflictException,
+  HttpException,
   Injectable,
+  Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -19,7 +21,15 @@ import {
   recurringValues,
   reviewFlags,
 } from './domain/moderation.rules';
-import { ContentQueryDto, ModerationDto, ReviewDto } from './dto/moderation.dto';
+import { foldText } from './domain/vitrine.rules';
+import {
+  ContentQueryDto,
+  ContentRefDto,
+  ModerationBatchDto,
+  ModerationDto,
+  ReviewBatchDto,
+  ReviewDto,
+} from './dto/moderation.dto';
 import { toMenuView } from './menus.service';
 import { R2StorageService } from '../../integrations/r2-storage.service';
 import { chefPhotoFolder } from './content-photos.service';
@@ -48,12 +58,34 @@ const ADMIN_MENU = {
 type AdminMeal = Prisma.MealGetPayload<{ include: typeof ADMIN_DISH }>;
 type AdminMenu = Prisma.MenuGetPayload<{ include: typeof ADMIN_MENU }>;
 
+/** A dish or a menu with its author, as `find` loads it. */
+type ChefContent = (Meal | Menu) & {
+  chefProfile: { id: string; user: { email: string; fullName: string | null } } | null;
+};
+
+function assertReason(reason: string): void {
+  if (isValidReason(reason)) return;
+  throw new UnprocessableEntityException({
+    code: 'REASON_REQUIRED',
+    message: `Give a reason of ${REASON_LENGTH.min} to ${REASON_LENGTH.max} characters: the batch cooker reads it as written.`,
+  });
+}
+
 /** Nobody needs to look any more. */
 const REVIEWED = (now: Date) => ({
   reviewedAt: now,
   reviewPendingSince: null,
   reviewReason: null,
 });
+
+/** One item a group action could not handle, and why. */
+type Refusal = ContentRefDto & { code: string; message: string };
+
+/** What became of each item of a group action: a refusal never undoes the others. */
+export interface BatchOutcome {
+  done: ContentRefDto[];
+  refused: Refusal[];
+}
 
 /**
  * Moderation after the fact (FLOW-02 §4). Publication is direct, so this queue is
@@ -62,6 +94,8 @@ const REVIEWED = (now: Date) => ({
  */
 @Injectable()
 export class ModerationService {
+  private readonly logger = new Logger(ModerationService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -76,8 +110,8 @@ export class ModerationService {
 
   /**
    * §4.1. With `review=pending`: dishes and menus waiting, a republication after
-   * suspension first, then the longest wait. Otherwise: batch cookers' dishes,
-   * most recently changed first.
+   * suspension first, then the longest wait. Otherwise: everything batch cookers
+   * wrote, most recently changed first.
    *
    * ponytail: merges both tables and pages in memory. The queue is what admins
    * have not looked at yet, so it stays short; page in SQL if it ever does not.
@@ -89,7 +123,7 @@ export class ModerationService {
       ...(pending && { reviewPendingSince: { not: null }, status: MealStatus.published }),
     };
     const wantDishes = query.type !== 'menu';
-    const wantMenus = pending ? query.type !== 'dish' : query.type === 'menu';
+    const wantMenus = query.type !== 'dish';
     const [dishes, menus] = await Promise.all([
       wantDishes ? this.prisma.meal.findMany({ where, include: WITH_CHEF }) : [],
       wantMenus ? this.prisma.menu.findMany({ where, include: WITH_CHEF }) : [],
@@ -107,11 +141,92 @@ export class ModerationService {
         : (a, b) => b.updatedAt.getTime() - a.updatedAt.getTime(),
     );
 
+    const q = foldText(query.search ?? '');
+    const found = q
+      ? items.filter((item) =>
+          [item.name, item.chef?.displayName].some((text) =>
+            foldText(text ?? '').includes(q),
+          ),
+        )
+      : items;
+
     const bounds = resolvePageBounds(query);
     return {
-      data: items.slice(bounds.skip, bounds.skip + bounds.take).map(stripUpdatedAt),
-      meta: buildPaginationMeta(bounds, items.length),
+      data: found.slice(bounds.skip, bounds.skip + bounds.take).map(stripUpdatedAt),
+      meta: buildPaginationMeta(bounds, found.length),
     };
+  }
+
+  /** `review`, on several dishes and menus. */
+  async reviewMany(adminUserId: string, payload: ReviewBatchDto): Promise<BatchOutcome> {
+    return this.each(payload.items, ({ kind, id }) =>
+      this.review(kind, id, adminUserId, { outcome: 'ok' }),
+    );
+  }
+
+  /**
+   * Takes several dishes and menus down for one reason. Each batch cooker gets one
+   * email naming all theirs, not one per item.
+   */
+  async suspendMany(
+    adminUserId: string,
+    payload: ModerationBatchDto,
+  ): Promise<BatchOutcome> {
+    assertReason(payload.reason);
+    const reasonCode = payload.reasonCode ?? 'other';
+    const down: { kind: Kind; content: ChefContent }[] = [];
+
+    const outcome = await this.each(payload.items, async ({ kind, id }) => {
+      // Read first: taking it down may remove its photo, and the email needs its author.
+      const content = await this.find(kind, id);
+      await this.moderate(kind, id, adminUserId, {
+        status: 'suspended',
+        reason: payload.reason,
+        reasonCode,
+        notifyChef: false,
+      });
+      down.push({ kind, content });
+    });
+
+    if (payload.notifyChef !== false) {
+      await this.notifySuspensions(down, payload.reason.trim(), reasonCode);
+    }
+    return outcome;
+  }
+
+  /** One by one, in order: each refusal stays with its item, and an item sent twice counts once. */
+  private async each(
+    items: ContentRefDto[],
+    act: (item: ContentRefDto) => Promise<unknown>,
+  ): Promise<BatchOutcome> {
+    const outcome: BatchOutcome = { done: [], refused: [] };
+    const unique = new Map(items.map(({ id, kind }) => [`${kind}:${id}`, { id, kind }]));
+    for (const item of unique.values()) {
+      try {
+        await act(item);
+        outcome.done.push(item);
+      } catch (error) {
+        outcome.refused.push({ ...item, ...this.refusalOf(error, item) });
+      }
+    }
+    return outcome;
+  }
+
+  private refusalOf(error: unknown, item: ContentRefDto) {
+    if (error instanceof HttpException) {
+      const body = error.getResponse() as { code?: string };
+      return {
+        code: body.code ?? (error instanceof NotFoundException ? 'NOT_FOUND' : 'REFUSED'),
+        message: error.message,
+      };
+    }
+    // Not a rule: the rest of the batch still goes on, and the details stay in the log.
+    this.logger.error({
+      event: 'moderation.batch_item_failed',
+      ...item,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return { code: 'UNEXPECTED', message: 'This item could not be handled. Try again.' };
   }
 
   /** §4.2: out of the queue, nothing changes for the chef. One click. */
@@ -141,12 +256,7 @@ export class ModerationService {
    * already made are not touched. Lifting a suspension needs a reason too.
    */
   async moderate(kind: Kind, id: string, adminUserId: string, payload: ModerationDto) {
-    if (!isValidReason(payload.reason)) {
-      throw new UnprocessableEntityException({
-        code: 'REASON_REQUIRED',
-        message: `Give a reason of ${REASON_LENGTH.min} to ${REASON_LENGTH.max} characters: the batch cooker reads it as written.`,
-      });
-    }
+    assertReason(payload.reason);
     const reason = payload.reason.trim();
     const current = await this.find(kind, id);
     const now = new Date();
@@ -183,7 +293,7 @@ export class ModerationService {
         metadata: { reason, reasonCode },
       });
       if (payload.notifyChef !== false)
-        await this.notifySuspension(kind, current, reason, reasonCode);
+        await this.notifySuspensions([{ kind, content: current }], reason, reasonCode);
     } else {
       await this.transition(kind, id, MealStatus.suspended, {
         status: MealStatus.published,
@@ -280,39 +390,53 @@ export class ModerationService {
     }
   }
 
-  /** The chef hears why, and which of their published menus the dish leaves. */
-  private async notifySuspension(
-    kind: Kind,
-    content: (Meal | Menu) & {
-      chefProfile: {
-        id: string;
-        user: { email: string; fullName: string | null };
-      } | null;
-    },
+  /**
+   * Each batch cooker hears why, and which of their published menus their dishes
+   * leave: one email each, whatever the number of items.
+   */
+  private async notifySuspensions(
+    down: { kind: Kind; content: ChefContent }[],
     reason: string,
     reasonCode: string,
   ) {
-    if (!content.chefProfile) return;
-    const menus =
-      kind === 'dish'
-        ? await this.prisma.menu.findMany({
-            where: {
-              chefProfileId: content.chefProfile.id,
-              status: MealStatus.published,
-              dishes: { some: { mealId: content.id } },
-            },
-            select: { title: true },
-          })
-        : [];
-    await this.mailer.contentSuspended({
-      email: content.chefProfile.user.email,
-      name: content.chefProfile.user.fullName,
-      kind,
-      title: 'name' in content ? content.name : content.title,
-      reason,
-      reasonCode,
-      menus: menus.map((menu) => menu.title),
+    const byChef = new Map<string, { kind: Kind; content: ChefContent }[]>();
+    for (const item of down) {
+      const chefId = item.content.chefProfile?.id;
+      if (chefId) byChef.set(chefId, [...(byChef.get(chefId) ?? []), item]);
+    }
+
+    for (const items of byChef.values()) {
+      const { user } = items[0].content.chefProfile!;
+      const contents = [];
+      for (const { kind, content } of items) {
+        contents.push({
+          kind,
+          title: 'name' in content ? content.name : content.title,
+          menus: await this.menusShowing(kind, content),
+        });
+      }
+      await this.mailer.contentsSuspended({
+        email: user.email,
+        name: user.fullName,
+        contents,
+        reason,
+        reasonCode,
+      });
+    }
+  }
+
+  /** The chef's published menus a dish drops out of; none for a menu. */
+  private async menusShowing(kind: Kind, content: ChefContent): Promise<string[]> {
+    if (kind !== 'dish') return [];
+    const menus = await this.prisma.menu.findMany({
+      where: {
+        chefProfileId: content.chefProfile!.id,
+        status: MealStatus.published,
+        dishes: { some: { mealId: content.id } },
+      },
+      select: { title: true },
     });
+    return menus.map((menu) => menu.title);
   }
 
   private async assertChef(chefProfileId: string) {

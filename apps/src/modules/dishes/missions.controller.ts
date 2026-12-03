@@ -836,7 +836,7 @@ export class MissionsController {
   @ApiOperation({
     summary: 'See the countries I have tasted',
     description:
-      'Every country one of my delivered prestations served a dish from, for the ' +
+      'Every country one of my `delivered` or `completed` prestations served a dish from, for the ' +
       'world map: `iso3166Numeric` is the key the map uses, `code` the ISO letters. ' +
       'Cancelled or upcoming prestations colour nothing. `total` is the number of ' +
       'countries on the map.',

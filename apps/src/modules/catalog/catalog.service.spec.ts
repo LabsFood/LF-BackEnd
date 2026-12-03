@@ -793,9 +793,13 @@ describe('CatalogService', () => {
     it('maps a booking reference (P2003) to ConflictException', async () => {
       meal.delete.mockRejectedValueOnce(knownRequestError('P2003'));
 
-      await expect(service.deleteMeal('meal-1')).rejects.toBeInstanceOf(
-        ConflictException,
-      );
+      const error = await service.deleteMeal('meal-1').catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ConflictException);
+      // The console reads the code, never the English message.
+      expect((error as ConflictException).getResponse()).toMatchObject({
+        code: 'MEAL_BOOKED',
+      });
     });
 
     it('rethrows unexpected errors untouched', async () => {

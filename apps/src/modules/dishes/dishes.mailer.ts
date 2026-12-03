@@ -107,4 +107,38 @@ export class DishesMailer {
       },
     });
   }
+
+  /**
+   * An admin took several of one chef's dishes and menus down at once (03/12): one
+   * email naming them all. Until its template exists in Brevo, each goes out on its
+   * own rather than not at all.
+   */
+  async contentsSuspended(input: {
+    email: string;
+    name?: string | null;
+    contents: { kind: 'dish' | 'menu'; title: string; menus: string[] }[];
+    reason: string;
+    reasonCode: string;
+  }): Promise<void> {
+    const { contents, ...common } = input;
+    const templateId = this.brevo.templates.contentsSuspended;
+    if (contents.length === 1 || !templateId) {
+      for (const content of contents) {
+        await this.contentSuspended({ ...common, ...content });
+      }
+      return;
+    }
+    await this.brevo.sendTemplate({
+      templateId,
+      to: { email: input.email, name: input.name ?? undefined },
+      label: 'contents-suspended',
+      params: {
+        count: contents.length,
+        contents,
+        reason: input.reason,
+        reasonCode: input.reasonCode,
+        recipesUrl: this.recipesUrl,
+      },
+    });
+  }
 }

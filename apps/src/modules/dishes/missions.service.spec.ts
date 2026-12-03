@@ -950,7 +950,10 @@ describe('MissionsService (FLOW-02 §7, §8)', () => {
 
     expect(prisma.booking.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { clientId: 'client-1', status: BookingStatus.completed },
+        where: {
+          clientId: 'client-1',
+          status: { in: [BookingStatus.delivered, BookingStatus.completed] },
+        },
       }),
     );
     expect(map).toEqual({

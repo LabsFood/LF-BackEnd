@@ -119,6 +119,7 @@ export interface AppConfig {
       chefSuspended?: number;
       sourceChanged?: number;
       contentSuspended?: number;
+      contentsSuspended?: number;
       recipeAllergensChanged?: number;
       recipesMigrated?: number;
       newMessage?: number;
@@ -298,6 +299,7 @@ export const configLoader = (): AppConfig => ({
       chefSuspended: optionalNumber(process.env.BREVO_TPL_CHEF_SUSPENDED),
       sourceChanged: optionalNumber(process.env.BREVO_TPL_SOURCE_CHANGED),
       contentSuspended: optionalNumber(process.env.BREVO_TPL_CONTENT_SUSPENDED),
+      contentsSuspended: optionalNumber(process.env.BREVO_TPL_CONTENTS_SUSPENDED),
       recipeAllergensChanged: optionalNumber(
         process.env.BREVO_TPL_RECIPE_ALLERGENS_CHANGED,
       ),
