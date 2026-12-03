@@ -293,7 +293,7 @@ export class CatalogController {
   @ApiNoContentResponse({ description: 'Deleted. No body.' })
   @ApiNotFoundResponse({ description: 'No meal with this id.' })
   @ApiConflictResponse({
-    description: 'This meal was booked before. Archive it instead.',
+    description: '`MEAL_BOOKED`: this meal was booked before. Archive it instead.',
   })
   @ApiForbiddenResponse(NOT_LABS_FOOD)
   @ApiAdminAuthResponses()

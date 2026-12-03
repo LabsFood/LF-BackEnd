@@ -33,6 +33,8 @@ export type ChefOnboardingEmail =
   // an admin took one of the chef's dishes or menus down.
   | 'sourceChanged'
   | 'contentSuspended'
+  // Several of one chef's dishes and menus, taken down at once.
+  | 'contentsSuspended'
   // Recettes §5.5: a common-list change cleared the verification of a chef's
   // dishes (§7.3); a chef's recipes moved to the new form (§9).
   | 'recipeAllergensChanged'

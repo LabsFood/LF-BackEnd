@@ -347,6 +347,32 @@ describe('VitrineService', () => {
       expect(data[0].chef.serviceRadiusKm).toBe(30);
     });
 
+    it('gives every zone on the card, not only the first region (03/12)', async () => {
+      const zones = [
+        {
+          regionCode: '93',
+          regionLabel: 'Sud',
+          scope: 'cities',
+          cities: [{ insee: '06088', name: 'Nice' }],
+        },
+        { regionCode: '53', regionLabel: 'Bretagne', scope: 'region' },
+      ];
+      const { service } = vitrine({ chefs: [chef('a', { interventionZones: zones })] });
+
+      const { data } = await service.week({});
+
+      expect(data[0].chef.regionCode).toBe('93');
+      expect(data[0].chef.zones).toEqual([
+        { regionCode: '53', regionLabel: 'Bretagne', scope: 'region', cities: [] },
+        {
+          regionCode: '93',
+          regionLabel: 'Sud',
+          scope: 'cities',
+          cities: [{ name: 'Nice', insee: '06088' }],
+        },
+      ]);
+    });
+
     it('counts an offer that does the shopping: its fee in the price, and the filter finds the chef', async () => {
       const { service } = vitrine({
         chefs: [chef('a')],

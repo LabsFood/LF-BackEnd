@@ -821,7 +821,11 @@ export class MissionsService {
     const user = await this.users.findByClerkId(clerkUserId);
     if (!user) return { total: COUNTRIES_TOTAL, explored: [] };
     const bookings = await this.prisma.booking.findMany({
-      where: { clientId: user.id, status: BookingStatus.completed },
+      // Once cooked, the dishes are in the client's fridge: closing the booking is paperwork.
+      where: {
+        clientId: user.id,
+        status: { in: [BookingStatus.delivered, BookingStatus.completed] },
+      },
       orderBy: { startsAt: 'asc' },
       select: {
         startsAt: true,

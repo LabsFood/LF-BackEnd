@@ -309,9 +309,11 @@ export function harness(options: { chef?: object | null; dossier?: string } = {}
   const mailer = {
     sourceChanged: jest.fn(async () => ({ sent: true })),
     contentSuspended: jest.fn(async () => ({ sent: true })),
+    contentsSuspended: jest.fn(async () => undefined),
   } as unknown as DishesMailer & {
     sourceChanged: jest.Mock;
     contentSuspended: jest.Mock;
+    contentsSuspended: jest.Mock;
   };
   return { ...client, $transaction, access, prisma, audit, mailer };
 }
