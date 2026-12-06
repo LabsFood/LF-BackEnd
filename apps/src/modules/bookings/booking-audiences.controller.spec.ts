@@ -12,6 +12,7 @@ import { BookingPhotosService } from './booking-photos.service';
 import { BookingReschedulesService } from './booking-reschedules.service';
 import { BookingRequestsService } from './booking-requests.service';
 import { BookingDocumentsService } from './booking-documents.service';
+import { BookingIssuesService } from './booking-issues.service';
 import { BookingWithdrawalsService } from './booking-withdrawals.service';
 import { BookingsService } from './bookings.service';
 import { ChefBookingsController } from './chef-bookings.controller';
@@ -58,6 +59,7 @@ describe('Bookings by audience (routes)', () => {
         { provide: BookingReschedulesService, useValue: reschedules },
         { provide: BookingWithdrawalsService, useValue: {} },
         { provide: BookingDocumentsService, useValue: {} },
+        { provide: BookingIssuesService, useValue: {} },
         { provide: BookingRequestsService, useValue: {} },
         { provide: ShoppingListsService, useValue: {} },
         { provide: PrismaService, useValue: { user: { findUnique: findUser } } },

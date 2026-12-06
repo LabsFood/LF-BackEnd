@@ -31,7 +31,7 @@ import {
 import { frozenSince, isMenuFrozen } from '../bookings/domain/menu-freeze.rules';
 import { parisToday } from '../../common/paris-time';
 import { fridgeAlertDaysInForce } from '../platform-settings/fridge-alert';
-import { reheatModesInForce } from '../platform-settings/recipe-lists';
+import { aislesInForce, reheatModesInForce } from '../platform-settings/recipe-lists';
 import {
   menuFrozen,
   shoppingByClient,
@@ -46,6 +46,8 @@ import {
   ValidateGroceriesDto,
 } from './dto/mission.dto';
 import { conservationFilename, renderConservationPdf } from './conservation-document';
+import { displayQuantity } from './domain/units.rules';
+import { renderShoppingListPdf, shoppingListFilename } from './shopping-list-document';
 import { reheatingText, storageText } from './recipe-document';
 
 type Role = 'chef' | 'admin' | 'client';
@@ -456,6 +458,115 @@ export class MissionsService {
       })),
     });
     return { filename: conservationFilename(sessionYmd), body };
+  }
+
+  /**
+   * The Liste de Courses as a PDF (MajorD 06/12): the list each side reads in its
+   * space (`shoppingList`), laid out to print and tick in store, with the Budget
+   * Courses when the batch cooker shops.
+   */
+  async shoppingListPdf(clerkUserId: string, bookingId: string) {
+    const [list, aisles, run, booking] = await Promise.all([
+      this.shoppingList(clerkUserId, bookingId),
+      aislesInForce(this.prisma),
+      this.prisma.groceryRun.findUnique({
+        where: { bookingId },
+        select: { budgetCents: true, status: true },
+      }),
+      this.prisma.booking.findUnique({
+        where: { id: bookingId },
+        select: { reference: true, startsAt: true },
+      }),
+    ]);
+    const reference = booking?.reference ?? bookingId;
+    const longDay = (date: Date, withTime: boolean) =>
+      new Intl.DateTimeFormat('fr-FR', {
+        timeZone: 'Europe/Paris',
+        weekday: withTime ? 'long' : undefined,
+        day: 'numeric',
+        month: 'long',
+        ...(withTime && { year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      }).format(date);
+    const labelOf = (code: string) =>
+      aisles.find((aisle) => aisle.code === code)?.label ??
+      (code === 'autre' ? 'Autre' : code);
+    const quantity = (qty: number | null | undefined, unit: string) =>
+      displayQuantity(unit === 'to_taste' ? null : (qty ?? null), unit);
+
+    type PdfLine = {
+      name: string;
+      qty: number;
+      unit: string;
+      optional?: boolean;
+      providedByChef?: boolean;
+      alreadyHave?: boolean;
+      haveQty?: number | null;
+      toBuyQty?: number;
+      comment?: string | null;
+      chefReply?: { reply: string } | null;
+    };
+    const alreadyHave: string[] = [];
+    const providedByChef: string[] = (
+      'providedByChef' in list && Array.isArray(list.providedByChef)
+        ? (list.providedByChef as PdfLine[])
+        : []
+    ).map((line) => `${line.name} — ${quantity(line.qty, line.unit)}`);
+    const groups = (list.groups as { aisle: string; lines: PdfLine[] }[])
+      .map((group) => ({
+        label: labelOf(group.aisle),
+        lines: group.lines
+          .filter((line) => {
+            const text = `${line.name} — ${quantity(line.qty, line.unit)}`;
+            if (line.providedByChef) {
+              providedByChef.push(text);
+              return false;
+            }
+            if (line.alreadyHave) {
+              alreadyHave.push(text);
+              return false;
+            }
+            return true;
+          })
+          .map((line) => ({
+            name: line.name,
+            quantity: quantity(
+              line.haveQty ? (line.toBuyQty ?? line.qty) : line.qty,
+              line.unit,
+            ),
+            optional: line.optional,
+            have: line.haveQty
+              ? `${quantity(line.haveQty, line.unit)} déjà chez le client`
+              : null,
+            comment: line.comment ?? null,
+            reply: line.chefReply?.reply ?? null,
+          })),
+      }))
+      .filter((group) => group.lines.length > 0);
+
+    const version = list.finalSentAt
+      ? `Version finale du ${longDay(list.finalSentAt, false)}`
+      : list.version > 0 && list.sentAt
+        ? `Version ${list.version} envoyée le ${longDay(list.sentAt, false)}`
+        : 'Liste en préparation';
+    const budget =
+      run && !list.shoppingByClient && run.status !== 'cancelled'
+        ? `${(run.budgetCents / 100).toLocaleString('fr-FR', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })} € maximum, tickets de caisse refacturés au centime près`
+        : null;
+
+    const body = await renderShoppingListPdf({
+      reference,
+      day: booking ? longDay(booking.startsAt, true) : '',
+      persons: list.persons,
+      version,
+      budget,
+      aisles: groups,
+      alreadyHave,
+      providedByChef,
+    });
+    return { filename: shoppingListFilename(reference), body };
   }
 
   /**

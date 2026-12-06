@@ -176,7 +176,17 @@ describe('ChefDocumentsService', () => {
       );
     });
 
-    it.each(['identity', 'rc-pro', 'haccp', 'sap-declaration'])(
+    it.each(['haccp', 'sap-declaration'])(
+      'neither asks nor keeps a date for %s, which does not lapse (MajorD 06/12)',
+      async (type) => {
+        await expect(confirm({ uploadId: 'up_1' }, type)).resolves.toBeDefined();
+        await confirm({ uploadId: 'up_2', expiresOn: '2099-03-14' }, type);
+        const { data } = prisma.chefDocument.create.mock.calls[1][0];
+        expect(data.expiresOn).toBeNull();
+      },
+    );
+
+    it.each(['identity', 'rc-pro'])(
       'requires expiresOn for %s, which lapses',
       async (type) => {
         await expect(confirm({ uploadId: 'up_1' }, type)).rejects.toBeInstanceOf(

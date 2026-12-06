@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -50,6 +51,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { shoppingDeadline } from '../shopping-lists/domain/shopping-list.rules';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import { UsersService } from '../users/users.service';
+import { BookingAlertsService } from './booking-alerts.service';
 import { BookingsMailer } from './bookings.mailer';
 import {
   Audience,
@@ -209,6 +211,7 @@ export class BookingsService {
     private readonly config: ConfigService,
     private readonly geo: GeoService,
     private readonly notifications: NotificationsService,
+    private readonly alerts: BookingAlertsService,
   ) {}
 
   // ── By audience ───────────────────────────────────────────────────────────
@@ -690,6 +693,8 @@ export class BookingsService {
       ...(repriced && { repricedAmountTtc: fields.amountTtc ?? repriced.amountTtc }),
       ms: Date.now() - now.getTime(),
     });
+    // A cancelled prestation: the other side must not miss it (MajorD 06/12).
+    if (moving && status === 'cancelled') await this.alertCancelled(caller.role, id);
     // Recettes lot 3 (LF-0272): the dishes are home, the conservation sheet is ready.
     if (moving && status === 'delivered') {
       await this.notifications
@@ -726,8 +731,10 @@ export class BookingsService {
 
   /**
    * R41: an allergy declared after the menu was validated puts a dish in conflict.
-   * The client or the batch cooker swaps that dish for another, whatever the status
-   * (a frozen menu included, lot 3); only a dish in conflict, and only for a safe one.
+   * The client swaps that dish for another, whatever the status (a frozen menu
+   * included, lot 3); only a dish in conflict, and only for a safe one. Since MajorD
+   * 06/12 the batch cooker no longer does it: it is the client's booking. They suggest
+   * a dish in the thread, and are alerted when the client has chosen.
    */
   async replaceConflictingMeal(
     role: Audience,
@@ -736,6 +743,13 @@ export class BookingsService {
     dto: ReplaceMealDto,
   ) {
     const caller = await this.caller(role, clerkUserId);
+    if (caller.role === 'chef') {
+      throw new ForbiddenException({
+        code: 'CLIENT_CHOOSES_DISH',
+        message:
+          'The client chooses the replacing dish: suggest one in the conversation.',
+      });
+    }
     const booking = await this.prisma.booking.findFirst({
       where: { id, ...this.scope(caller) },
       select: {
@@ -745,7 +759,10 @@ export class BookingsService {
         chefProfileId: true,
         quote: { select: { allergies: true } },
         bookingMeals: {
-          select: { portions: true, meal: { select: DISH_ALLERGEN_SELECT } },
+          select: {
+            portions: true,
+            meal: { select: { ...DISH_ALLERGEN_SELECT, name: true } },
+          },
         },
       },
     });
@@ -794,7 +811,40 @@ export class BookingsService {
       by: caller.role,
     });
     await this.refreshList(id, booking);
+    // The batch cooker shops and cooks this menu: they hear of it at once (MajorD 06/12).
+    const to = await this.prisma.meal.findUnique({
+      where: { id: dto.to },
+      select: { name: true },
+    });
+    await this.alerts
+      .alert('chef', 'booking.meal_replaced', id, {
+        by: caller.role === 'admin' ? 'admin' : 'client',
+        mealFrom: from.meal.name,
+        mealTo: to?.name,
+      })
+      .catch((error: unknown) =>
+        this.logger.error(
+          { event: 'booking.meal_alert_failed', bookingId: id },
+          stackOf(error),
+        ),
+      );
     return this.view(caller, id);
+  }
+
+  /** Who is told of a cancellation: the side that did not do it, both for an admin. */
+  private async alertCancelled(by: Caller['role'], id: string) {
+    const recipients: ('client' | 'chef')[] =
+      by === 'client' ? ['chef'] : by === 'chef' ? ['client'] : ['client', 'chef'];
+    for (const recipient of recipients) {
+      await this.alerts
+        .alert(recipient, 'booking.cancelled', id, { by })
+        .catch((error: unknown) =>
+          this.logger.error(
+            { event: 'booking.cancel_alert_failed', bookingId: id, recipient },
+            stackOf(error),
+          ),
+        );
+    }
   }
 
   /**
@@ -1139,6 +1189,7 @@ export class BookingsService {
       id: string;
       status: BookingStatus;
       startsAt: Date;
+      endsAt: Date;
       shoppingByClient: boolean;
     },
     to: BookingStatus,
@@ -1153,6 +1204,18 @@ export class BookingsService {
     if (caller.role === 'admin') return;
     // Nothing to shop for: the step would tell the client their own shopping is under way.
     if (to === 'shopping' && booking.shoppingByClient) throw shoppingIsTheClients();
+    // The day has come and gone (MajorD 06/12): no shopping once the session has
+    // started, no arrival once it is over. The batch cooker reports what happened.
+    if (
+      (to === 'shopping' && now.getTime() >= booking.startsAt.getTime()) ||
+      (to === 'cooking' && now.getTime() >= booking.endsAt.getTime())
+    ) {
+      throw new ConflictException({
+        code: 'SESSION_DATE_PASSED',
+        message:
+          'The date of this prestation has passed: report what happened to Lab’s Food.',
+      });
+    }
 
     if (to === 'cancelled') {
       if (booking.status === 'confirmed' && booking.startsAt.getTime() <= now.getTime()) {

@@ -479,6 +479,69 @@ export class MessagingService {
   }
 
   /**
+   * A dated line from Lab's Food in a client ↔ batch cooker thread (MajorD 06/12): an
+   * event both must see where they talk, groceries cancelled or a dish replaced. No
+   * sender (`support`, no user), unread for both, never policed, never emailed here:
+   * the caller sends its own alert.
+   */
+  async postNotice(clientId: string, chefProfileId: string, body: string): Promise<void> {
+    const conversationId = await this.ensurePair(clientId, chefProfileId);
+    const now = new Date();
+    const message = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.message.create({
+        data: {
+          conversationId,
+          senderUserId: null,
+          senderRole: 'support',
+          body,
+          createdAt: now,
+        },
+        include: MESSAGE_INCLUDE,
+      });
+      await tx.conversation.update({
+        where: { id: conversationId },
+        data: { lastMessageAt: now },
+      });
+      await tx.conversationParticipant.updateMany({
+        where: { conversationId },
+        data: { unreadCount: { increment: 1 } },
+      });
+      return created;
+    });
+    const conversation = await this.loadConversation(conversationId);
+    void this.events.publish({
+      userIds: participantIds(conversation),
+      toUsers: {
+        event: 'message.created',
+        data: { conversationId, message: toMessageView(message, true) },
+      },
+      toAdmins: {
+        event: 'message.created',
+        data: { conversationId, message: toAdminMessageView(message) },
+      },
+    });
+  }
+
+  /**
+   * A message from someone to the team, in their support thread, as if they had typed
+   * it: the team reads it in the console inbox and gets the usual email. Used by the
+   * batch cooker's « Signaler un problème » on a prestation (MajorD 06/12).
+   */
+  async writeToTeam(user: Pick<User, 'id' | 'role'>, body: string): Promise<void> {
+    const id = await this.ensureSupport(user);
+    const conversation = await this.loadConversation(id);
+    await this.postMessage(
+      conversation,
+      {
+        userId: user.id,
+        role: user.role === UserRole.chef ? 'chef' : 'client',
+        isAdmin: false,
+      },
+      { body },
+    );
+  }
+
+  /**
    * Best-effort heads-up to the team's mailbox: the message is in the support
    * inbox whether or not this email leaves. No Reply-To: the answer belongs in the
    * thread, where the person reads it.

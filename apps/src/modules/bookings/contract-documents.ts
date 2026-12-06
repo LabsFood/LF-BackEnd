@@ -139,10 +139,13 @@ export interface DeboursMandateInput {
   address: string | null;
   meals: string[];
   /**
-   * The shopping list as it stands, grouped by aisle in store order (16/11): each
-   * aisle's label and its lines. Empty while it is not drawn up.
+   * When the batch cooker sent the final Liste de Courses, which the mandate refers
+   * to. The list itself is no longer copied here (MajorD 06/12): it lives in the
+   * client's space, where it can still be read line by line.
    */
-  shopping: { aisle: string; lines: string[] }[];
+  listValidatedAt: Date | null;
+  /** The groceries were cancelled: the mandate is revoked (MajorD 06/12). */
+  revokedAt?: Date | null;
   acceptedAt: Date;
   version: string;
   generatedAt?: Date;
@@ -182,6 +185,19 @@ export function renderDeboursMandatePdf(input: DeboursMandateInput): Promise<Buf
     'Mandat de débours',
     'Mandat particulier : l’achat de vos courses en votre nom, sans marge.',
   );
+
+  if (input.revokedAt) {
+    panel(doc, COLOR.cream, COLOR.terra, [
+      {
+        label: 'Mandat révoqué',
+        value:
+          `Les courses ont été annulées le ${dayTime(input.revokedAt)} : ce mandat est ` +
+          'révoqué. Aucune course n’est achetée ni débitée à ce titre.',
+        strong: true,
+      },
+    ]);
+    doc.y += 12;
+  }
 
   panel(doc, COLOR.cream, COLOR.inkSoft, [
     { label: 'Mandant', value: input.clientName, strong: true },
@@ -229,32 +245,16 @@ export function renderDeboursMandatePdf(input: DeboursMandateInput): Promise<Buf
       : []),
   ]);
 
-  if (!input.shopping.length) {
-    section(
-      doc,
-      'Liste de Courses',
-      'La liste de courses n’est pas encore établie : elle est envoyée dans votre ' +
-        'espace au plus tard au Verrouillage (48 heures avant la prestation).',
-    );
-  } else {
-    // One block per aisle, in store order: the list reads the way the chef shops.
-    doc.y += 20;
-    label(doc, 'Liste de Courses', COLOR.terra);
-    for (const group of input.shopping) {
-      doc.y += 8;
-      label(doc, group.aisle, COLOR.inkSoft);
-      doc.y += 3;
-      doc
-        .font(FONT.text)
-        .fontSize(9.5)
-        .fillColor(COLOR.ink)
-        .text(group.lines.join('\n'), PAGE.left, doc.y, {
-          ...TEXT,
-          width: PAGE.width,
-          lineGap: 2,
-        });
-    }
-  }
+  section(
+    doc,
+    'Liste de Courses',
+    input.listValidatedAt
+      ? 'Les produits achetés sont ceux de la Liste de Courses validée le ' +
+          `${dayTime(input.listValidatedAt)}, que vous retrouvez dans votre espace.`
+      : 'Les produits achetés sont ceux de la Liste de Courses validée, que vous ' +
+          'retrouvez dans votre espace. Elle y est envoyée au plus tard au Verrouillage ' +
+          '(48 heures avant la prestation).',
+  );
   section(
     doc,
     'Objet et prix',

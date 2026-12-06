@@ -9,6 +9,7 @@ import { AvailabilityService } from '../calendar/availability.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import { UsersService } from '../users/users.service';
+import { BookingAlertsService } from './booking-alerts.service';
 import { BookingsMailer } from './bookings.mailer';
 import { BookingsService, HOLD_MS, REMIND_AFTER_MS } from './bookings.service';
 
@@ -115,6 +116,7 @@ describe('BookingsService', () => {
   let availability: { assertBookable: jest.Mock };
   let audit: { record: jest.Mock };
   let notifications: { notify: jest.Mock };
+  let alerts: { alert: jest.Mock };
   let mailer: { holdReminder: jest.Mock };
   /** The real address check, over a stubbed geo.api.gouv.fr. */
   const geo = Object.assign(new GeoService(), {
@@ -146,6 +148,7 @@ describe('BookingsService', () => {
       meal: {
         count: jest.fn().mockResolvedValue(0),
         findMany: jest.fn().mockResolvedValue([]),
+        findUnique: jest.fn().mockResolvedValue(null),
       },
       clientProfile: { findUnique: jest.fn().mockResolvedValue(DECLARED) },
       payment: { count: jest.fn().mockResolvedValue(0) },
@@ -190,6 +193,7 @@ describe('BookingsService', () => {
       ),
     };
 
+    alerts = { alert: jest.fn().mockResolvedValue(undefined) };
     service = new BookingsService(
       prisma as unknown as PrismaService,
       users as unknown as UsersService,
@@ -200,6 +204,7 @@ describe('BookingsService', () => {
       config as unknown as ConfigService,
       geo,
       notifications as unknown as NotificationsService,
+      alerts as unknown as BookingAlertsService,
     );
   });
 
@@ -1043,6 +1048,41 @@ describe('BookingsService', () => {
         status: 'shopping',
       });
     });
+
+    it('closes once the session has started (MajorD 06/12)', async () => {
+      prisma.booking.findFirst.mockResolvedValue(
+        row({ status: 'confirmed', startsAt: new Date(Date.now() - 3_600_000) }),
+      );
+
+      await expect(
+        service.update('chef', 'clerk_1', 'booking-1', { status: 'shopping' }),
+      ).rejects.toMatchObject({ response: { code: 'SESSION_DATE_PASSED' } });
+      expect(prisma.booking.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a cancellation (MajorD 06/12)', () => {
+    it('alerts the batch cooker when the client cancels', async () => {
+      await service.update('client', 'clerk_1', 'booking-1', { status: 'cancelled' });
+
+      expect(alerts.alert).toHaveBeenCalledTimes(1);
+      expect(alerts.alert).toHaveBeenCalledWith(
+        'chef',
+        'booking.cancelled',
+        'booking-1',
+        {
+          by: 'client',
+        },
+      );
+    });
+
+    it('never undoes the cancellation when the alert fails', async () => {
+      alerts.alert.mockRejectedValue(new Error('brevo down'));
+
+      await expect(
+        service.update('client', 'clerk_1', 'booking-1', { status: 'cancelled' }),
+      ).resolves.toBeDefined();
+    });
   });
 
   describe('the conservation sheet (Recettes lot 3, LF-0272)', () => {
@@ -1402,10 +1442,13 @@ describe('BookingsService', () => {
           clientId: 'client-1',
           chefProfileId: 'chef-1',
           quote: null,
-          bookingMeals: [{ portions: 6, meal: dish('meal-1', ['peanuts']) }],
+          bookingMeals: [
+            { portions: 6, meal: { ...dish('meal-1', ['peanuts']), name: 'Curry' } },
+          ],
         })
         .mockResolvedValue(row({ status: 'confirmed' }));
       prisma.meal.findMany.mockResolvedValue([dish('meal-2', ['milk'])]);
+      prisma.meal.findUnique.mockResolvedValue({ name: 'Gratin' });
 
       await service.replaceConflictingMeal('client', 'clerk_1', 'booking-1', {
         from: 'meal-1',
@@ -1422,6 +1465,28 @@ describe('BookingsService', () => {
         'booking-1',
         expect.any(Date),
       );
+      // The batch cooker shops and cooks this menu: alerted at once (MajorD 06/12).
+      expect(alerts.alert).toHaveBeenCalledWith(
+        'chef',
+        'booking.meal_replaced',
+        'booking-1',
+        {
+          by: 'client',
+          mealFrom: 'Curry',
+          mealTo: 'Gratin',
+        },
+      );
+    });
+
+    it('leaves the choice of the replacing dish to the client (MajorD 06/12)', async () => {
+      await expect(
+        service.replaceConflictingMeal('chef', 'clerk_1', 'booking-1', {
+          from: 'meal-1',
+          to: 'meal-2',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'CLIENT_CHOOSES_DISH' } });
+      expect(prisma.booking.findFirst).not.toHaveBeenCalled();
+      expect(prisma.bookingMeal.delete).not.toHaveBeenCalled();
     });
 
     it('refuses to swap a dish that is not in conflict, or for an unsafe one', async () => {
@@ -1439,13 +1504,13 @@ describe('BookingsService', () => {
       prisma.meal.findMany.mockResolvedValue([dish('meal-2', ['peanuts'])]);
 
       await expect(
-        service.replaceConflictingMeal('chef', 'clerk_1', 'booking-1', {
+        service.replaceConflictingMeal('client', 'clerk_1', 'booking-1', {
           from: 'meal-1',
           to: 'meal-2',
         }),
       ).rejects.toMatchObject({ response: { code: 'VALIDATION_FAILED' } });
       await expect(
-        service.replaceConflictingMeal('chef', 'clerk_1', 'booking-1', {
+        service.replaceConflictingMeal('client', 'clerk_1', 'booking-1', {
           from: 'meal-3',
           to: 'meal-2',
         }),

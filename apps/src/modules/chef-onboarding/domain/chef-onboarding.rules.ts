@@ -76,16 +76,23 @@ export const SYSTEM_DOCUMENT_TYPES: ReadonlySet<ChefDocumentType> = new Set([
   ChefDocumentType.sepa_mandate,
 ]);
 
-/** Documents that lapse, and therefore need `expiresOn` at confirm (FLOW-01 §3.3). */
+/**
+ * Documents that lapse, and therefore need `expiresOn` at confirm (FLOW-01 §3.3).
+ * The SAP declaration receipt and the HACCP certificate do not (MajorD 06/12): no
+ * date is asked for them, and one recorded before is neither shown nor acted on.
+ */
 export const EXPIRING_DOCUMENT_TYPES: ReadonlySet<ChefDocumentType> = new Set([
   ChefDocumentType.identity,
   ChefDocumentType.residence_permit,
   ChefDocumentType.renewal_receipt,
-  ChefDocumentType.sap_declaration,
   ChefDocumentType.rc_pro,
-  ChefDocumentType.haccp,
   ChefDocumentType.vigilance,
 ]);
+
+/** The expiry date worth showing: none for a document that does not lapse. */
+export function expiryOf(type: ChefDocumentType, expiresOn: Date | null): Date | null {
+  return EXPIRING_DOCUMENT_TYPES.has(type) ? expiresOn : null;
+}
 
 /** Days before `expiresOn` at which the chef is warned (FLOW-01 §7). */
 export const EXPIRY_NOTICE_DAYS = [60, 30, 7] as const;

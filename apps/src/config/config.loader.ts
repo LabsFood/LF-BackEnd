@@ -143,6 +143,8 @@ export interface AppConfig {
       bookingChargeFailed?: number;
       bookingCesuReminder?: number;
       groceriesNotice?: number;
+      /** Bell + e-mail for the events nobody must miss (MajorD 06/12). */
+      criticalAlert?: number;
       // Budget IA: an admin heads-up when AI spending crosses its alert or its cap.
       aiBudgetAlert?: number;
       // Avis clients: invitation, last-day reminder, report, decision.
@@ -341,6 +343,7 @@ export const configLoader = (): AppConfig => ({
       bookingChargeFailed: optionalNumber(process.env.BREVO_TPL_BOOKING_CHARGE_FAILED),
       bookingCesuReminder: optionalNumber(process.env.BREVO_TPL_BOOKING_CESU_REMINDER),
       groceriesNotice: optionalNumber(process.env.BREVO_TPL_GROCERIES_NOTICE),
+      criticalAlert: optionalNumber(process.env.BREVO_TPL_CRITICAL_ALERT),
       aiBudgetAlert: optionalNumber(process.env.BREVO_TPL_AI_BUDGET_ALERT),
       reviewInvite: optionalNumber(process.env.BREVO_TPL_REVIEW_INVITE),
       reviewLastDay: optionalNumber(process.env.BREVO_TPL_REVIEW_LAST_DAY),

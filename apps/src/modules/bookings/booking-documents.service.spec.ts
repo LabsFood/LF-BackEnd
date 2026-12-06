@@ -145,6 +145,46 @@ describe('BookingDocumentsService', () => {
     });
   });
 
+  describe('fileForAdmin (MajorD 06/12)', () => {
+    it('serves the revoked mandate to the team, marked revoked', async () => {
+      const pdf = jest
+        .spyOn(documents, 'renderDeboursMandatePdf')
+        .mockResolvedValue(Buffer.from('%PDF-mandate'));
+      const cancelledAt = new Date('2026-12-04T09:00:00.000Z');
+      prisma.booking.findFirst.mockResolvedValue(
+        booking({
+          deboursMandateAcceptedAt: new Date('2026-12-01T09:15:00.000Z'),
+          shoppingList: { finalSentAt: null },
+          groceryRun: {
+            budgetCents: 10_000,
+            mandateVersion: '2.1',
+            cardBrand: null,
+            cardLast4: null,
+            holdPlacedAt: null,
+            holdExpiresAt: null,
+            receiptsSubmittedAt: null,
+            cancelledAt,
+            capturedCents: null,
+            capturedAt: null,
+            receipts: [],
+            lines: [],
+          },
+        }),
+      );
+
+      const file = await service.fileForAdmin('booking-1', 'debours-mandate');
+
+      expect(prisma.booking.findFirst.mock.calls[0][0].where).toEqual({
+        id: 'booking-1',
+      });
+      expect(file.filename).toBe('mandat-debours-LF-2026-0042.pdf');
+      expect(pdf.mock.calls[0][0]).toMatchObject({
+        revokedAt: cancelledAt,
+        listValidatedAt: null,
+      });
+    });
+  });
+
   describe('sendContracts', () => {
     it('sends each concluded V1 contract once, with the CGV and the form attached', async () => {
       prisma.booking.findMany

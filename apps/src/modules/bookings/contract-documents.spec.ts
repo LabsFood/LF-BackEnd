@@ -54,13 +54,7 @@ describe('renderDeboursMandatePdf', () => {
     startsAt: new Date('2026-12-10T08:00:00.000Z'),
     address: '3 rue des Lilas, 93100 Montreuil',
     meals: ['Dahl de lentilles', 'Gratin dauphinois'],
-    shopping: [
-      { aisle: 'Épicerie', lines: ['Lentilles corail — 500 g'] },
-      {
-        aisle: 'Fruits et légumes',
-        lines: ['Pommes de terre — 2 kg', 'Persil — 1 botte (facultatif)'],
-      },
-    ],
+    listValidatedAt: new Date('2026-12-08T17:30:00.000Z') as Date | null,
     acceptedAt: new Date('2026-12-01T09:15:00.000Z'),
     version: '1.0',
   };
@@ -79,7 +73,6 @@ describe('renderDeboursMandatePdf', () => {
       'Marie Dupont EI',
       '443061841',
       'Dahl de lentilles',
-      'Lentilles corail — 500 g',
       'au centime près',
       'article 1994 du Code civil',
       '1 décembre 2026',
@@ -90,14 +83,21 @@ describe('renderDeboursMandatePdf', () => {
     }
   });
 
-  it('lists the shopping by aisle, in the order given, optional lines marked', () => {
-    const at = (needle: string) => text.toLowerCase().indexOf(needle.toLowerCase());
-    expect(at('Épicerie')).toBeGreaterThan(at('Liste de Courses'));
-    expect(at('Lentilles corail')).toBeGreaterThan(at('Épicerie'));
-    expect(at('Fruits et légumes')).toBeGreaterThan(at('Lentilles corail'));
-    expect(at('Pommes de terre')).toBeGreaterThan(at('Fruits et légumes'));
-    expect(at('Épicerie')).toBeGreaterThan(-1);
-    expect(text).toContain('(facultatif)');
+  it('refers to the validated list instead of copying it (MajorD 06/12)', () => {
+    expect(text).toContain('Liste de Courses validée le 8 décembre 2026');
+    expect(text).not.toContain('Lentilles corail');
+  });
+
+  it('reads as revoked once the groceries are cancelled', async () => {
+    const revoked = flat(
+      await renderDeboursMandatePdf({
+        ...input,
+        revokedAt: new Date('2026-12-07T10:00:00.000Z'),
+      }),
+    );
+    expect(revoked).toContain('MANDAT RÉVOQUÉ');
+    expect(revoked).toContain('Aucune course n’est achetée ni débitée');
+    expect(text).not.toContain('MANDAT RÉVOQUÉ');
   });
 
   it('says a purchase follows the list, in the nearest format (model 2.1)', () => {
@@ -131,9 +131,9 @@ describe('renderDeboursMandatePdf', () => {
   });
 
   it('says where the list is while it does not exist yet', async () => {
-    const text = flat(await renderDeboursMandatePdf({ ...input, shopping: [] }));
+    const text = flat(await renderDeboursMandatePdf({ ...input, listValidatedAt: null }));
     expect(text).toContain('Liste de Courses');
-    expect(text).toContain('pas encore établie');
+    expect(text).toContain('au plus tard au Verrouillage');
   });
 });
 
