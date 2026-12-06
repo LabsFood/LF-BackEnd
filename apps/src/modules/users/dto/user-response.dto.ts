@@ -1,7 +1,11 @@
 import { ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
 
 import { PaginationMetaDto } from '../../../common/dto/pagination.dto';
-import { CLIENT_STATUS_HELP, CLIENT_STATUSES } from './admin-client.dto';
+import {
+  CLIENT_ACTIVITY_HELP,
+  CLIENT_STATUS_HELP,
+  CLIENT_STATUSES,
+} from './admin-client.dto';
 import { USER_ROLES } from './admin-user.dto';
 
 /** Claims extracted from the Clerk session JWT (no database lookup). */
@@ -423,6 +427,23 @@ export class UserWithProfileDto {
   notificationPreferences!: NotificationPreferencesDto;
 }
 
+/** What a client has done, from their bookings. */
+export class ClientActivityDto {
+  @ApiProperty({
+    example: 4,
+    description: `Sessions booked and paid, past or ahead. ${CLIENT_ACTIVITY_HELP}`,
+  })
+  sessionsCount!: number;
+
+  @ApiProperty({
+    format: 'date-time',
+    nullable: true,
+    example: '2026-11-29T09:00:00.000Z',
+    description: 'Start of the latest session, which may be ahead; `null` without any.',
+  })
+  lastSessionAt!: string | null;
+}
+
 /** Admin client detail item — profile with nested user. */
 export class AdminClientDto extends ClientProfileDto {
   @ApiProperty({
@@ -430,6 +451,28 @@ export class AdminClientDto extends ClientProfileDto {
     description: 'The client account, with its photo in `avatarUrl`.',
   })
   user!: CurrentUserDto;
+
+  @ApiProperty({
+    type: () => ClientActivityDto,
+    required: false,
+    description: 'Sessions, from the bookings. Only on `GET`, not on `PATCH`.',
+  })
+  activity?: ClientActivityDto;
+}
+
+/** How many clients each `activity` filter finds, for the same `search`. */
+export class ClientCountsDto {
+  @ApiProperty({ example: 134, description: 'Every client.' })
+  all!: number;
+
+  @ApiProperty({ example: 81, description: 'Clients with at least one session.' })
+  booked!: number;
+
+  @ApiProperty({ example: 53, description: 'Clients without any session.' })
+  never!: number;
+
+  @ApiProperty({ example: 17, description: 'Clients with sessions, none lately.' })
+  dormant!: number;
 }
 
 /** `GET /admin/clients` row — a client account and its profile, if any. */
@@ -446,6 +489,9 @@ export class AdminClientListItemDto {
       'nor `customAllergies`: health data stays on the client’s page.',
   })
   clientProfile!: ClientProfileDto | null;
+
+  @ApiProperty({ type: ClientActivityDto, description: 'Sessions, from the bookings.' })
+  activity!: ClientActivityDto;
 }
 
 /** `GET /admin/clients` — one page of client accounts plus its page descriptor. */
@@ -461,6 +507,12 @@ export class PaginatedAdminClientsDto {
     description: 'Page descriptor for the current filters.',
   })
   meta!: PaginationMetaDto;
+
+  @ApiProperty({
+    type: ClientCountsDto,
+    description: 'Clients per `activity`, for the same `search`, whatever the page.',
+  })
+  counts!: ClientCountsDto;
 }
 
 /** `GET /admin/users` row — an account of any role. */

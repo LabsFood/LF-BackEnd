@@ -1121,6 +1121,25 @@ describe('UsersService', () => {
       });
     });
 
+    it('gives one client the same activity as the list', async () => {
+      const startsAt = new Date('2026-08-03T09:00:00.000Z');
+      prisma.clientProfile.findUnique.mockResolvedValue({
+        id: 'cp-1',
+        user: {
+          id: 'u-1',
+          email: 'marie@example.com',
+          _count: { bookingsAsClient: 12 },
+          bookingsAsClient: [{ startsAt }],
+        },
+      });
+
+      await expect(service.getClientById('cp-1')).resolves.toEqual({
+        id: 'cp-1',
+        user: { id: 'u-1', email: 'marie@example.com' },
+        activity: { sessionsCount: 12, lastSessionAt: startsAt },
+      });
+    });
+
     it('answers 404 CLIENT_NOT_FOUND when updating an unknown id, not a 500', async () => {
       prisma.clientProfile.findUnique.mockResolvedValue(null);
 
@@ -1216,9 +1235,30 @@ describe('UsersService', () => {
   describe('listClients', () => {
     const clientProfile = { id: 'profile-1', userId: 'uuid-1' };
     const clientUser = { id: 'uuid-1', role: UserRole.client };
+    const lastSession = new Date('2026-11-29T09:00:00.000Z');
+    const SESSION = {
+      status: { in: ['confirmed', 'shopping', 'cooking', 'delivered', 'completed'] },
+    };
+    const INCLUDE = {
+      clientProfile: { omit: { allergies: true, customAllergies: true } },
+      _count: { select: { bookingsAsClient: { where: SESSION } } },
+      bookingsAsClient: {
+        where: SESSION,
+        orderBy: { startsAt: 'desc' },
+        take: 1,
+        select: { startsAt: true },
+      },
+    };
+    const row = (over: Record<string, unknown> = {}) => ({
+      ...clientUser,
+      clientProfile,
+      _count: { bookingsAsClient: 4 },
+      bookingsAsClient: [{ startsAt: lastSession }],
+      ...over,
+    });
 
     beforeEach(() => {
-      prisma.user.findMany.mockResolvedValue([{ ...clientUser, clientProfile }]);
+      prisma.user.findMany.mockResolvedValue([row()]);
       prisma.user.count.mockResolvedValue(41);
     });
 
@@ -1227,14 +1267,21 @@ describe('UsersService', () => {
 
       expect(prisma.user.findMany).toHaveBeenCalledWith({
         where: { role: UserRole.client },
-        include: { clientProfile: { omit: { allergies: true, customAllergies: true } } },
+        include: INCLUDE,
         // `id` is the tiebreaker that keeps paging stable across equal timestamps.
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: 0,
         take: 20,
       });
       expect(result).toEqual({
-        data: [{ user: clientUser, clientProfile }],
+        data: [
+          {
+            user: clientUser,
+            clientProfile,
+            activity: { sessionsCount: 4, lastSessionAt: lastSession },
+          },
+        ],
+        counts: { all: 41, booked: 41, never: 0, dormant: 41 },
         meta: {
           page: 1,
           limit: 20,
@@ -1249,11 +1296,23 @@ describe('UsersService', () => {
     it('lists clients who have not saved a profile yet', async () => {
       // Listing `client_profiles` hid every client who signed up but never saved
       // their preferences: they have a `users` row and no profile row.
-      prisma.user.findMany.mockResolvedValue([{ ...clientUser, clientProfile: null }]);
+      prisma.user.findMany.mockResolvedValue([
+        row({
+          clientProfile: null,
+          _count: { bookingsAsClient: 0 },
+          bookingsAsClient: [],
+        }),
+      ]);
 
       const result = await service.listClients();
 
-      expect(result.data).toEqual([{ user: clientUser, clientProfile: null }]);
+      expect(result.data).toEqual([
+        {
+          user: clientUser,
+          clientProfile: null,
+          activity: { sessionsCount: 0, lastSessionAt: null },
+        },
+      ]);
     });
 
     it('translates page/limit into skip/take and reports the last page', async () => {
@@ -1288,11 +1347,92 @@ describe('UsersService', () => {
       expect(result.meta).toMatchObject({ total: 1, totalPages: 1, limit: 5 });
     });
 
+    it('looks for the search in names and emails, case ignored', async () => {
+      await service.listClients({ search: '  Dupont ' });
+
+      const base = {
+        role: UserRole.client,
+        OR: [
+          { fullName: { contains: 'Dupont', mode: 'insensitive' } },
+          { email: { contains: 'Dupont', mode: 'insensitive' } },
+        ],
+      };
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: base }),
+      );
+      // The tabs count within the same search.
+      expect(prisma.user.count).toHaveBeenCalledWith({ where: base });
+    });
+
+    it('keeps clients with a session, or without any', async () => {
+      await service.listClients({ activity: 'booked' });
+      expect(prisma.user.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: {
+            role: UserRole.client,
+            AND: [{ bookingsAsClient: { some: SESSION } }],
+          },
+        }),
+      );
+
+      await service.listClients({ activity: 'never' });
+      expect(prisma.user.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: {
+            role: UserRole.client,
+            AND: [{ bookingsAsClient: { none: SESSION } }],
+          },
+        }),
+      );
+    });
+
+    it('calls dormant a client with sessions but none in the last 90 days', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
+      try {
+        await service.listClients({ activity: 'dormant' });
+      } finally {
+        jest.useRealTimers();
+      }
+
+      const cutoff = new Date('2026-09-06T12:00:00.000Z');
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            role: UserRole.client,
+            AND: [
+              {
+                AND: [
+                  { bookingsAsClient: { some: SESSION } },
+                  {
+                    bookingsAsClient: { none: { ...SESSION, startsAt: { gte: cutoff } } },
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+    });
+
+    it('counts every tab over the whole base, whatever the page', async () => {
+      prisma.user.count
+        .mockResolvedValueOnce(17) // the rows matching the filter
+        .mockResolvedValueOnce(134) // every client
+        .mockResolvedValueOnce(81) // with a session
+        .mockResolvedValueOnce(17); // dormant
+
+      const result = await service.listClients({ activity: 'dormant', page: 2 });
+
+      expect(result.counts).toEqual({ all: 134, booked: 81, never: 53, dormant: 17 });
+      expect(result.meta).toMatchObject({ total: 17 });
+    });
+
     it('reads rows and total in one transaction so the count matches the page', async () => {
       await service.listClients();
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-      expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(2);
+      // Rows, their total, then the three counts the tabs show.
+      expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(5);
     });
 
     it('clamps an oversized limit from a direct (non-HTTP) caller', async () => {
