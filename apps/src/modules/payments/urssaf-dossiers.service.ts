@@ -14,6 +14,7 @@ import { GeoService } from '../../integrations/geo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { KycStorageService } from '../chef-onboarding/services/kyc-storage.service';
 import { UsersService } from '../users/users.service';
+import { frenchTaxResident } from '../users/french-tax-resident';
 import {
   dossierProblems,
   ibanLast4,
@@ -83,8 +84,13 @@ export class UrssafDossiersService {
       'address.city',
     );
     // Monaco (98000) is served by Lab's Food but is not France: URSSAF's immediate
-    // advance is a French tax credit, for a home in France.
-    if (commune?.country && commune.country !== 'FR') {
+    // advance is a French tax credit, for a home in France, unless the client declared
+    // being fiscally attached to France (MajorD, 06/12/2026).
+    if (
+      commune?.country &&
+      commune.country !== 'FR' &&
+      !(await frenchTaxResident(this.prisma, user.id))
+    ) {
       throw new UnprocessableEntityException({
         code: 'ADDRESS_OUTSIDE_FRANCE',
         message:

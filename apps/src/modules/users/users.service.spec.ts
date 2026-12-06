@@ -630,6 +630,32 @@ describe('UsersService', () => {
       });
     });
 
+    it('stamps the French tax residence declaration once, and withdraws it', async () => {
+      jest
+        .spyOn(service, 'ensurePersistedFromClerk')
+        .mockResolvedValue(currentUser as never);
+      prisma.chefProfile.findUnique.mockResolvedValue(null);
+      prisma.clientProfile.upsert.mockResolvedValue({ id: 'profile-1' });
+      const first = new Date('2026-12-01T10:00:00Z');
+
+      prisma.clientProfile.findUnique.mockResolvedValue(null);
+      await service.updateProfileByClerkUserId('user_1', { frenchTaxResident: true });
+      const stamped = prisma.clientProfile.upsert.mock.calls.at(-1)[0];
+      expect(stamped.update.frenchTaxResidentAt).toBeInstanceOf(Date);
+      expect(stamped.update).not.toHaveProperty('frenchTaxResident');
+
+      prisma.clientProfile.findUnique.mockResolvedValue({ frenchTaxResidentAt: first });
+      await service.updateProfileByClerkUserId('user_1', { frenchTaxResident: true });
+      expect(prisma.clientProfile.upsert.mock.calls.at(-1)[0].update).toMatchObject({
+        frenchTaxResidentAt: first,
+      });
+
+      await service.updateProfileByClerkUserId('user_1', { frenchTaxResident: false });
+      expect(prisma.clientProfile.upsert.mock.calls.at(-1)[0].update).toMatchObject({
+        frenchTaxResidentAt: null,
+      });
+    });
+
     it('never writes users.role when saving a client profile', async () => {
       jest
         .spyOn(service, 'ensurePersistedFromClerk')

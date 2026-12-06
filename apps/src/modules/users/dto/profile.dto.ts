@@ -190,6 +190,16 @@ export class UpdateMeProfileDto extends IntersectionType(
   @IsOptional()
   @IsString()
   consentVersion?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'The client declares being fiscally attached to France (MajorD, 06/12/2026). ' +
+      'At a Monaco address (98000) it opens the immediate advance and CESU, otherwise ' +
+      'card only. `true` keeps the date of the first declaration; `false` withdraws it.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  frenchTaxResident?: boolean;
 }
 
 /** Partial update body for `PATCH /me/profile`. @deprecated use {@link UpdateMeProfileDto} */

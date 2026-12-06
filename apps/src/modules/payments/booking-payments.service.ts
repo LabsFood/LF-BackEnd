@@ -9,7 +9,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { CARD_ONLY_OUTSIDE_FRANCE, isOutsideFrance } from '../../common/commune.rules';
+import { CARD_ONLY_OUTSIDE_FRANCE } from '../../common/commune.rules';
+import { cardOnlyForClient } from '../users/french-tax-resident';
 import { AuditService } from '../../common/audit/audit.service';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -158,7 +159,12 @@ export class BookingPaymentsService {
 
     // Monaco (98000): card only (MajorD, 2026-12-02). The advance and CESU are left
     // out, like a method the batch cooker does not take, and there is no tax credit.
-    const cardOnly = isOutsideFrance(booking.addressPostalCode);
+    // Unless the client declared being fiscally attached to France (06/12).
+    const cardOnly = await cardOnlyForClient(
+      this.prisma,
+      booking.addressPostalCode,
+      client.id,
+    );
 
     if (
       !cardOnly &&
@@ -322,7 +328,7 @@ export class BookingPaymentsService {
   private async sendToUrssaf(booking: PayBooking, clientId: string) {
     const client = { id: clientId };
     assertPayable(booking);
-    if (isOutsideFrance(booking.addressPostalCode)) {
+    if (await cardOnlyForClient(this.prisma, booking.addressPostalCode, clientId)) {
       throw new UnprocessableEntityException(CARD_ONLY_OUTSIDE_FRANCE);
     }
     await assertMethodCombinable(this.prisma, booking.id, 'avance_immediate');

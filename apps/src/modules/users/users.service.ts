@@ -705,7 +705,15 @@ export class UsersService {
    * `client_profiles`, which has no columns for them.
    */
   async updateProfileByClerkUserId(clerkUserId: string, payload: UpdateMeProfileDto) {
-    const { firstName, lastName, phone, consent, consentVersion, ...fields } = payload;
+    const {
+      firstName,
+      lastName,
+      phone,
+      consent,
+      consentVersion,
+      frenchTaxResident,
+      ...fields
+    } = payload;
 
     const user = await this.ensurePersistedFromClerk(clerkUserId);
     await this.assertNoConflictingProfile(user.id, 'client');
@@ -719,7 +727,21 @@ export class UsersService {
       { consent, consentVersion },
       new Date(),
     );
-    const profileFields = { ...fields, ...consentStamp };
+    // Monaco: the date of the first declaration is kept; `false` withdraws it.
+    const taxResidence =
+      frenchTaxResident === undefined
+        ? {}
+        : {
+            frenchTaxResidentAt: frenchTaxResident
+              ? ((
+                  await this.prisma.clientProfile.findUnique({
+                    where: { userId: user.id },
+                    select: { frenchTaxResidentAt: true },
+                  })
+                )?.frenchTaxResidentAt ?? new Date())
+              : null,
+          };
+    const profileFields = { ...fields, ...consentStamp, ...taxResidence };
     // The town must be a commune of the postcode; the half not sent is the one on file.
     if (
       profileFields.addressCity !== undefined ||
@@ -754,6 +776,7 @@ export class UsersService {
         householdAdults: profileFields.householdAdults,
         householdKids: profileFields.householdKids,
         ...consentStamp,
+        ...taxResidence,
       },
     });
   }

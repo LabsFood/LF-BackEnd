@@ -105,9 +105,19 @@ export const POSTCODES_OUTSIDE_FRANCE: readonly string[] =
 export const isOutsideFrance = (postcode: string | null | undefined): boolean =>
   !!postcode && POSTCODES_OUTSIDE_FRANCE.includes(postcode.trim());
 
+/**
+ * Card only at this address for this client: outside France (Monaco), unless the
+ * client declared being fiscally attached to France (MajorD, 2026-12-06), which opens
+ * the advance, CESU and the tax credit again.
+ */
+export const cardOnlyFor = (
+  postcode: string | null | undefined,
+  frenchTaxResident: boolean,
+): boolean => isOutsideFrance(postcode) && !frenchTaxResident;
+
 /** The 422 a non-card method meets at an address outside France. */
 export const CARD_ONLY_OUTSIDE_FRANCE = {
   code: 'CARD_ONLY_OUTSIDE_FRANCE',
   message:
-    'In Monaco a prestation is paid by card only: the immediate advance, CESU and the tax credit are French schemes.',
+    'In Monaco a prestation is paid by card only, unless the client declared being fiscally attached to France (`frenchTaxResident` on PATCH /me/profile): the immediate advance, CESU and the tax credit are French schemes.',
 } as const;

@@ -337,6 +337,9 @@ model ClientProfile {
   addressStreet        String?             @map("address_street") @db.VarChar(255)
   addressCity          String?             @map("address_city") @db.VarChar(120)
   addressPostalCode    String?             @map("address_postal_code") @db.VarChar(16)
+  /// Monaco (MajorD, 06/12/2026): when the client declared being fiscally attached to
+  /// France; null when not declared. Opens the advance and CESU at a Monaco address.
+  frenchTaxResidentAt  DateTime?           @map("french_tax_resident_at") @db.Timestamptz(6)
   status               ClientProfileStatus @default(active)
   createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)

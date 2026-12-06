@@ -242,6 +242,16 @@ export class ClientProfileDto {
   addressPostalCode!: string | null;
 
   @ApiProperty({
+    nullable: true,
+    format: 'date-time',
+    description:
+      'When the client declared being fiscally attached to France; `null` when not ' +
+      'declared. At a Monaco address it opens the immediate advance and CESU.',
+    example: null,
+  })
+  frenchTaxResidentAt?: Date | null;
+
+  @ApiProperty({
     minimum: 1,
     maximum: 20,
     description:
