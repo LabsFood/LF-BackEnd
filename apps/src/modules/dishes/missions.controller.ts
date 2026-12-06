@@ -381,15 +381,13 @@ export class MissionsController {
   @Put('chef-missions/:id/dishes/:dishId/eat-before')
   @ApiTags(TAGS.missions)
   @ApiOperation({
-    summary: 'Set the « à manger avant » date of a dish of a prestation',
+    summary: 'Set the « à manger avant » date of a dish (no longer possible)',
+    deprecated: true,
     description:
-      'Recettes lot 3 (LF-0270). The platform proposes the prestation day plus the ' +
-      'fridge days of the recipe pinned for it; set your own date, or `null` to go ' +
-      'back to the proposed one. Open until 24 hours after the prestation ends ' +
-      '(`409 EAT_BEFORE_CLOSED` after). Every change is kept: who, when, which value. ' +
-      'Past the fridge alert threshold (4 days by default) the date shows ' +
-      '`fridgeAlert: true`, never a refusal. `422 VALIDATION_FAILED` for a day before ' +
-      'the prestation or more than 366 days after.',
+      'Since 06/12 the date is always the prestation day plus the fridge days of the ' +
+      'recipe pinned for it, and nobody sets it by hand: this route always answers ' +
+      '`403 EAT_BEFORE_COMPUTED` (404 for a prestation or a dish that is not yours). ' +
+      'Change the fridge days in the recipe instead. A date set before 06/12 is ignored.',
   })
   @ApiMissionIdParam()
   @ApiParam({
@@ -397,21 +395,18 @@ export class MissionsController {
     description: 'A dish of the prestation.',
     example: DISH_ID,
   })
-  @ApiOkResponse({
-    description: 'The dish on the conservation sheet.',
-    example: CONSERVATION_DISH_EXAMPLE,
+  @ApiForbiddenResponse({
+    description: '`EAT_BEFORE_COMPUTED`, always; or not a batch cooker.',
   })
-  @ApiConflictResponse({ description: '`EAT_BEFORE_CLOSED`.' })
-  @ApiForbiddenResponse(CHEF_ONLY)
   @ApiNotFoundResponse(NOT_FOUND)
   @ApiClerkAuthResponses()
   setEatBefore(
     @CurrentClerkUser() user: ClerkUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Param('dishId', ParseUUIDPipe) dishId: string,
-    @Body() payload: PutEatBeforeDto,
+    @Body() _payload: PutEatBeforeDto,
   ) {
-    return this.missions.setEatBefore(user.userId, id, dishId, payload);
+    return this.missions.setEatBefore(user.userId, id, dishId);
   }
 
   @Get('chef-missions/:id/conservation')

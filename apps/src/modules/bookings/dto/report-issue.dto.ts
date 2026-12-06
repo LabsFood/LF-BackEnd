@@ -47,3 +47,29 @@ export class ReportIssueDto {
   @IsOptional()
   details?: string;
 }
+
+/** What the team decided (console): the prestation took place, is cancelled, or nothing. */
+export const ISSUE_RESOLUTIONS = ['completed', 'cancelled', 'dismissed'] as const;
+export type IssueResolution = (typeof ISSUE_RESOLUTIONS)[number];
+
+export class ResolveIssueDto {
+  @ApiProperty({
+    enum: ISSUE_RESOLUTIONS,
+    example: 'completed',
+    description:
+      '`completed`: the prestation took place, it moves to `delivered`. `cancelled`: it ' +
+      'is cancelled, both sides are alerted. `dismissed`: nothing changes on the ' +
+      'prestation. Either way the report is closed.',
+  })
+  @IsIn(ISSUE_RESOLUTIONS)
+  resolution!: IssueResolution;
+}
+
+export const ISSUE_LIST_STATES = ['open', 'resolved', 'all'] as const;
+
+export class ListIssuesQueryDto {
+  @ApiPropertyOptional({ enum: ISSUE_LIST_STATES, default: 'open' })
+  @IsOptional()
+  @IsIn(ISSUE_LIST_STATES)
+  state?: (typeof ISSUE_LIST_STATES)[number];
+}

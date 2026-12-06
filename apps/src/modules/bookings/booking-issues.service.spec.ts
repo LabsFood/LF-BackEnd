@@ -3,6 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MessagingService } from '../messaging/services/messaging.service';
 import { UsersService } from '../users/users.service';
 import { BookingIssuesService, issueMessage } from './booking-issues.service';
+import { BookingsService } from './bookings.service';
 
 const BOOKING = {
   id: 'booking-1',
@@ -12,14 +13,42 @@ const BOOKING = {
 };
 
 describe('BookingIssuesService', () => {
-  let prisma: { booking: { findFirst: jest.Mock } };
+  let prisma: {
+    booking: { findFirst: jest.Mock };
+    bookingIssue: {
+      findFirst: jest.Mock;
+      findUnique: jest.Mock;
+      findMany: jest.Mock;
+      create: jest.Mock;
+      update: jest.Mock;
+      count: jest.Mock;
+    };
+  };
+  let bookings: { update: jest.Mock };
   let users: { ensurePersistedFromClerk: jest.Mock };
   let messaging: { writeToTeam: jest.Mock };
   let audit: { record: jest.Mock };
   let service: BookingIssuesService;
 
   beforeEach(() => {
-    prisma = { booking: { findFirst: jest.fn().mockResolvedValue(BOOKING) } };
+    prisma = {
+      booking: { findFirst: jest.fn().mockResolvedValue(BOOKING) },
+      bookingIssue: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn().mockResolvedValue({
+          id: 'issue-1',
+          createdAt: new Date('2026-12-06T09:42:00Z'),
+        }),
+        update: jest.fn().mockImplementation(({ data }: { data: object }) => ({
+          id: 'issue-1',
+          ...data,
+        })),
+        count: jest.fn().mockResolvedValue(0),
+      },
+    };
+    bookings = { update: jest.fn().mockResolvedValue({ id: 'booking-1' }) };
     users = {
       ensurePersistedFromClerk: jest
         .fn()
@@ -32,6 +61,7 @@ describe('BookingIssuesService', () => {
       users as unknown as UsersService,
       messaging as unknown as MessagingService,
       audit as unknown as AuditService,
+      bookings as unknown as BookingsService,
     );
   });
 
@@ -88,5 +118,126 @@ describe('BookingIssuesService', () => {
 
   it('leaves the precision out when there is none', () => {
     expect(issueMessage(BOOKING, { reason: 'chef_absent' })).not.toContain('Précision');
+  });
+
+  it('keeps the report for the console, with the batch cooker’s words', async () => {
+    const answer = await service.report('clerk_chef', 'booking-1', {
+      reason: 'other',
+      details: '  Le client a déménagé.  ',
+    });
+
+    expect(prisma.bookingIssue.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: {
+          bookingId: 'booking-1',
+          reportedByUserId: 'chef-user',
+          reason: 'other',
+          details: 'Le client a déménagé.',
+        },
+      }),
+    );
+    expect(answer).toEqual({ id: 'issue-1', reportedAt: '2026-12-06T09:42:00.000Z' });
+  });
+
+  it('refuses a second report while one is open', async () => {
+    prisma.bookingIssue.findFirst.mockResolvedValue({ id: 'issue-0' });
+
+    await expect(
+      service.report('clerk_chef', 'booking-1', { reason: 'client_absent' }),
+    ).rejects.toMatchObject({ response: { code: 'ISSUE_ALREADY_OPEN' } });
+    expect(messaging.writeToTeam).not.toHaveBeenCalled();
+  });
+
+  describe('in the console', () => {
+    const OPEN = { id: 'issue-1', bookingId: 'booking-1', resolvedAt: null };
+
+    it('lists the open reports by default, with the reason in French', async () => {
+      prisma.bookingIssue.findMany.mockResolvedValue([
+        {
+          id: 'issue-1',
+          reason: 'client_absent',
+          details: null,
+          createdAt: new Date(),
+          resolution: null,
+          resolvedAt: null,
+          booking: {
+            ...BOOKING,
+            endsAt: new Date(),
+            client: { id: 'c1', fullName: 'Camille M.' },
+            chefProfile: { id: 'p1', displayName: 'Inès' },
+          },
+        },
+      ]);
+      prisma.bookingIssue.count.mockResolvedValue(1);
+
+      const list = await service.listForAdmin({});
+
+      expect(prisma.bookingIssue.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { resolvedAt: null } }),
+      );
+      expect(list.counts).toEqual({ open: 1 });
+      expect(list.data[0]).toMatchObject({
+        reasonLabel: 'Client absent',
+        booking: { reference: 'LF-2026-0025', chef: { displayName: 'Inès' } },
+      });
+    });
+
+    it('marks the prestation delivered through the admin change, then closes', async () => {
+      prisma.bookingIssue.findUnique.mockResolvedValue(OPEN);
+      users.ensurePersistedFromClerk.mockResolvedValue({ id: 'admin-user' });
+
+      const done = await service.resolve('clerk_admin', 'issue-1', 'completed');
+
+      expect(bookings.update).toHaveBeenCalledWith('admin', 'clerk_admin', 'booking-1', {
+        status: 'delivered',
+      });
+      expect(done).toMatchObject({
+        resolution: 'completed',
+        resolvedByUserId: 'admin-user',
+      });
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'booking.issue_resolved' }),
+      );
+    });
+
+    it('cancels through the admin change, so both sides are alerted', async () => {
+      prisma.bookingIssue.findUnique.mockResolvedValue(OPEN);
+
+      await service.resolve('clerk_admin', 'issue-1', 'cancelled');
+
+      expect(bookings.update).toHaveBeenCalledWith('admin', 'clerk_admin', 'booking-1', {
+        status: 'cancelled',
+      });
+    });
+
+    it('closes without touching the prestation when dismissed', async () => {
+      prisma.bookingIssue.findUnique.mockResolvedValue(OPEN);
+
+      await service.resolve('clerk_admin', 'issue-1', 'dismissed');
+
+      expect(bookings.update).not.toHaveBeenCalled();
+      expect(prisma.bookingIssue.update).toHaveBeenCalled();
+    });
+
+    it('keeps the report open when the status change fails', async () => {
+      prisma.bookingIssue.findUnique.mockResolvedValue(OPEN);
+      bookings.update.mockRejectedValue(new Error('CHANGED_MEANWHILE'));
+
+      await expect(
+        service.resolve('clerk_admin', 'issue-1', 'completed'),
+      ).rejects.toThrow();
+      expect(prisma.bookingIssue.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a report already settled', async () => {
+      prisma.bookingIssue.findUnique.mockResolvedValue({
+        ...OPEN,
+        resolvedAt: new Date(),
+      });
+
+      await expect(
+        service.resolve('clerk_admin', 'issue-1', 'dismissed'),
+      ).rejects.toMatchObject({ response: { code: 'ISSUE_RESOLVED' } });
+    });
   });
 });

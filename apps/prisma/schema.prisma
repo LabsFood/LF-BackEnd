@@ -304,6 +304,7 @@ model Booking {
   photos                    BookingPhoto[]
   mealDateChanges           BookingMealDateChange[]
   reschedules               BookingReschedule[]
+  issues                    BookingIssue[]
   review                    Review?
 
   @@index([clientId], map: "ix_bookings_client_id")
@@ -1949,6 +1950,28 @@ model BookingReschedule {
   @@index([bookingId, createdAt], map: "ix_booking_reschedules_booking_created_at")
   @@index([status, expiresAt], map: "ix_booking_reschedules_status_expires_at")
   @@map("booking_reschedules")
+}
+
+/// What a batch cooker reports about a prestation whose date has passed (06/12):
+/// the team reads the open ones in the console and decides.
+model BookingIssue {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId        String    @map("booking_id") @db.Uuid
+  reportedByUserId String?   @map("reported_by_user_id") @db.Uuid
+  /// `done_not_recorded` | `client_absent` | `chef_absent` | `client_wants_cancel` | `other`.
+  reason           String    @db.VarChar(24)
+  /// The batch cooker's own words, required for `other`.
+  details          String?
+  /// Null while open; `completed` | `cancelled` | `dismissed` once the team decided.
+  resolution       String?   @db.VarChar(12)
+  resolvedAt       DateTime? @map("resolved_at") @db.Timestamptz(6)
+  resolvedByUserId String?   @map("resolved_by_user_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  booking          Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_booking_issues_booking_id")
+
+  @@index([resolvedAt, createdAt], map: "ix_booking_issues_resolved_at_created_at")
+  @@index([bookingId], map: "ix_booking_issues_booking_id")
+  @@map("booking_issues")
 }
 
 /// The private link a batch cooker subscribes their calendar app to (Google,
