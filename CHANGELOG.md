@@ -1,3 +1,12 @@
+## [2.10.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.9.0...v2.10.0) (2026-12-06)
+
+### Features
+
+* **clients:** la liste des clients classée par activité ([3f64edd](https://github.com/LabsFood/LF-BackEnd/commit/3f64eddb056451a6974c574c2f05ff4bf2062318))
+* **contenu:** retours du client du 03/12 ([b792ef9](https://github.com/LabsFood/LF-BackEnd/commit/b792ef913b7b90449d49f04852057a2818cb8c69))
+* **prestations:** retours utilisateurs du 06/12 ([56c0e61](https://github.com/LabsFood/LF-BackEnd/commit/56c0e613b5f6316fe9d17b213aeec9e3cacef26a))
+* **prestations:** signalements tranchés par l'équipe, conservation calculée ([089f136](https://github.com/LabsFood/LF-BackEnd/commit/089f136a4694c3106d6c3364a0f20604ad4f7579))
+
 ## [2.9.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.8.0...v2.9.0) (2026-12-03)
 
 ### Features
