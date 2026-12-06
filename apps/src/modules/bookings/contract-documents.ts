@@ -134,7 +134,6 @@ export interface DeboursMandateInput {
   reference: string;
   clientName: string;
   chefName: string;
-  chefSiren: string | null;
   startsAt: Date;
   address: string | null;
   meals: string[];
@@ -207,9 +206,7 @@ export function renderDeboursMandatePdf(input: DeboursMandateInput): Promise<Buf
     },
     {
       label: 'Personne désignée pour les achats',
-      value: [input.chefName, input.chefSiren && `SIREN ${input.chefSiren}`]
-        .filter(Boolean)
-        .join(' — '),
+      value: input.chefName,
     },
     {
       label: 'Prestation',

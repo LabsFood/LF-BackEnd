@@ -490,7 +490,7 @@ describe('VitrineService', () => {
     });
   });
 
-  it('shows the chef’s legal identity before booking, never the list of gaps', async () => {
+  it('gives the client no business identity of the chef before booking', async () => {
     const { service } = vitrine({
       chefs: [chef('a')],
       legal: {
@@ -511,13 +511,11 @@ describe('VitrineService', () => {
 
     const { legalIdentity } = await service.chef('a');
 
-    expect(legalIdentity).toMatchObject({
-      name: 'Marie Dupont EI',
-      siren: '443061841',
+    // MajorD, 06/12: nothing that lets a client find the batch cooker's business.
+    expect(legalIdentity).toEqual({
       vat: 'TVA non applicable, article 293 B du CGI',
-      businessAddress: null,
+      contact: 'Par la messagerie de Lab’s Food',
     });
-    expect(legalIdentity).not.toHaveProperty('missing');
   });
 
   it('gives each offer what the client pays, shopping fee included, before and after the tax credit', async () => {

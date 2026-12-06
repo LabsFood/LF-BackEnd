@@ -59,6 +59,14 @@ describe('chefLegalIdentity', () => {
     }
   });
 
+  // MajorD, 06/12: nothing that lets a client find the batch cooker's business.
+  it('never gives the client the name, status, SIREN or address', () => {
+    expect(publicChefLegalIdentity(FULL)).toEqual({
+      vat: 'TVA non applicable, article 293 B du CGI',
+      contact: 'Par la messagerie de Lab’s Food',
+    });
+  });
+
   it('lists what is missing, never inventing it', () => {
     const identity = chefLegalIdentity(EMPTY);
     expect(identity).toMatchObject({

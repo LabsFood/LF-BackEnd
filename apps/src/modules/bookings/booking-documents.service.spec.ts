@@ -121,7 +121,7 @@ describe('BookingDocumentsService', () => {
       });
       expect(documents.renderWithdrawalFormPdf).toHaveBeenCalledWith({
         reference: 'LF-2026-0042',
-        chefName: 'Marie Dupont EI',
+        chefName: 'Chef Marie',
         bookedOn: new Date('2026-11-29T09:00:00.000Z'),
         clientName: 'Sophie Martin',
         clientAddress: '3 rue des Lilas, 93100 Montreuil',
@@ -212,7 +212,7 @@ describe('BookingDocumentsService', () => {
         title: 'Session 3 h',
         address: '3 rue des Lilas, 93100 Montreuil',
         priceCents: 12_000,
-        chefName: 'Marie Dupont EI',
+        chefName: 'Chef Marie',
         // 30 November → 14 December, a Monday.
         withdrawalUntil: new Date('2026-12-14T22:59:59.999Z'),
         earlyExecution: false,

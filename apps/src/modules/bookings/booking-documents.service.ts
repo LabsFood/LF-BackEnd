@@ -87,8 +87,11 @@ const addressOf = (b: ContractRow) =>
     .filter(Boolean)
     .join(', ') || null;
 
-const chefNameOf = (b: ContractRow) =>
-  b.chefProfile.legalName ?? b.chefProfile.displayName;
+/**
+ * The name the client knows the batch cooker by, never their business name nor
+ * SIREN (MajorD, 06/12): the client contracts with Lab's Food.
+ */
+const chefNameOf = (b: ContractRow) => b.chefProfile.displayName;
 
 /**
  * The contract on a durable medium (CGV art. 2.4, 5.2): its documents, downloadable
@@ -316,7 +319,6 @@ export class BookingDocumentsService {
       reference: booking.reference ?? booking.id,
       clientName: booking.client.fullName ?? booking.client.email,
       chefName: chefNameOf(booking),
-      chefSiren: booking.chefProfile.siren,
       startsAt: booking.startsAt,
       address: addressOf(booking),
       meals: booking.bookingMeals.map((line) => line.meal.name),
