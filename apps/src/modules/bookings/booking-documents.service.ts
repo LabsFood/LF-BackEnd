@@ -1,9 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { SentryCron } from '@sentry/nestjs';
-import { aislesInForce } from '../platform-settings/recipe-lists';
-import { groupByAisle } from '../dishes/domain/recipes.rules';
-import { formatQuantity, linesOf } from '../shopping-lists/shopping-lists.service';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { stackOf } from '../../common/logging/app-logger';
@@ -61,8 +58,8 @@ const CONTRACT_SELECT = {
   bookingMeals: { select: { meal: { select: { name: true } } } },
   shoppingList: {
     select: {
-      // Every row: the corrections apply over the computed lines (`linesOf`).
-      items: { orderBy: [{ aisle: 'asc' }, { name: 'asc' }] },
+      // The day of the final list, which the mandate refers to (MajorD 06/12).
+      finalSentAt: true,
     },
   },
   // Recettes lot 6: the Budget and the hold on the mandate, the relevé de débours.
@@ -75,6 +72,7 @@ const CONTRACT_SELECT = {
       holdPlacedAt: true,
       holdExpiresAt: true,
       receiptsSubmittedAt: true,
+      cancelledAt: true,
       capturedCents: true,
       capturedAt: true,
       receipts: {
@@ -115,8 +113,20 @@ export class BookingDocumentsService {
   /** `GET /me/bookings/{id}/documents/{kind}`: one of the booking's documents. */
   async file(clerkUserId: string, id: string, kind: BookingDocumentKind) {
     const client = await this.users.ensurePersistedFromClerk(clerkUserId);
+    return this.fileWhere({ id, clientId: client.id }, kind);
+  }
+
+  /**
+   * `GET /admin/bookings/{id}/documents/{kind}` (MajorD 06/12): the same documents
+   * for the team, a revoked mandate included, which then reads « Mandat révoqué ».
+   */
+  fileForAdmin(id: string, kind: BookingDocumentKind) {
+    return this.fileWhere({ id }, kind);
+  }
+
+  private async fileWhere(where: Prisma.BookingWhereInput, kind: BookingDocumentKind) {
     const booking = await this.prisma.booking.findFirst({
-      where: { id, clientId: client.id },
+      where,
       select: CONTRACT_SELECT,
     });
     if (!booking) {
@@ -258,29 +268,6 @@ export class BookingDocumentsService {
   }
 
   /**
-   * The list as the chef left it, grouped by aisle in store order (decision of
-   * 16/11), each aisle under its label; a line every recipe marks optional says so.
-   */
-  private async shoppingByAisle(booking: ContractRow) {
-    const items = booking.shoppingList?.items ?? [];
-    if (!items.length) return [];
-    const aisles = await aislesInForce(this.prisma);
-    const labelOf = (code: string) =>
-      aisles.find((aisle) => aisle.code === code)?.label ??
-      (code === 'autre' ? 'Autre' : code);
-    return groupByAisle(
-      linesOf(items),
-      aisles.map((aisle) => aisle.code),
-    ).map((group) => ({
-      aisle: labelOf(group.aisle),
-      lines: group.lines.map(
-        (line) =>
-          `${line.name} — ${formatQuantity(line)}${line.optional ? ' (facultatif)' : ''}`,
-      ),
-    }));
-  }
-
-  /**
    * Recettes lot 6: the mandate PDF of a booking as it reads now, for the proof of
    * acceptance (its SHA-256 is kept on the grocery run).
    */
@@ -332,7 +319,6 @@ export class BookingDocumentsService {
       });
     }
     if (kind === 'groceries-statement') return this.groceriesStatement(booking);
-    const shopping = await this.shoppingByAisle(booking);
     const run = booking.groceryRun;
     return documents.renderDeboursMandatePdf({
       reference: booking.reference ?? booking.id,
@@ -342,7 +328,8 @@ export class BookingDocumentsService {
       startsAt: booking.startsAt,
       address: addressOf(booking),
       meals: booking.bookingMeals.map((line) => line.meal.name),
-      shopping,
+      listValidatedAt: booking.shoppingList?.finalSentAt ?? null,
+      revokedAt: run?.cancelledAt ?? null,
       acceptedAt: booking.deboursMandateAcceptedAt!,
       version: booking.contractVersion ?? '1.0',
       groceries: run

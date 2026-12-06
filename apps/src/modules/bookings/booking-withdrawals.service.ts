@@ -6,9 +6,9 @@ import { DAY_MS } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { changedMeanwhile } from '../dishes/dishes.service';
-import { NotificationsService } from '../notifications/notifications.service';
 import { coveredAmount } from '../payments/payment-settlement';
 import { UsersService } from '../users/users.service';
+import { BookingAlertsService } from './booking-alerts.service';
 import { BookingsMailer } from './bookings.mailer';
 import { BookingsService } from './bookings.service';
 import { withdrawalRefused } from './domain/contract.errors';
@@ -51,7 +51,7 @@ export class BookingWithdrawalsService {
     private readonly bookings: BookingsService,
     private readonly mailer: BookingsMailer,
     private readonly audit: AuditService,
-    private readonly notifications: NotificationsService,
+    private readonly alerts: BookingAlertsService,
   ) {}
 
   /** `POST /me/bookings/{id}/withdrawal`: the « Confirmer la rétractation » step. */
@@ -190,10 +190,8 @@ export class BookingWithdrawalsService {
         deadline: new Date(now.getTime() + REFUND_WITHIN_MS),
         ...facts,
       }),
-      this.notifications.notify(booking.chefProfile.userId, 'booking.withdrawn', {
-        type: 'booking',
-        id: booking.id,
-      }),
+      // Bell and email: the batch cooker must not miss it (MajorD 06/12).
+      this.alerts.alert('chef', 'booking.withdrawn', booking.id),
     ]).then((outcomes) =>
       outcomes.forEach((outcome, index) => {
         if (outcome.status === 'rejected') {

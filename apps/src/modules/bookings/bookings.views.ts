@@ -61,6 +61,7 @@ export const BOOKING_LIST_INCLUDE = {
       budgetCents: true,
       holdPlacedAt: true,
       receiptsSubmittedAt: true,
+      cancelledAt: true,
       capturedCents: true,
     },
   },
@@ -288,7 +289,7 @@ export function toBookingDetail(
     }),
     /**
      * Recettes lot 6: the groceries paid apart, null when the batch cooker does not
-     * shop or no card was saved yet. « Budget garanti » once `holdPlacedAt` is set.
+     * shop or no card was saved yet. `guaranteed` once `holdPlacedAt` is set.
      */
     groceries: booking.groceryRun
       ? {
@@ -297,6 +298,8 @@ export function toBookingDetail(
           guaranteed: booking.groceryRun.holdPlacedAt !== null,
           receiptsSubmittedAt: booking.groceryRun.receiptsSubmittedAt,
           capturedCents: booking.groceryRun.capturedCents,
+          /** The groceries were cancelled (MajorD 06/12): the red banner of the prestation. */
+          cancelledAt: booking.groceryRun.cancelledAt,
         }
       : null,
     /** The boxes ticked and when the contract was concluded (CGV art. 5.1). */
@@ -377,8 +380,8 @@ export function bookingDocuments(booking: {
   concludedAt: Date | null;
   deboursMandateAcceptedAt: Date | null;
   /** Lot 6: the relevé de débours exists once the receipts are deposited. */
-  groceryRun?: { receiptsSubmittedAt: Date | null } | null;
-}): { kind: BookingDocumentKind; filename: string }[] {
+  groceryRun?: { receiptsSubmittedAt: Date | null; cancelledAt?: Date | null } | null;
+}): { kind: BookingDocumentKind; filename: string; revokedAt?: Date }[] {
   const ref = booking.reference ?? booking.id;
   return [
     ...(booking.contractVersion
@@ -397,8 +400,18 @@ export function bookingDocuments(booking: {
           },
         ]
       : []),
+    // Groceries cancelled, on time or late: the mandate is revoked (MajorD 06/12). The
+    // client reads « mandat révoqué » instead of a link; the console keeps the PDF.
     ...(booking.deboursMandateAcceptedAt
-      ? [{ kind: 'debours-mandate' as const, filename: `mandat-debours-${ref}.pdf` }]
+      ? [
+          {
+            kind: 'debours-mandate' as const,
+            filename: `mandat-debours-${ref}.pdf`,
+            ...(booking.groceryRun?.cancelledAt && {
+              revokedAt: booking.groceryRun.cancelledAt,
+            }),
+          },
+        ]
       : []),
     ...(booking.groceryRun?.receiptsSubmittedAt
       ? [

@@ -5,10 +5,12 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseEnumPipe,
   ParseUUIDPipe,
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -18,9 +20,12 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiParam,
+  ApiProduces,
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
+import type { FastifyReply } from 'fastify';
 
 import { AdminGuard } from '../../auth/admin.guard';
 import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
@@ -29,7 +34,9 @@ import { ApiAdminAuthResponses } from '../../common/swagger/auth-responses';
 import { ApiGeoResponses } from '../../common/swagger/geo-responses';
 import { TAGS } from '../../common/swagger/tags';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
+import { BookingDocumentsService } from './booking-documents.service';
 import { BookingsService } from './bookings.service';
+import { BOOKING_DOCUMENT_KINDS, type BookingDocumentKind } from './bookings.views';
 import {
   AdminBookingsQueryDto,
   AdminUpdateBookingDto,
@@ -51,7 +58,39 @@ export class AdminBookingsController {
   constructor(
     private readonly bookings: BookingsService,
     private readonly shoppingLists: ShoppingListsService,
+    private readonly documents: BookingDocumentsService,
   ) {}
+
+  @Get(':id/documents/:kind')
+  @ApiOperation({
+    summary: 'Download a document of a booking’s contract',
+    description:
+      'The documents of the booking’s `documents`, as the client gets them: `cgv`, ' +
+      '`withdrawal-form`, `debours-mandate` (marked « Mandat révoqué » once the ' +
+      'groceries are cancelled), `groceries-statement`.',
+  })
+  @ApiBookingId()
+  @ApiParam({ name: 'kind', enum: BOOKING_DOCUMENT_KINDS })
+  @ApiProduces('application/pdf')
+  @ApiOkResponse({ description: 'The PDF, as an attachment.' })
+  @ApiNotFoundResponse({
+    description:
+      '`BOOKING_NOT_FOUND` or `DOCUMENT_NOT_FOUND` (not one of its documents).',
+  })
+  @ApiAdminAuthResponses()
+  async document(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('kind', new ParseEnumPipe(BOOKING_DOCUMENT_KINDS))
+    kind: BookingDocumentKind,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const { filename, bytes } = await this.documents.fileForAdmin(id, kind);
+    reply
+      .header('Content-Type', 'application/pdf')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('Cache-Control', 'private, no-store');
+    return bytes;
+  }
 
   @Get()
   @ApiOperation({

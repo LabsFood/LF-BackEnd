@@ -11,6 +11,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import {
   DOCUMENT_FAMILY,
   DOCUMENT_LABEL,
+  EXPIRING_DOCUMENT_TYPES,
   EXPIRY_NOTICE_DAYS,
   expiryNoticeThreshold,
 } from '../domain/chef-onboarding.rules';
@@ -81,6 +82,8 @@ export class ChefDossierCron {
         // A candidate's piece expiring mid-review is the review's business, not a
         // renewal reminder: the dossier already reads it once it lapses.
         chefProfile: { isVerified: true },
+        // A date kept from before on a document that no longer lapses (SAP, HACCP).
+        type: { in: [...EXPIRING_DOCUMENT_TYPES] },
         expiresOn: { not: null, lte: horizon, gt: new Date() },
         status: { in: [ChefDocumentStatus.valid, ChefDocumentStatus.expiring] },
       },
@@ -130,6 +133,7 @@ export class ChefDossierCron {
   private async expireLapsed(): Promise<number> {
     const lapsed = await this.prisma.chefDocument.findMany({
       where: {
+        type: { in: [...EXPIRING_DOCUMENT_TYPES] },
         expiresOn: { not: null, lte: new Date() },
         status: { in: [ChefDocumentStatus.valid, ChefDocumentStatus.expiring] },
       },

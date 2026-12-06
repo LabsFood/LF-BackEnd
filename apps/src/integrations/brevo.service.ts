@@ -70,6 +70,9 @@ export type ChefOnboardingEmail =
   // Recettes lot 6, art. 8: the message before the groceries (the one double-channel
   // signal of the module), its delivery confirmed by the Brevo webhook.
   | 'groceriesNotice'
+  // Bell + e-mail for the events nobody must miss: groceries cancelled, booking
+  // cancelled or withdrawn, a dish replaced (MajorD 06/12).
+  | 'criticalAlert'
   // Budget IA: AI spending crossed its alert threshold or its cap.
   | 'aiBudgetAlert'
   // Avis clients: the invitation and last-day reminder to review, a report to the

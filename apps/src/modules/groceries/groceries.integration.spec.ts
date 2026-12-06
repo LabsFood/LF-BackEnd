@@ -38,6 +38,7 @@ suite('groceries on a real database (lot 6)', () => {
     reverseTransfer: jest.fn().mockResolvedValue({ id: 'trr_test' }),
   };
   const notifications = { notify: jest.fn().mockResolvedValue({ id: randomUUID() }) };
+  const alerts = { alert: jest.fn().mockResolvedValue(undefined) };
   const brevo = {
     templates: { groceriesNotice: 42 },
     sendTemplate: jest.fn().mockResolvedValue({ sent: true, messageId: '<msg-1@brevo>' }),
@@ -85,6 +86,7 @@ suite('groceries on a real database (lot 6)', () => {
       brevo as never,
       audit as never,
       new ConfigService({}),
+      alerts as never,
     );
     const client = await prisma.user.create({
       data: {

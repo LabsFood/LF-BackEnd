@@ -505,6 +505,39 @@ export class MissionsController {
     return this.missions.shoppingList(user.userId, id);
   }
 
+  @Get('chef-missions/:id/shopping-list.pdf')
+  @ApiTags(TAGS.missions)
+  @ApiOperation({
+    summary: 'Download the shopping list of a prestation',
+    description:
+      'MajorD 06/12, in place of the text export: the list each side reads ' +
+      '(`GET …/shopping-list`) as a PDF to print and tick in store. One block per ' +
+      'aisle in store order, a box per line with what is left to buy, the client’s ' +
+      'remark and the batch cooker’s answer under it; what the client already has and ' +
+      'what the batch cooker brings set apart; the Budget Courses when the batch cooker ' +
+      'shops. Same access as the list.',
+  })
+  @ApiMissionIdParam()
+  @ApiProduces('application/pdf')
+  @ApiOkResponse({
+    description: 'The PDF, as an attachment.',
+    content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } } },
+  })
+  @ApiNotFoundResponse(NOT_FOUND)
+  @ApiClerkAuthResponses()
+  async shoppingListPdf(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const { filename, body } = await this.missions.shoppingListPdf(user.userId, id);
+    reply
+      .header('Content-Type', 'application/pdf')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('Cache-Control', 'private, no-store');
+    return body;
+  }
+
   @Put('chef-missions/:id/shopping-list')
   @ApiTags(TAGS.missions)
   @ApiOperation({
