@@ -629,8 +629,11 @@ export class UsersController {
     description:
       'Newest first, one page at a time: `?page=2&limit=50`. ' +
       `Pages hold ${DEFAULT_PAGE_SIZE} clients unless \`limit\` says otherwise, ` +
-      `${MAX_PAGE_SIZE} at most. \`?status=vip\` keeps only one CRM status. ` +
-      '`meta` says how many there are in total and whether another page follows.',
+      `${MAX_PAGE_SIZE} at most. \`?activity=dormant\` keeps the clients to win back, ` +
+      '`?search=` looks in names and emails. Each row says how many sessions the client ' +
+      'had and when the latest was. `meta` says how many match and whether another page ' +
+      'follows; `counts` says how many each `activity` would find. `?status=` (CRM status ' +
+      'typed by hand) still works but the console no longer shows it.',
   })
   @ApiOkResponse({
     type: PaginatedAdminClientsDto,
