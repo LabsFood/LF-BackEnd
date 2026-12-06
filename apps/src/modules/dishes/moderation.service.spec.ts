@@ -77,6 +77,140 @@ describe('ModerationService (§4)', () => {
       expect(data.map((item) => item.id)).toEqual(['back', 'old', 'new']);
       expect(data[2].flags).toEqual(['custom-allergen', 'edited-after-review']);
     });
+
+    it('lists menus too without `review` (03/12), unless only dishes are asked for', async () => {
+      const h = harness();
+      await service(h).list({});
+      expect(h.meal.findMany).toHaveBeenCalledTimes(1);
+      expect(h.menu.findMany).toHaveBeenCalledTimes(1);
+
+      await service(h).list({ type: 'dish' });
+      expect(h.menu.findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('searches the content and the batch cooker, whatever the case and accents', async () => {
+      const h = harness();
+      h.meal.findMany.mockResolvedValue([
+        dishRow({
+          id: 'veloute',
+          name: 'Velouté de potimarron',
+          updatedAt: new Date('2026-09-20'),
+          chefProfile: { id: 'chef-1', displayName: 'Marie' },
+        }),
+        dishRow({
+          id: 'mafe',
+          name: 'Mafé',
+          updatedAt: new Date('2026-09-10'),
+          chefProfile: { id: 'chef-2', displayName: 'Shaïna' },
+        }),
+      ]);
+      const found = async (search: string) => {
+        const { data, meta } = await service(h).list({ type: 'dish', search });
+        expect(meta.total).toBe(data.length);
+        return data.map((item) => item.id);
+      };
+
+      expect(await found('VELOUTE')).toEqual(['veloute']);
+      expect(await found('shaina')).toEqual(['mafe']);
+      expect(await found('  ')).toHaveLength(2);
+      expect(await found('introuvable')).toEqual([]);
+    });
+  });
+
+  describe('several at once (03/12)', () => {
+    const item = (id: string, kind: 'dish' | 'menu' = 'dish') => ({ id, kind });
+    /** The id a mocked Prisma call asks for. */
+    const idOf = (args: unknown) => (args as { where: { id: string } }).where.id;
+
+    it('reviews each item once, and says which were refused', async () => {
+      const h = harness();
+      h.meal.updateMany.mockImplementation(async (args) => ({
+        count: idOf(args) === 'gone' ? 0 : 1,
+      }));
+
+      const outcome = await service(h).reviewMany('admin-1', {
+        items: [item('dish-1'), item('gone'), item('dish-1')],
+      });
+
+      expect(outcome.done).toEqual([item('dish-1')]);
+      expect(outcome.refused).toEqual([
+        expect.objectContaining({ ...item('gone'), code: 'NOT_FOUND' }),
+      ]);
+      expect(h.meal.updateMany).toHaveBeenCalledTimes(2);
+    });
+
+    it('takes them down and sends each batch cooker one email naming all theirs', async () => {
+      const h = harness();
+      const by = (id: string, chef: string) => ({
+        ...published({ id, name: id }),
+        chefProfile: { id: chef, user: { email: `${chef}@exemple.fr`, fullName: chef } },
+      });
+      const rows: Record<string, unknown> = {
+        a: by('a', 'marie'),
+        b: by('b', 'marie'),
+        c: by('c', 'shaina'),
+        draft: by('draft', 'marie'),
+      };
+      h.meal.findFirst.mockImplementation(async (args) => rows[idOf(args)] ?? null);
+      h.meal.updateMany.mockImplementation(async (args) => ({
+        count: idOf(args) === 'draft' ? 0 : 1,
+      }));
+      h.menu.findMany.mockResolvedValue([]);
+
+      const outcome = await service(h).suspendMany('admin-1', {
+        items: ['a', 'b', 'c', 'draft'].map((id) => item(id)),
+        reason: REASON,
+      });
+
+      expect(outcome.done.map(({ id }) => id)).toEqual(['a', 'b', 'c']);
+      expect(outcome.refused).toEqual([
+        expect.objectContaining({ id: 'draft', code: 'INVALID_TRANSITION' }),
+      ]);
+      const mails = h.mailer.contentsSuspended.mock.calls.map(([mail]) => [
+        mail.email,
+        mail.contents.map(({ title }: { title: string }) => title),
+      ]);
+      // Never an email about what stayed online.
+      expect(mails).toEqual([
+        ['marie@exemple.fr', ['a', 'b']],
+        ['shaina@exemple.fr', ['c']],
+      ]);
+    });
+
+    it('sends nothing when asked not to, and touches nothing without a reason', async () => {
+      const h = harness();
+      h.meal.findFirst.mockResolvedValue(published());
+      h.meal.updateMany.mockResolvedValue({ count: 1 });
+
+      await service(h).suspendMany('admin-1', {
+        items: [item('dish-1')],
+        reason: REASON,
+        notifyChef: false,
+      });
+      expect(h.mailer.contentsSuspended).not.toHaveBeenCalled();
+
+      h.meal.updateMany.mockClear();
+      const error = await service(h)
+        .suspendMany('admin-1', { items: [item('dish-1')], reason: 'Non.' })
+        .catch((e: unknown) => e);
+      expect(codeOf(error).code).toBe('REASON_REQUIRED');
+      expect(h.meal.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('goes on after an unexpected failure, without showing its details', async () => {
+      const h = harness();
+      h.meal.updateMany
+        .mockRejectedValueOnce(new Error('connection lost to db.internal'))
+        .mockResolvedValueOnce({ count: 1 });
+
+      const outcome = await service(h).reviewMany('admin-1', {
+        items: [item('broken'), item('dish-2')],
+      });
+
+      expect(outcome.done).toEqual([item('dish-2')]);
+      expect(outcome.refused[0]).toMatchObject({ id: 'broken', code: 'UNEXPECTED' });
+      expect(outcome.refused[0].message).not.toContain('db.internal');
+    });
   });
 
   it('marks content reviewed in one call, and records it', async () => {
@@ -140,11 +274,12 @@ describe('ModerationService (§4)', () => {
           moderationReasonCode: 'allergens-incomplete',
         }),
       });
-      expect(h.mailer.contentSuspended).toHaveBeenCalledWith(
+      expect(h.mailer.contentsSuspended).toHaveBeenCalledTimes(1);
+      expect(h.mailer.contentsSuspended).toHaveBeenCalledWith(
         expect.objectContaining({
           email: 'marie@exemple.fr',
           reason: REASON,
-          menus: ['Semaine provençale'],
+          contents: [expect.objectContaining({ menus: ['Semaine provençale'] })],
         }),
       );
       expect(h.audit.record).toHaveBeenCalledWith(
@@ -203,7 +338,7 @@ describe('ModerationService (§4)', () => {
         notifyChef: false,
       });
 
-      expect(h.mailer.contentSuspended).not.toHaveBeenCalled();
+      expect(h.mailer.contentsSuspended).not.toHaveBeenCalled();
     });
 
     it('refuses to suspend what is not published', async () => {

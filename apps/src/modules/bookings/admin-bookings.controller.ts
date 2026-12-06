@@ -5,10 +5,12 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseEnumPipe,
   ParseUUIDPipe,
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -18,9 +20,12 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiParam,
+  ApiProduces,
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
+import type { FastifyReply } from 'fastify';
 
 import { AdminGuard } from '../../auth/admin.guard';
 import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
@@ -29,12 +34,16 @@ import { ApiAdminAuthResponses } from '../../common/swagger/auth-responses';
 import { ApiGeoResponses } from '../../common/swagger/geo-responses';
 import { TAGS } from '../../common/swagger/tags';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
+import { BookingDocumentsService } from './booking-documents.service';
+import { BookingIssuesService } from './booking-issues.service';
 import { BookingsService } from './bookings.service';
+import { BOOKING_DOCUMENT_KINDS, type BookingDocumentKind } from './bookings.views';
 import {
   AdminBookingsQueryDto,
   AdminUpdateBookingDto,
   NewBookingForClientDto,
 } from './dto/bookings.dto';
+import { ListIssuesQueryDto, ResolveIssueDto } from './dto/report-issue.dto';
 import {
   ADMIN_DETAIL_EXAMPLE,
   ADMIN_ITEM_EXAMPLE,
@@ -51,7 +60,120 @@ export class AdminBookingsController {
   constructor(
     private readonly bookings: BookingsService,
     private readonly shoppingLists: ShoppingListsService,
+    private readonly documents: BookingDocumentsService,
+    private readonly issues: BookingIssuesService,
   ) {}
+
+  @Get('issues')
+  @ApiOperation({
+    summary: 'List the prestations a batch cooker reported',
+    description:
+      'The reports sent from « Signaler un problème » (client absent, access ' +
+      'impossible, client cancelled on the spot, already done…). Open ones by default, ' +
+      'newest first; `state=resolved` or `all` for the history. `counts.open` feeds the ' +
+      '« Signalées » filter.',
+  })
+  @ApiOkResponse({
+    description: 'The reports, each with its prestation, client and batch cooker.',
+    example: {
+      data: [
+        {
+          id: '0d4c3b2a-1f2e-4d5c-8b7a-6f5e4d3c2b1a',
+          reason: 'client_absent',
+          reasonLabel: 'Client absent',
+          details: 'Personne à l’adresse à 14 h, téléphone sur répondeur.',
+          createdAt: '2026-12-06T13:20:00.000Z',
+          resolution: null,
+          resolvedAt: null,
+          booking: {
+            id: '7b9a1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d',
+            reference: 'LF-2026-0025',
+            startsAt: '2026-12-06T13:00:00.000Z',
+            endsAt: '2026-12-06T16:00:00.000Z',
+            status: 'confirmed',
+            client: {
+              id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+              fullName: 'Camille Martin',
+            },
+            chef: {
+              id: 'f1e2d3c4-b5a6-4978-8695-a4b3c2d1e0f9',
+              displayName: 'Inès',
+              userId: 'c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f',
+            },
+          },
+        },
+      ],
+      counts: { open: 1 },
+    },
+  })
+  @ApiAdminAuthResponses()
+  listIssues(@Query() query: ListIssuesQueryDto) {
+    return this.issues.listForAdmin(query);
+  }
+
+  @Post('issues/:issueId/resolve')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Settle a report',
+    description:
+      '`completed` marks the prestation done (« Passer en réalisée »), `cancelled` ' +
+      'cancels it, both through the same change as `PATCH /admin/bookings/:id` so the ' +
+      'client and the batch cooker are told; `dismissed` closes the report and leaves ' +
+      'the prestation as it is. If the status change is refused, the report stays open.',
+  })
+  @ApiParam({ name: 'issueId', format: 'uuid' })
+  @ApiOkResponse({
+    description: 'The report, settled.',
+    example: {
+      id: '0d4c3b2a-1f2e-4d5c-8b7a-6f5e4d3c2b1a',
+      resolution: 'completed',
+      resolvedAt: '2026-12-06T14:02:00.000Z',
+    },
+  })
+  @ApiNotFoundResponse({ description: '`ISSUE_NOT_FOUND`.' })
+  @ApiConflictResponse({
+    description:
+      '`ISSUE_RESOLVED` (already settled), or the status change the prestation refuses.',
+  })
+  @ApiAdminAuthResponses()
+  resolveIssue(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('issueId', ParseUUIDPipe) issueId: string,
+    @Body() payload: ResolveIssueDto,
+  ) {
+    return this.issues.resolve(user.userId, issueId, payload.resolution);
+  }
+
+  @Get(':id/documents/:kind')
+  @ApiOperation({
+    summary: 'Download a document of a booking’s contract',
+    description:
+      'The documents of the booking’s `documents`, as the client gets them: `cgv`, ' +
+      '`withdrawal-form`, `debours-mandate` (marked « Mandat révoqué » once the ' +
+      'groceries are cancelled), `groceries-statement`.',
+  })
+  @ApiBookingId()
+  @ApiParam({ name: 'kind', enum: BOOKING_DOCUMENT_KINDS })
+  @ApiProduces('application/pdf')
+  @ApiOkResponse({ description: 'The PDF, as an attachment.' })
+  @ApiNotFoundResponse({
+    description:
+      '`BOOKING_NOT_FOUND` or `DOCUMENT_NOT_FOUND` (not one of its documents).',
+  })
+  @ApiAdminAuthResponses()
+  async document(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('kind', new ParseEnumPipe(BOOKING_DOCUMENT_KINDS))
+    kind: BookingDocumentKind,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const { filename, bytes } = await this.documents.fileForAdmin(id, kind);
+    reply
+      .header('Content-Type', 'application/pdf')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('Cache-Control', 'private, no-store');
+    return bytes;
+  }
 
   @Get()
   @ApiOperation({

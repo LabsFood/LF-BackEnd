@@ -28,7 +28,13 @@ import { CurrentClerkUser } from '../../auth/current-clerk-user.decorator';
 import { ApiAdminAuthResponses } from '../../common/swagger/auth-responses';
 import { TAGS } from '../../common/swagger/tags';
 import { UsersService } from '../users/users.service';
-import { ContentQueryDto, ModerationDto, ReviewDto } from './dto/moderation.dto';
+import {
+  ContentQueryDto,
+  ModerationBatchDto,
+  ModerationDto,
+  ReviewBatchDto,
+  ReviewDto,
+} from './dto/moderation.dto';
 import { ModerationService } from './moderation.service';
 import { DISH_EXAMPLE, DISH_ID, MENU_EXAMPLE, MENU_ID } from './swagger-examples';
 
@@ -98,6 +104,23 @@ const REASON_REQUIRED = {
   },
 };
 
+const BATCH_DESCRIPTION =
+  'Up to 100 items, one after the other: a refused one never undoes the others. ' +
+  '`refused` says why for each: `NOT_FOUND`, `INVALID_TRANSITION`, or `UNEXPECTED` ' +
+  '(try that one again).';
+
+const BATCH_EXAMPLE = {
+  done: [{ id: DISH_ID, kind: 'dish' }],
+  refused: [
+    {
+      id: MENU_ID,
+      kind: 'menu',
+      code: 'INVALID_TRANSITION',
+      message: 'Only published content can be taken down.',
+    },
+  ],
+};
+
 const MODERATION_DESCRIPTION =
   '`{ "status": "suspended", "reason": "…", "reasonCode": "allergens-incomplete" }` ' +
   'takes it off the public site at once, emails the batch cooker (unless ' +
@@ -128,7 +151,7 @@ export class AdminModerationController {
   @Get('dishes')
   @ApiTags(TAGS.adminContent)
   @ApiOperation({
-    summary: 'Review queue, and batch cookers’ dishes',
+    summary: 'Review queue, and batch cookers’ dishes and menus',
     description:
       'With `?review=pending`: the review queue, dishes and menus that are public and ' +
       'that nobody has looked at since they were published, edited on allergens, ' +
@@ -137,8 +160,8 @@ export class AdminModerationController {
       '`flags` point at what deserves a look: `custom-allergen`, `custom-diet`, ' +
       '`no-allergens-declared`, `edited-after-review`, `republished-after-suspension`, ' +
       '`source-changed`.\n\n' +
-      'Without `review`: batch cookers’ dishes, most recently changed first. Filter ' +
-      'with `chefId` and `type`.\n\n' +
+      'Without `review`: all their dishes and menus, most recently changed first. Filter ' +
+      'with `chefId`, `type` and `search`.\n\n' +
       'A light row: `imageUrl`, `allergens`, `allergensNone` and `prepTime` (`null` ' +
       'on a menu, whose dishes declare them). Recipe and steps: ' +
       '`GET /admin/chefs/{id}/dishes`.',
@@ -147,6 +170,40 @@ export class AdminModerationController {
   @ApiAdminAuthResponses()
   list(@Query() query: ContentQueryDto) {
     return this.moderation.list(query);
+  }
+
+  @Post('content/review-batch')
+  @ApiTags(TAGS.adminContent)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Mark several dishes and menus reviewed',
+    description: BATCH_DESCRIPTION,
+  })
+  @ApiOkResponse({ description: 'What became of each item.', example: BATCH_EXAMPLE })
+  @ApiAdminAuthResponses()
+  async reviewMany(@Body() payload: ReviewBatchDto, @CurrentClerkUser() user: ClerkUser) {
+    return this.moderation.reviewMany(await this.adminId(user), payload);
+  }
+
+  @Post('content/suspend-batch')
+  @ApiTags(TAGS.adminContent)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Take several dishes and menus down',
+    description:
+      'For one reason, read as written by every batch cooker concerned. Each gets one ' +
+      'email naming all theirs (unless `notifyChef: false`). To lift a suspension: one ' +
+      'at a time.\n\n' +
+      BATCH_DESCRIPTION,
+  })
+  @ApiOkResponse({ description: 'What became of each item.', example: BATCH_EXAMPLE })
+  @ApiUnprocessableEntityResponse(REASON_REQUIRED)
+  @ApiAdminAuthResponses()
+  async suspendMany(
+    @Body() payload: ModerationBatchDto,
+    @CurrentClerkUser() user: ClerkUser,
+  ) {
+    return this.moderation.suspendMany(await this.adminId(user), payload);
   }
 
   @Get('dishes/custom-values')

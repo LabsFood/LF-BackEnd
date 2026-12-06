@@ -308,10 +308,12 @@ export class CatalogService {
         // booking_meals.meal_id is ON DELETE RESTRICT, so meals already served
         // in a booking cannot be removed without losing booking history.
         if (error.code === 'P2003') {
-          throw new ConflictException(
-            'Meal is referenced by existing bookings and cannot be deleted. ' +
+          throw new ConflictException({
+            code: 'MEAL_BOOKED',
+            message:
+              'Meal is referenced by existing bookings and cannot be deleted. ' +
               'Set its status to `archived` instead.',
-          );
+          });
         }
       }
       throw error;

@@ -15,6 +15,7 @@ import { stackOf } from '../../common/logging/app-logger';
 import { GroceryRun, Prisma, UserRole } from '../../generated/prisma/client';
 import { BrevoService } from '../../integrations/brevo.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { BookingAlertsService } from '../bookings/booking-alerts.service';
 import { BookingDocumentsService } from '../bookings/booking-documents.service';
 import { assertOwnSiteUrl } from '../payments/own-site-url';
 import { KycStorageService } from '../chef-onboarding/services/kyc-storage.service';
@@ -165,6 +166,7 @@ export class GroceriesService {
     private readonly brevo: BrevoService,
     private readonly audit: AuditService,
     private readonly config: ConfigService,
+    private readonly alerts: BookingAlertsService,
   ) {
     this.siteUrl = config
       .get<string>('chefOnboarding.publicSiteUrl', 'https://labsfood.fr')
@@ -928,9 +930,24 @@ export class GroceriesService {
         data: { forfaitWaivedCents: waived },
       }),
     ]);
-    await this.tell(booking.chefProfile.userId, 'groceries.cancelled', booking.id);
+    // Bell, email and a line in their thread: the bell alone was missed (MajorD 06/12).
+    await this.alerts
+      .alert('chef', 'groceries.cancelled', booking.id, { by })
+      .catch((error: unknown) =>
+        this.logger.error(
+          { event: 'groceries.cancel_alert_failed', bookingId: booking.id },
+          stackOf(error),
+        ),
+      );
     if (by !== 'client')
-      await this.tell(booking.clientId, 'groceries.cancelled', booking.id);
+      await this.alerts
+        .alert('client', 'groceries.cancelled', booking.id, { by })
+        .catch((error: unknown) =>
+          this.logger.error(
+            { event: 'groceries.cancel_alert_failed', bookingId: booking.id },
+            stackOf(error),
+          ),
+        );
     await this.audit.record({
       actorType: by === 'system' ? 'system' : by,
       actorUserId: by === 'client' ? booking.clientId : null,

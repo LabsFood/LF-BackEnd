@@ -33,6 +33,8 @@ export type ChefOnboardingEmail =
   // an admin took one of the chef's dishes or menus down.
   | 'sourceChanged'
   | 'contentSuspended'
+  // Several of one chef's dishes and menus, taken down at once.
+  | 'contentsSuspended'
   // Recettes §5.5: a common-list change cleared the verification of a chef's
   // dishes (§7.3); a chef's recipes moved to the new form (§9).
   | 'recipeAllergensChanged'
@@ -68,6 +70,9 @@ export type ChefOnboardingEmail =
   // Recettes lot 6, art. 8: the message before the groceries (the one double-channel
   // signal of the module), its delivery confirmed by the Brevo webhook.
   | 'groceriesNotice'
+  // Bell + e-mail for the events nobody must miss: groceries cancelled, booking
+  // cancelled or withdrawn, a dish replaced (MajorD 06/12).
+  | 'criticalAlert'
   // Budget IA: AI spending crossed its alert threshold or its cap.
   | 'aiBudgetAlert'
   // Avis clients: the invitation and last-day reminder to review, a report to the

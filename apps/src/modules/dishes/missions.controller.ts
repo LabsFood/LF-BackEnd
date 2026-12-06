@@ -381,15 +381,13 @@ export class MissionsController {
   @Put('chef-missions/:id/dishes/:dishId/eat-before')
   @ApiTags(TAGS.missions)
   @ApiOperation({
-    summary: 'Set the « à manger avant » date of a dish of a prestation',
+    summary: 'Set the « à manger avant » date of a dish (no longer possible)',
+    deprecated: true,
     description:
-      'Recettes lot 3 (LF-0270). The platform proposes the prestation day plus the ' +
-      'fridge days of the recipe pinned for it; set your own date, or `null` to go ' +
-      'back to the proposed one. Open until 24 hours after the prestation ends ' +
-      '(`409 EAT_BEFORE_CLOSED` after). Every change is kept: who, when, which value. ' +
-      'Past the fridge alert threshold (4 days by default) the date shows ' +
-      '`fridgeAlert: true`, never a refusal. `422 VALIDATION_FAILED` for a day before ' +
-      'the prestation or more than 366 days after.',
+      'Since 06/12 the date is always the prestation day plus the fridge days of the ' +
+      'recipe pinned for it, and nobody sets it by hand: this route always answers ' +
+      '`403 EAT_BEFORE_COMPUTED` (404 for a prestation or a dish that is not yours). ' +
+      'Change the fridge days in the recipe instead. A date set before 06/12 is ignored.',
   })
   @ApiMissionIdParam()
   @ApiParam({
@@ -397,21 +395,18 @@ export class MissionsController {
     description: 'A dish of the prestation.',
     example: DISH_ID,
   })
-  @ApiOkResponse({
-    description: 'The dish on the conservation sheet.',
-    example: CONSERVATION_DISH_EXAMPLE,
+  @ApiForbiddenResponse({
+    description: '`EAT_BEFORE_COMPUTED`, always; or not a batch cooker.',
   })
-  @ApiConflictResponse({ description: '`EAT_BEFORE_CLOSED`.' })
-  @ApiForbiddenResponse(CHEF_ONLY)
   @ApiNotFoundResponse(NOT_FOUND)
   @ApiClerkAuthResponses()
   setEatBefore(
     @CurrentClerkUser() user: ClerkUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Param('dishId', ParseUUIDPipe) dishId: string,
-    @Body() payload: PutEatBeforeDto,
+    @Body() _payload: PutEatBeforeDto,
   ) {
-    return this.missions.setEatBefore(user.userId, id, dishId, payload);
+    return this.missions.setEatBefore(user.userId, id, dishId);
   }
 
   @Get('chef-missions/:id/conservation')
@@ -503,6 +498,39 @@ export class MissionsController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.missions.shoppingList(user.userId, id);
+  }
+
+  @Get('chef-missions/:id/shopping-list.pdf')
+  @ApiTags(TAGS.missions)
+  @ApiOperation({
+    summary: 'Download the shopping list of a prestation',
+    description:
+      'MajorD 06/12, in place of the text export: the list each side reads ' +
+      '(`GET …/shopping-list`) as a PDF to print and tick in store. One block per ' +
+      'aisle in store order, a box per line with what is left to buy, the client’s ' +
+      'remark and the batch cooker’s answer under it; what the client already has and ' +
+      'what the batch cooker brings set apart; the Budget Courses when the batch cooker ' +
+      'shops. Same access as the list.',
+  })
+  @ApiMissionIdParam()
+  @ApiProduces('application/pdf')
+  @ApiOkResponse({
+    description: 'The PDF, as an attachment.',
+    content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } } },
+  })
+  @ApiNotFoundResponse(NOT_FOUND)
+  @ApiClerkAuthResponses()
+  async shoppingListPdf(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ) {
+    const { filename, body } = await this.missions.shoppingListPdf(user.userId, id);
+    reply
+      .header('Content-Type', 'application/pdf')
+      .header('Content-Disposition', `attachment; filename="${filename}"`)
+      .header('Cache-Control', 'private, no-store');
+    return body;
   }
 
   @Put('chef-missions/:id/shopping-list')
@@ -836,7 +864,7 @@ export class MissionsController {
   @ApiOperation({
     summary: 'See the countries I have tasted',
     description:
-      'Every country one of my delivered prestations served a dish from, for the ' +
+      'Every country one of my `delivered` or `completed` prestations served a dish from, for the ' +
       'world map: `iso3166Numeric` is the key the map uses, `code` the ISO letters. ' +
       'Cancelled or upcoming prestations colour nothing. `total` is the number of ' +
       'countries on the map.',

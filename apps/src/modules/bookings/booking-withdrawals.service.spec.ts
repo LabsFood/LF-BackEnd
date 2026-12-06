@@ -1,7 +1,7 @@
 import { AuditService } from '../../common/audit/audit.service';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { BookingAlertsService } from './booking-alerts.service';
 import { UsersService } from '../users/users.service';
 import { BookingWithdrawalsService } from './booking-withdrawals.service';
 import { BookingsMailer } from './bookings.mailer';
@@ -32,7 +32,7 @@ describe('BookingWithdrawalsService', () => {
   };
   let mailer: { withdrawalAck: jest.Mock; withdrawalAdmin: jest.Mock };
   let audit: { record: jest.Mock };
-  let notifications: { notify: jest.Mock };
+  let alerts: { alert: jest.Mock };
   let bookings: { detailFor: jest.Mock };
   let service: BookingWithdrawalsService;
 
@@ -62,7 +62,7 @@ describe('BookingWithdrawalsService', () => {
       withdrawalAdmin: jest.fn().mockResolvedValue({ sent: true }),
     };
     audit = { record: jest.fn() };
-    notifications = { notify: jest.fn().mockResolvedValue({}) };
+    alerts = { alert: jest.fn().mockResolvedValue(undefined) };
     bookings = { detailFor: jest.fn().mockResolvedValue({ id: 'booking-1' }) };
     service = new BookingWithdrawalsService(
       prisma as unknown as PrismaService,
@@ -72,7 +72,7 @@ describe('BookingWithdrawalsService', () => {
       bookings as unknown as BookingsService,
       mailer as unknown as BookingsMailer,
       audit as unknown as AuditService,
-      notifications as unknown as NotificationsService,
+      alerts as unknown as BookingAlertsService,
     );
   });
   afterEach(() => jest.useRealTimers());
@@ -133,10 +133,7 @@ describe('BookingWithdrawalsService', () => {
         deadline: new Date('2026-12-15T09:00:00.000Z'),
       }),
     );
-    expect(notifications.notify).toHaveBeenCalledWith('chef-user', 'booking.withdrawn', {
-      type: 'booking',
-      id: 'booking-1',
-    });
+    expect(alerts.alert).toHaveBeenCalledWith('chef', 'booking.withdrawn', 'booking-1');
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actorType: 'client',
@@ -181,7 +178,7 @@ describe('BookingWithdrawalsService', () => {
 
   it('never lets a failed heads-up undo the withdrawal', async () => {
     mailer.withdrawalAdmin.mockRejectedValue(new Error('Brevo down'));
-    notifications.notify.mockRejectedValue(new Error('DB hiccup'));
+    alerts.alert.mockRejectedValue(new Error('DB hiccup'));
 
     await expect(service.withdraw('clerk_1', 'booking-1')).resolves.toEqual({
       id: 'booking-1',

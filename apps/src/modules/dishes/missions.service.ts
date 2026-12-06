@@ -23,29 +23,22 @@ import {
   CLIENT_ALLERGY_SELECT,
   menuRefusal,
 } from '../allergies/domain/allergies.rules';
-import {
-  eatBeforeOpen,
-  eatBeforeRefusal,
-  eatBeforeView,
-} from '../bookings/domain/eat-before.rules';
+import { eatBeforeView } from '../bookings/domain/eat-before.rules';
 import { frozenSince, isMenuFrozen } from '../bookings/domain/menu-freeze.rules';
 import { parisToday } from '../../common/paris-time';
 import { fridgeAlertDaysInForce } from '../platform-settings/fridge-alert';
-import { reheatModesInForce } from '../platform-settings/recipe-lists';
+import { aislesInForce, reheatModesInForce } from '../platform-settings/recipe-lists';
 import {
   menuFrozen,
   shoppingByClient,
   shoppingListFrozen,
-  validationFailed,
 } from './domain/content.errors';
 import { COUNTRIES_TOTAL, country } from './domain/countries';
 import { fold, Line, readSteps, roundLines, scale } from './domain/recipes.rules';
-import {
-  PutDishNotesDto,
-  PutEatBeforeDto,
-  ValidateGroceriesDto,
-} from './dto/mission.dto';
+import { PutDishNotesDto, ValidateGroceriesDto } from './dto/mission.dto';
 import { conservationFilename, renderConservationPdf } from './conservation-document';
+import { displayQuantity } from './domain/units.rules';
+import { renderShoppingListPdf, shoppingListFilename } from './shopping-list-document';
 import { reheatingText, storageText } from './recipe-document';
 
 type Role = 'chef' | 'admin' | 'client';
@@ -240,61 +233,20 @@ export class MissionsService {
   }
 
   /**
-   * Recettes lot 3 (LF-0270): the batch cooker sets the « à manger avant » date of a
-   * dish, or goes back to the platform's (`null`), until 24 hours after the
-   * prestation ends. Each change is kept: who, when, which value.
+   * Since 06/12 (MajorD) the « à manger avant » date is computed from the recipe's
+   * fridge days and nobody sets it by hand: refused for the batch cooker of the
+   * prestation, 404 for anyone else, as before.
    */
-  async setEatBefore(
-    clerkUserId: string,
-    bookingId: string,
-    dishId: string,
-    dto: PutEatBeforeDto,
-  ) {
-    const { user, booking } = await this.asChef(clerkUserId, bookingId);
+  async setEatBefore(clerkUserId: string, bookingId: string, dishId: string) {
+    const { booking } = await this.asChef(clerkUserId, bookingId);
     if (!booking.bookingMeals.some((bm) => bm.mealId === dishId)) {
       throw new NotFoundException('This dish is not part of this prestation.');
     }
-    if (!eatBeforeOpen(booking.endsAt)) {
-      throw new ConflictException({
-        code: 'EAT_BEFORE_CLOSED',
-        message: 'Dates are set until 24 hours after the prestation ends.',
-      });
-    }
-    const value = dto.date === null ? null : new Date(`${dto.date}T00:00:00.000Z`);
-    if (value && Number.isNaN(value.getTime())) {
-      throw validationFailed('This is not a calendar day.', { field: 'date' });
-    }
-    const refusal = value && eatBeforeRefusal(booking.startsAt, value);
-    if (refusal) throw validationFailed(refusal, { field: 'date' });
-
-    const now = new Date();
-    await this.prisma.$transaction([
-      this.prisma.bookingMeal.update({
-        where: { bookingId_mealId: { bookingId, mealId: dishId } },
-        data: {
-          eatBefore: value,
-          eatBeforeSetAt: value ? now : null,
-          eatBeforeSetByUserId: value ? user.id : null,
-        },
-      }),
-      this.prisma.bookingMealDateChange.create({
-        data: {
-          bookingId,
-          mealId: dishId,
-          value,
-          changedByUserId: user.id,
-          changedAt: now,
-        },
-      }),
-    ]);
-    this.logger.log({
-      event: 'mission.eat_before_set',
-      bookingId,
-      dishId,
-      reset: !value,
+    throw new ForbiddenException({
+      code: 'EAT_BEFORE_COMPUTED',
+      message:
+        'The date is computed from the recipe: change its fridge days in the recipe instead.',
     });
-    const sheet = await this.conservation(clerkUserId, bookingId);
-    return sheet.dishes.find((dish) => dish.mealId === dishId)!;
   }
 
   /**
@@ -337,15 +289,7 @@ export class MissionsService {
             storage: row?.storageNote ?? null,
             reheating: row?.reheatingNote ?? null,
           },
-          eatBefore: eatBeforeView(
-            booking.startsAt,
-            storage,
-            {
-              eatBefore: row?.eatBefore ?? null,
-              eatBeforeSetAt: row?.eatBeforeSetAt ?? null,
-            },
-            alertDays,
-          ),
+          eatBefore: eatBeforeView(booking.startsAt, storage, alertDays),
         };
       })
       .sort(
@@ -456,6 +400,115 @@ export class MissionsService {
       })),
     });
     return { filename: conservationFilename(sessionYmd), body };
+  }
+
+  /**
+   * The Liste de Courses as a PDF (MajorD 06/12): the list each side reads in its
+   * space (`shoppingList`), laid out to print and tick in store, with the Budget
+   * Courses when the batch cooker shops.
+   */
+  async shoppingListPdf(clerkUserId: string, bookingId: string) {
+    const [list, aisles, run, booking] = await Promise.all([
+      this.shoppingList(clerkUserId, bookingId),
+      aislesInForce(this.prisma),
+      this.prisma.groceryRun.findUnique({
+        where: { bookingId },
+        select: { budgetCents: true, status: true },
+      }),
+      this.prisma.booking.findUnique({
+        where: { id: bookingId },
+        select: { reference: true, startsAt: true },
+      }),
+    ]);
+    const reference = booking?.reference ?? bookingId;
+    const longDay = (date: Date, withTime: boolean) =>
+      new Intl.DateTimeFormat('fr-FR', {
+        timeZone: 'Europe/Paris',
+        weekday: withTime ? 'long' : undefined,
+        day: 'numeric',
+        month: 'long',
+        ...(withTime && { year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+      }).format(date);
+    const labelOf = (code: string) =>
+      aisles.find((aisle) => aisle.code === code)?.label ??
+      (code === 'autre' ? 'Autre' : code);
+    const quantity = (qty: number | null | undefined, unit: string) =>
+      displayQuantity(unit === 'to_taste' ? null : (qty ?? null), unit);
+
+    type PdfLine = {
+      name: string;
+      qty: number;
+      unit: string;
+      optional?: boolean;
+      providedByChef?: boolean;
+      alreadyHave?: boolean;
+      haveQty?: number | null;
+      toBuyQty?: number;
+      comment?: string | null;
+      chefReply?: { reply: string } | null;
+    };
+    const alreadyHave: string[] = [];
+    const providedByChef: string[] = (
+      'providedByChef' in list && Array.isArray(list.providedByChef)
+        ? (list.providedByChef as PdfLine[])
+        : []
+    ).map((line) => `${line.name} — ${quantity(line.qty, line.unit)}`);
+    const groups = (list.groups as { aisle: string; lines: PdfLine[] }[])
+      .map((group) => ({
+        label: labelOf(group.aisle),
+        lines: group.lines
+          .filter((line) => {
+            const text = `${line.name} — ${quantity(line.qty, line.unit)}`;
+            if (line.providedByChef) {
+              providedByChef.push(text);
+              return false;
+            }
+            if (line.alreadyHave) {
+              alreadyHave.push(text);
+              return false;
+            }
+            return true;
+          })
+          .map((line) => ({
+            name: line.name,
+            quantity: quantity(
+              line.haveQty ? (line.toBuyQty ?? line.qty) : line.qty,
+              line.unit,
+            ),
+            optional: line.optional,
+            have: line.haveQty
+              ? `${quantity(line.haveQty, line.unit)} déjà chez le client`
+              : null,
+            comment: line.comment ?? null,
+            reply: line.chefReply?.reply ?? null,
+          })),
+      }))
+      .filter((group) => group.lines.length > 0);
+
+    const version = list.finalSentAt
+      ? `Version finale du ${longDay(list.finalSentAt, false)}`
+      : list.version > 0 && list.sentAt
+        ? `Version ${list.version} envoyée le ${longDay(list.sentAt, false)}`
+        : 'Liste en préparation';
+    const budget =
+      run && !list.shoppingByClient && run.status !== 'cancelled'
+        ? `${(run.budgetCents / 100).toLocaleString('fr-FR', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })} € maximum, tickets de caisse refacturés au centime près`
+        : null;
+
+    const body = await renderShoppingListPdf({
+      reference,
+      day: booking ? longDay(booking.startsAt, true) : '',
+      persons: list.persons,
+      version,
+      budget,
+      aisles: groups,
+      alreadyHave,
+      providedByChef,
+    });
+    return { filename: shoppingListFilename(reference), body };
   }
 
   /**
@@ -821,7 +874,11 @@ export class MissionsService {
     const user = await this.users.findByClerkId(clerkUserId);
     if (!user) return { total: COUNTRIES_TOTAL, explored: [] };
     const bookings = await this.prisma.booking.findMany({
-      where: { clientId: user.id, status: BookingStatus.completed },
+      // Once cooked, the dishes are in the client's fridge: closing the booking is paperwork.
+      where: {
+        clientId: user.id,
+        status: { in: [BookingStatus.delivered, BookingStatus.completed] },
+      },
       orderBy: { startsAt: 'asc' },
       select: {
         startsAt: true,

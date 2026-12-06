@@ -20,6 +20,7 @@ import {
   DOCUMENT_LABEL,
   DossierStatus,
   EXPIRING_DOCUMENT_TYPES,
+  expiryOf,
   fromWire,
   requiredDocuments,
   SYSTEM_DOCUMENT_TYPES,
@@ -124,7 +125,9 @@ export class ChefDocumentsService {
         message: `expiresOn is required for "${toWire(type)}".`,
       });
     }
-    if (body.expiresOn && new Date(body.expiresOn) <= new Date()) {
+    // A date sent for a document that does not lapse (SAP, HACCP) is ignored.
+    const expiresOn = EXPIRING_DOCUMENT_TYPES.has(type) ? body.expiresOn : undefined;
+    if (expiresOn && new Date(expiresOn) <= new Date()) {
       throw new UnprocessableEntityException({
         code: 'VALIDATION_FAILED',
         message: 'expiresOn must be in the future.',
@@ -156,7 +159,7 @@ export class ChefDocumentsService {
         fileName: body.fileName ?? 'document',
         mimeType: stat.mimeType,
         sizeBytes: stat.sizeBytes,
-        expiresOn: body.expiresOn ? new Date(body.expiresOn) : null,
+        expiresOn: expiresOn ? new Date(expiresOn) : null,
       },
     });
 
@@ -315,7 +318,7 @@ export class ChefDocumentsService {
         fileName: row?.fileName ?? null,
         sizeBytes: row?.sizeBytes ?? null,
         submittedAt: row?.submittedAt ?? null,
-        expiresOn: row?.expiresOn ?? null,
+        expiresOn: row ? expiryOf(req.type, row.expiresOn) : null,
         reason: row?.reason ?? null,
         reasonCode: row?.reasonCode ?? null,
       };
@@ -335,7 +338,7 @@ export class ChefDocumentsService {
         fileName: row.fileName,
         sizeBytes: row.sizeBytes,
         submittedAt: row.submittedAt,
-        expiresOn: row.expiresOn,
+        expiresOn: expiryOf(type, row.expiresOn),
         reason: row.reason,
         reasonCode: row.reasonCode,
       });
@@ -378,7 +381,7 @@ export class ChefDocumentsService {
       fileName: document.fileName,
       sizeBytes: document.sizeBytes,
       submittedAt: document.submittedAt,
-      expiresOn: document.expiresOn,
+      expiresOn: expiryOf(document.type, document.expiresOn),
       version: document.version,
       reason: document.reason,
       reasonCode: document.reasonCode,

@@ -186,6 +186,7 @@ export const envValidationSchema = Joi.object({
   BREVO_TPL_CHEF_SUSPENDED: Joi.number().optional(),
   BREVO_TPL_SOURCE_CHANGED: Joi.number().optional(),
   BREVO_TPL_CONTENT_SUSPENDED: Joi.number().optional(),
+  BREVO_TPL_CONTENTS_SUSPENDED: Joi.number().optional(),
   BREVO_TPL_RECIPE_ALLERGENS_CHANGED: Joi.number().optional(),
   BREVO_TPL_RECIPES_MIGRATED: Joi.number().optional(),
   BREVO_TPL_GROCERIES_NOTICE: Joi.number().optional(),

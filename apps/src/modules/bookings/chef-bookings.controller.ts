@@ -35,6 +35,7 @@ import {
   PhotoUploadDto,
   photoStepsHelp,
 } from '../dishes/dto/photo.dto';
+import { BookingIssuesService } from './booking-issues.service';
 import { BookingPhotosService } from './booking-photos.service';
 import { BookingRequestsService } from './booking-requests.service';
 import { BookingReschedulesService } from './booking-reschedules.service';
@@ -49,6 +50,7 @@ import {
   RescheduleAnswerDto,
   RescheduleDto,
 } from './dto/bookings.dto';
+import { ISSUE_REASONS, ReportIssueDto } from './dto/report-issue.dto';
 import {
   ApiBookingId,
   BOOKING_DETAIL_EXAMPLE,
@@ -90,6 +92,7 @@ export class ChefBookingsController {
     private readonly photos: BookingPhotosService,
     private readonly reschedules: BookingReschedulesService,
     private readonly requests: BookingRequestsService,
+    private readonly issues: BookingIssuesService,
   ) {}
 
   @Get()
@@ -225,21 +228,16 @@ export class ChefBookingsController {
   @Post(':id/meals/replace')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Replace a dish that clashes with the client’s allergies',
+    deprecated: true,
+    summary: 'Closed: the client replaces a dish that clashes with their allergies',
     description:
-      'After an allergy the client declared once the menu was validated, ' +
-      '`allergyConflicts` lists the dishes to replace. Any status before delivery, a ' +
-      'frozen menu included; only a dish in conflict, and only for a safe one.',
+      'Since 06/12/2026 the batch cooker no longer changes the client’s menu: the ' +
+      'client chooses the replacing dish (`POST /me/bookings/{id}/meals/replace`) and ' +
+      'the batch cooker is alerted (bell, email, line in the thread). Always answers ' +
+      '403 `CLIENT_CHOOSES_DISH`; suggest a dish in the conversation instead.',
   })
   @ApiBookingId()
-  @ApiOkResponse({ description: 'The prestation.', example: BOOKING_DETAIL_EXAMPLE })
-  @ApiNotFoundResponse({ description: NO_CHEF })
-  @ApiConflictResponse({ description: '`BOOKING_LOCKED`: the prestation is over.' })
-  @ApiUnprocessableEntityResponse({
-    description:
-      '`VALIDATION_FAILED` (the dish is not in conflict, or already on the menu), ' +
-      '`MEAL_UNAVAILABLE`, `ALLERGENS_UNVERIFIED` or `ALLERGEN_CONFLICT` for the new dish.',
-  })
+  @ApiForbiddenResponse({ description: '`CLIENT_CHOOSES_DISH`: always.' })
   @ApiClerkAuthResponses()
   replaceMeal(
     @CurrentClerkUser() user: ClerkUser,
@@ -247,6 +245,45 @@ export class ChefBookingsController {
     @Body() body: ReplaceMealDto,
   ) {
     return this.bookings.replaceConflictingMeal('chef', user.userId, id, body);
+  }
+
+  @Post(':id/report-issue')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Report a problem with a prestation to Lab’s Food',
+    description:
+      'Once its date has passed the steps of a prestation close ' +
+      '(`SESSION_DATE_PASSED`): the batch cooker says what happened instead, and the ' +
+      'team settles it. One of ' +
+      ISSUE_REASONS.map((reason) => `\`${reason}\``).join(', ') +
+      ', with their own words (required for `other`). The report lands in the batch ' +
+      'cooker’s thread with Lab’s Food, which alerts the team, and in the audit log. ' +
+      'It is also kept for the console (« Signalées »), and the booking detail shows ' +
+      'it as `issue` until the team settles it.',
+  })
+  @ApiBookingId()
+  @ApiOkResponse({
+    description: 'Sent to Lab’s Food.',
+    example: {
+      id: '0d4c3b2a-1f2e-4d5c-8b7a-6f5e4d3c2b1a',
+      reportedAt: '2026-12-06T18:42:00.000Z',
+    },
+  })
+  @ApiNotFoundResponse({
+    description: '`BOOKING_NOT_FOUND`: no such prestation among mine.',
+  })
+  @ApiConflictResponse({
+    description:
+      '`BOOKING_LOCKED`: the prestation is cancelled. `ISSUE_ALREADY_OPEN`: a report ' +
+      'on it is still waiting for Lab’s Food.',
+  })
+  @ApiClerkAuthResponses()
+  reportIssue(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: ReportIssueDto,
+  ) {
+    return this.issues.report(user.userId, id, body);
   }
 
   @Post(':id/reschedule')

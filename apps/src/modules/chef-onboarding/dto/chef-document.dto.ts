@@ -71,9 +71,9 @@ export class ConfirmUploadDto {
     example: '2028-03-14',
     description:
       'The day the document stops being valid, as printed on it. Required for ' +
-      '`identity`, `residence-permit`, `renewal-receipt`, `sap-declaration`, `rc-pro`, ' +
-      '`haccp` and `vigilance`; must be in the future. Reminders go out 60, 30 and 7 ' +
-      'days before.',
+      '`identity`, `residence-permit`, `renewal-receipt`, `rc-pro` and `vigilance`; ' +
+      'must be in the future. Reminders go out 60, 30 and 7 days before. Ignored for ' +
+      'the others: `sap-declaration` and `haccp` do not expire.',
   })
   @IsOptional()
   @IsDateString()

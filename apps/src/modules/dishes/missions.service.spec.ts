@@ -398,41 +398,49 @@ describe('MissionsService (FLOW-02 §7, §8)', () => {
       });
     });
 
-    it('records the chef’s date and who set it, and alerts past 4 days', async () => {
-      const m = missions('chef', cooked());
-      withStorage(m);
-      m.prisma.booking.findUnique.mockResolvedValueOnce(cooked()).mockResolvedValueOnce(
+    it('ignores a date the chef set before 06/12: the recipe decides', async () => {
+      const m = missions(
+        'client',
         cooked({
           bookingMeals: [
             {
               ...cooked().bookingMeals[0],
               eatBefore: new Date('2026-11-26T00:00:00.000Z'),
-              eatBeforeSetAt: new Date(),
+              eatBeforeSetAt: new Date('2026-11-20T11:30:00.000Z'),
             },
           ],
         }),
       );
+      withStorage(m);
 
-      const dish = await m.service.setEatBefore('clerk', 'b1', 'dish-1', {
-        date: '2026-11-26',
+      const sheet = await m.service.conservation('clerk', 'b1');
+
+      expect(sheet.dishes[0].eatBefore).toMatchObject({
+        date: '2026-11-23',
+        setByChef: false,
+        setAt: null,
+        fridgeDays: 3,
       });
+    });
 
-      expect(m.prisma.bookingMeal.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            eatBefore: new Date('2026-11-26T00:00:00.000Z'),
-            eatBeforeSetByUserId: 'chef-user',
-          }),
-        }),
+    it('refuses any date set by hand (06/12)', async () => {
+      const m = missions('chef', cooked());
+
+      await expect(m.service.setEatBefore('clerk', 'b1', 'dish-1')).rejects.toMatchObject(
+        {
+          response: { code: 'EAT_BEFORE_COMPUTED' },
+        },
       );
-      expect(m.prisma.bookingMealDateChange.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ mealId: 'dish-1', changedByUserId: 'chef-user' }),
-      });
-      expect(dish.eatBefore).toMatchObject({
-        setByChef: true,
-        fridgeDays: 6,
-        fridgeAlert: true,
-      });
+      expect(m.prisma.bookingMeal.update).not.toHaveBeenCalled();
+      expect(m.prisma.bookingMealDateChange.create).not.toHaveBeenCalled();
+    });
+
+    it('still answers 404 for a dish that is not part of the prestation', async () => {
+      const m = missions('chef', cooked());
+
+      await expect(m.service.setEatBefore('clerk', 'b1', 'other-dish')).rejects.toThrow(
+        'This dish is not part of this prestation.',
+      );
     });
 
     it('names who set a date for an admin, and only the role for the chef', async () => {
@@ -467,24 +475,6 @@ describe('MissionsService (FLOW-02 §7, §8)', () => {
       chef.prisma.user.findMany.mockResolvedValue([chefAccount]);
       const forChef = await chef.service.conservation('clerk', 'b1');
       expect(forChef.history?.[0].changedBy).toEqual({ role: 'chef' });
-    });
-
-    it('refuses a day before the prestation', async () => {
-      const m = missions('chef', cooked());
-
-      await expect(
-        m.service.setEatBefore('clerk', 'b1', 'dish-1', { date: '2026-11-19' }),
-      ).rejects.toMatchObject({ response: { code: 'VALIDATION_FAILED', field: 'date' } });
-      expect(m.prisma.bookingMeal.update).not.toHaveBeenCalled();
-    });
-
-    it('closes 24 hours after the prestation ends', async () => {
-      jest.setSystemTime(new Date('2026-11-21T11:00:00.000Z'));
-      const m = missions('chef', cooked());
-
-      await expect(
-        m.service.setEatBefore('clerk', 'b1', 'dish-1', { date: '2026-11-22' }),
-      ).rejects.toMatchObject({ response: { code: 'EAT_BEFORE_CLOSED' } });
     });
   });
 
@@ -950,7 +940,10 @@ describe('MissionsService (FLOW-02 §7, §8)', () => {
 
     expect(prisma.booking.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { clientId: 'client-1', status: BookingStatus.completed },
+        where: {
+          clientId: 'client-1',
+          status: { in: [BookingStatus.delivered, BookingStatus.completed] },
+        },
       }),
     );
     expect(map).toEqual({

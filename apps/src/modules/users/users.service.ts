@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  BookingStatus,
   ChefApplicationStatus,
   ClientProfile,
   Prisma,
@@ -50,7 +51,11 @@ import { homeCityPage, type PageZone } from '../dishes/domain/city-pages.rules';
 import { parisToday } from '../../common/paris-time';
 import { clientOnboarding } from './domain/client-onboarding.rules';
 import { chefOnboarding } from './domain/chef-onboarding-steps.rules';
-import { ListAdminClientsQueryDto } from './dto/admin-client.dto';
+import {
+  type ClientActivity,
+  DORMANT_AFTER_DAYS,
+  ListAdminClientsQueryDto,
+} from './dto/admin-client.dto';
 import type { AppUserRole } from './dto/admin-user.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
@@ -105,7 +110,28 @@ const LIST_OMIT = { allergies: true, customAllergies: true } as const;
 export type AdminClientListItem = {
   user: User;
   clientProfile: Omit<ClientProfile, keyof typeof LIST_OMIT> | null;
+  activity: { sessionsCount: number; lastSessionAt: Date | null };
 };
+
+/** Clients per `activity` filter, for the same search. */
+export type ClientCounts = {
+  all: number;
+  booked: number;
+  never: number;
+  dormant: number;
+};
+
+/** A booking that counts as a session: paid, not cancelled nor in dispute. */
+const SESSION_STATUSES: BookingStatus[] = [
+  BookingStatus.confirmed,
+  BookingStatus.shopping,
+  BookingStatus.cooking,
+  BookingStatus.delivered,
+  BookingStatus.completed,
+];
+const IS_SESSION = {
+  status: { in: SESSION_STATUSES },
+} satisfies Prisma.BookingWhereInput;
 
 /** Row of `GET /admin/users`: an account, with the id of its client or chef profile. */
 export type AdminUserListItem = Pick<
@@ -1143,30 +1169,78 @@ export class UsersService {
    *
    * `id` breaks ties on `createdAt`: without it Postgres may order rows sharing a
    * timestamp differently per query, so a row could appear on two pages or on none.
+   *
+   * Each row carries its `activity`, computed from the bookings (05/12/2026): the
+   * console showed CRM statuses typed by hand that nobody kept up to date. `counts`
+   * gives the console its tabs for the whole base, not just the page it holds.
    */
   async listClients(
     query: ListAdminClientsQueryDto = {},
-  ): Promise<Paginated<AdminClientListItem>> {
+  ): Promise<Paginated<AdminClientListItem> & { counts: ClientCounts }> {
     const bounds = resolvePageBounds(query);
-    const where = {
+    const search = query.search?.trim();
+    const base: Prisma.UserWhereInput = {
       role: UserRole.client,
-      clientProfile: query.status ? { status: query.status } : undefined,
+      ...(search
+        ? {
+            OR: [
+              { fullName: { contains: search, mode: 'insensitive' } },
+              { email: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+    const cutoff = new Date(Date.now() - DORMANT_AFTER_DAYS * 24 * 60 * 60 * 1000);
+    const activityWhere: Record<ClientActivity, Prisma.UserWhereInput> = {
+      booked: { bookingsAsClient: { some: IS_SESSION } },
+      never: { bookingsAsClient: { none: IS_SESSION } },
+      dormant: {
+        AND: [
+          { bookingsAsClient: { some: IS_SESSION } },
+          { bookingsAsClient: { none: { ...IS_SESSION, startsAt: { gte: cutoff } } } },
+        ],
+      },
+    };
+    const where: Prisma.UserWhereInput = {
+      ...base,
+      ...(query.status ? { clientProfile: { status: query.status } } : {}),
+      ...(query.activity ? { AND: [activityWhere[query.activity]] } : {}),
     };
 
-    const [rows, total] = await this.prisma.$transaction([
+    const [rows, total, all, booked, dormant] = await this.prisma.$transaction([
       this.prisma.user.findMany({
         where,
-        include: { clientProfile: { omit: LIST_OMIT } },
+        include: {
+          clientProfile: { omit: LIST_OMIT },
+          _count: { select: { bookingsAsClient: { where: IS_SESSION } } },
+          bookingsAsClient: {
+            where: IS_SESSION,
+            orderBy: { startsAt: 'desc' },
+            take: 1,
+            select: { startsAt: true },
+          },
+        },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: bounds.skip,
         take: bounds.take,
       }),
       this.prisma.user.count({ where }),
+      this.prisma.user.count({ where: base }),
+      this.prisma.user.count({ where: { AND: [base, activityWhere.booked] } }),
+      this.prisma.user.count({ where: { AND: [base, activityWhere.dormant] } }),
     ]);
 
     return {
-      data: rows.map(({ clientProfile, ...user }) => ({ user, clientProfile })),
+      data: rows.map(({ clientProfile, _count, bookingsAsClient, ...user }) => ({
+        user,
+        clientProfile,
+        activity: {
+          sessionsCount: _count.bookingsAsClient,
+          lastSessionAt: bookingsAsClient[0]?.startsAt ?? null,
+        },
+      })),
       meta: buildPaginationMeta(bounds, total),
+      counts: { all, booked, never: all - booked, dormant },
     };
   }
 
@@ -1212,13 +1286,34 @@ export class UsersService {
     };
   }
 
+  /** One client, with the same `activity` as in the list. */
   async getClientById(id: string) {
     const client = await this.prisma.clientProfile.findUnique({
       where: { id },
-      include: { user: true },
+      include: {
+        user: {
+          include: {
+            _count: { select: { bookingsAsClient: { where: IS_SESSION } } },
+            bookingsAsClient: {
+              where: IS_SESSION,
+              orderBy: { startsAt: 'desc' },
+              take: 1,
+              select: { startsAt: true },
+            },
+          },
+        },
+      },
     });
     if (!client) throw clientNotFound();
-    return client;
+    const { _count, bookingsAsClient, ...user } = client.user;
+    return {
+      ...client,
+      user,
+      activity: {
+        sessionsCount: _count.bookingsAsClient,
+        lastSessionAt: bookingsAsClient[0]?.startsAt ?? null,
+      },
+    };
   }
 
   /**

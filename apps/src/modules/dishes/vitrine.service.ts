@@ -28,6 +28,7 @@ import {
   coveredDiets,
   coversArea,
   coversCommune,
+  foldText,
   InterventionZone,
   parisDay,
   parisMidnight,
@@ -393,21 +394,6 @@ export class VitrineService {
       legalIdentity: legal ? publicChefLegalIdentity(legal) : null,
       slotsLeft: slotsLeft.get(chef.id) ?? null,
       bio: chef.bio,
-      zones: zonesOf(chef)
-        .map((zone) => ({
-          regionCode: zone.regionCode,
-          regionLabel: zone.regionLabel ?? null,
-          scope: zone.scope,
-          cities: (zone.cities ?? [])
-            .map((city) => ({ name: city.name, insee: city.insee }))
-            .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', 'fr')),
-        }))
-        .sort((a, b) =>
-          (a.regionLabel ?? a.regionCode).localeCompare(
-            b.regionLabel ?? b.regionCode,
-            'fr',
-          ),
-        ),
       ...extras.price(chef.id),
       // The amounts the client reads before booking, signed in or not. The
       // formule alone comes first (MajorD, 02/12): the shopping fee is an option
@@ -548,6 +534,8 @@ export class VitrineService {
           city: chef.city,
           serviceRadiusKm: chef.serviceRadiusKm,
           regionCode: zonesOf(chef)[0]?.regionCode ?? null,
+          // Every zone, so a card can name them all (03/12): `regionCode` is the first one only.
+          zones: publicZones(chef),
           badges: (Object.entries(BADGE) as [ChefDocumentType, string][])
             .filter(([type]) => valid.has(latest.get(`${chef.id}:${type}`)!))
             .map(([, badge]) => badge),
@@ -611,15 +599,20 @@ function zonesOf(chef: Pick<ChefProfile, 'interventionZones'>): StoredZone[] {
     : [];
 }
 
-/** Lower case, no accents, single spaces: how the storefront search compares texts. */
-function foldText(text: string): string {
-  return text
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+/** A chef's zones as the public reads them, regions and towns in alphabetical order. */
+const publicZones = (chef: Pick<ChefProfile, 'interventionZones'>) =>
+  zonesOf(chef)
+    .map((zone) => ({
+      regionCode: zone.regionCode,
+      regionLabel: zone.regionLabel ?? null,
+      scope: zone.scope,
+      cities: (zone.cities ?? [])
+        .map((city) => ({ name: city.name, insee: city.insee }))
+        .sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', 'fr')),
+    }))
+    .sort((a, b) =>
+      (a.regionLabel ?? a.regionCode).localeCompare(b.regionLabel ?? b.regionCode, 'fr'),
+    );
 
 /** The region and the towns of each zone, as the search reads them. */
 function zoneTexts(zones: StoredZone[]): string[] {

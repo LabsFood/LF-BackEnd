@@ -39,6 +39,14 @@ const CHEF_CARD = {
   city: 'Nice',
   serviceRadiusKm: 30,
   regionCode: '93',
+  zones: [
+    {
+      regionCode: '93',
+      regionLabel: "Provence-Alpes-Côte d'Azur",
+      scope: 'cities',
+      cities: [{ name: 'Nice', insee: '06088' }],
+    },
+  ],
   badges: ['haccp', 'insured'],
   sessionsDone: 30,
   newcomer: false,
@@ -242,14 +250,6 @@ export class PublicVitrineController {
     example: {
       ...CHEF_CARD,
       bio: 'Cuisinière depuis douze ans, surtout méditerranéen.',
-      zones: [
-        {
-          regionCode: '93',
-          regionLabel: "Provence-Alpes-Côte d'Azur",
-          scope: 'cities',
-          cities: [{ name: 'Nice', insee: '06088' }],
-        },
-      ],
       slotsLeft: 2,
       sessionFromCents: 15000,
       afterTaxCreditCents: 7500,

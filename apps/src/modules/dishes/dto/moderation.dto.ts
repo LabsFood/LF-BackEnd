@@ -1,11 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
   IsBoolean,
   IsIn,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
+  ValidateNested,
 } from 'class-validator';
 
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
@@ -16,7 +21,7 @@ export class ContentQueryDto extends PaginationQueryDto {
     enum: ['pending'],
     description:
       '`pending`: the review queue, dishes **and** menus that were published and ' +
-      'that nobody has looked at since. Without it: batch cookers’ dishes only.',
+      'that nobody has looked at since. Without it: everything batch cookers wrote.',
     example: 'pending',
   })
   @IsOptional()
@@ -35,6 +40,18 @@ export class ContentQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsUUID('4')
   chefId?: string;
+
+  @ApiPropertyOptional({
+    maxLength: 80,
+    description:
+      'Only content whose name, or whose batch cooker’s name, contains this. Case and ' +
+      'accents are ignored.',
+    example: 'velouté',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  search?: string;
 }
 
 export class ReviewDto {
@@ -95,6 +112,57 @@ export class ModerationDto {
     default: true,
     description: 'Email the batch cooker about the suspension.',
     example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  notifyChef?: boolean;
+}
+
+/** How many dishes and menus one group action takes. */
+export const MODERATION_BATCH_MAX = 100;
+
+export class ContentRefDto {
+  @ApiProperty({ format: 'uuid', description: 'The dish or the menu.' })
+  @IsUUID()
+  id!: string;
+
+  @ApiProperty({ enum: ['dish', 'menu'], example: 'dish' })
+  @IsIn(['dish', 'menu'])
+  kind!: 'dish' | 'menu';
+}
+
+export class ReviewBatchDto {
+  @ApiProperty({ type: [ContentRefDto], minItems: 1, maxItems: MODERATION_BATCH_MAX })
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(MODERATION_BATCH_MAX)
+  @ValidateNested({ each: true })
+  @Type(() => ContentRefDto)
+  items!: ContentRefDto[];
+}
+
+export class ModerationBatchDto extends ReviewBatchDto {
+  @ApiProperty({
+    minLength: REASON_LENGTH.min,
+    maxLength: REASON_LENGTH.max,
+    description:
+      'Why, as for one dish: every batch cooker concerned reads it exactly as written, ' +
+      'so it must hold for all of them.',
+    example:
+      'Les allergènes déclarés ne correspondent pas aux ingrédients de la recette.',
+  })
+  // No length limit here: the service answers REASON_REQUIRED, as for one dish.
+  @IsString()
+  reason!: string;
+
+  @ApiPropertyOptional({ enum: MODERATION_REASON_CODES, default: 'other' })
+  @IsOptional()
+  @IsIn(MODERATION_REASON_CODES)
+  reasonCode?: string;
+
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Email the batch cookers: one email each, however many items.',
   })
   @IsOptional()
   @IsBoolean()

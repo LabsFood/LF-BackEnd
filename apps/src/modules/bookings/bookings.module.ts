@@ -1,12 +1,15 @@
 import { Module } from '@nestjs/common';
 
 import { CalendarModule } from '../calendar/calendar.module';
+import { MessagingModule } from '../messaging/messaging.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { ShoppingListsModule } from '../shopping-lists/shopping-lists.module';
 import { UsersModule } from '../users/users.module';
 import { AdminBookingsController } from './admin-bookings.controller';
+import { BookingAlertsService } from './booking-alerts.service';
 import { BookingDocumentsService } from './booking-documents.service';
+import { BookingIssuesService } from './booking-issues.service';
 import { BookingPhotosService } from './booking-photos.service';
 import { BookingRequestsService } from './booking-requests.service';
 import { BookingReschedulesService } from './booking-reschedules.service';
@@ -26,6 +29,7 @@ import { MeBookingsController } from './me-bookings.controller';
     CalendarModule,
     NotificationsModule,
     PaymentsModule,
+    MessagingModule,
   ],
   controllers: [MeBookingsController, ChefBookingsController, AdminBookingsController],
   providers: [
@@ -36,8 +40,11 @@ import { MeBookingsController } from './me-bookings.controller';
     BookingWithdrawalsService,
     BookingRequestsService,
     BookingsMailer,
+    BookingAlertsService,
+    BookingIssuesService,
   ],
   // Recettes lot 6: the grocery flow keeps the SHA-256 of the mandate PDF as proof.
-  exports: [BookingDocumentsService, BookingRequestsService],
+  // The critical alerts (MajorD 06/12): the grocery flow sends them too.
+  exports: [BookingDocumentsService, BookingRequestsService, BookingAlertsService],
 })
 export class BookingsModule {}
