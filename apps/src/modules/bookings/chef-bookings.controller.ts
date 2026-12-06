@@ -257,17 +257,26 @@ export class ChefBookingsController {
       'team settles it. One of ' +
       ISSUE_REASONS.map((reason) => `\`${reason}\``).join(', ') +
       ', with their own words (required for `other`). The report lands in the batch ' +
-      'cooker’s thread with Lab’s Food, which alerts the team, and in the audit log.',
+      'cooker’s thread with Lab’s Food, which alerts the team, and in the audit log. ' +
+      'It is also kept for the console (« Signalées »), and the booking detail shows ' +
+      'it as `issue` until the team settles it.',
   })
   @ApiBookingId()
   @ApiOkResponse({
     description: 'Sent to Lab’s Food.',
-    example: { reportedAt: '2026-12-06T18:42:00.000Z' },
+    example: {
+      id: '0d4c3b2a-1f2e-4d5c-8b7a-6f5e4d3c2b1a',
+      reportedAt: '2026-12-06T18:42:00.000Z',
+    },
   })
   @ApiNotFoundResponse({
     description: '`BOOKING_NOT_FOUND`: no such prestation among mine.',
   })
-  @ApiConflictResponse({ description: '`BOOKING_LOCKED`: the prestation is cancelled.' })
+  @ApiConflictResponse({
+    description:
+      '`BOOKING_LOCKED`: the prestation is cancelled. `ISSUE_ALREADY_OPEN`: a report ' +
+      'on it is still waiting for Lab’s Food.',
+  })
   @ApiClerkAuthResponses()
   reportIssue(
     @CurrentClerkUser() user: ClerkUser,

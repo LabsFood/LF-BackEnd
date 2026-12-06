@@ -16,6 +16,7 @@ import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.
 import { bookingEarnings } from './domain/earnings';
 import { menuFreeze } from './domain/menu-freeze.rules';
 import { withdrawalFor, type WithdrawableBooking } from './domain/withdrawal.rules';
+import { ISSUE_REASON_LABELS, type IssueReason } from './dto/report-issue.dto';
 
 /**
  * How a booking is shown, per audience. One query per list: everything a row
@@ -110,6 +111,18 @@ export const BOOKING_DETAIL_INCLUDE = {
   photos: { orderBy: { takenAt: 'asc' } },
   // A new time waiting for an answer: one at most.
   reschedules: { where: { status: 'pending' }, take: 1, select: RESCHEDULE_VIEW },
+  // « Signaler un problème » (MajorD 06/12): the last report, open or settled.
+  issues: {
+    orderBy: { createdAt: 'desc' },
+    take: 1,
+    select: {
+      id: true,
+      reason: true,
+      createdAt: true,
+      resolution: true,
+      resolvedAt: true,
+    },
+  },
   // CGV art. 3.2: the client reads who they contract with.
   chefProfile: {
     select: {
@@ -276,6 +289,11 @@ export function toBookingDetail(
         ...(booking.quote?.diet ?? []),
       ]),
     }),
+    /**
+     * The batch cooker's last report (« Signaler un problème »), null when none: the
+     * card « Signalement envoyé » while `resolvedAt` is null, a new report allowed after.
+     */
+    ...(audience !== 'client' && { issue: issueView(booking.issues?.[0]) }),
     // A client paying in CESU first adds the batch cooker on their issuer's portal.
     ...(audience === 'client' && { chefCesu: toChefCesuInfo(booking.chefProfile) }),
     // Recettes lot 4 (LF-0296): when each in-app reminder of the shopping list went out.
@@ -320,6 +338,18 @@ export function toBookingDetail(
       /** The contract documents, at `GET /me/bookings/{id}/documents/{kind}`. */
       documents: bookingDocuments(booking),
     }),
+  };
+}
+
+function issueView(issue: DetailRow['issues'][number] | undefined) {
+  if (!issue) return null;
+  return {
+    id: issue.id,
+    reason: issue.reason,
+    reasonLabel: ISSUE_REASON_LABELS[issue.reason as IssueReason] ?? issue.reason,
+    reportedAt: issue.createdAt,
+    resolution: issue.resolution,
+    resolvedAt: issue.resolvedAt,
   };
 }
 

@@ -23,11 +23,7 @@ import {
   CLIENT_ALLERGY_SELECT,
   menuRefusal,
 } from '../allergies/domain/allergies.rules';
-import {
-  eatBeforeOpen,
-  eatBeforeRefusal,
-  eatBeforeView,
-} from '../bookings/domain/eat-before.rules';
+import { eatBeforeView } from '../bookings/domain/eat-before.rules';
 import { frozenSince, isMenuFrozen } from '../bookings/domain/menu-freeze.rules';
 import { parisToday } from '../../common/paris-time';
 import { fridgeAlertDaysInForce } from '../platform-settings/fridge-alert';
@@ -36,15 +32,10 @@ import {
   menuFrozen,
   shoppingByClient,
   shoppingListFrozen,
-  validationFailed,
 } from './domain/content.errors';
 import { COUNTRIES_TOTAL, country } from './domain/countries';
 import { fold, Line, readSteps, roundLines, scale } from './domain/recipes.rules';
-import {
-  PutDishNotesDto,
-  PutEatBeforeDto,
-  ValidateGroceriesDto,
-} from './dto/mission.dto';
+import { PutDishNotesDto, ValidateGroceriesDto } from './dto/mission.dto';
 import { conservationFilename, renderConservationPdf } from './conservation-document';
 import { displayQuantity } from './domain/units.rules';
 import { renderShoppingListPdf, shoppingListFilename } from './shopping-list-document';
@@ -242,61 +233,20 @@ export class MissionsService {
   }
 
   /**
-   * Recettes lot 3 (LF-0270): the batch cooker sets the « à manger avant » date of a
-   * dish, or goes back to the platform's (`null`), until 24 hours after the
-   * prestation ends. Each change is kept: who, when, which value.
+   * Since 06/12 (MajorD) the « à manger avant » date is computed from the recipe's
+   * fridge days and nobody sets it by hand: refused for the batch cooker of the
+   * prestation, 404 for anyone else, as before.
    */
-  async setEatBefore(
-    clerkUserId: string,
-    bookingId: string,
-    dishId: string,
-    dto: PutEatBeforeDto,
-  ) {
-    const { user, booking } = await this.asChef(clerkUserId, bookingId);
+  async setEatBefore(clerkUserId: string, bookingId: string, dishId: string) {
+    const { booking } = await this.asChef(clerkUserId, bookingId);
     if (!booking.bookingMeals.some((bm) => bm.mealId === dishId)) {
       throw new NotFoundException('This dish is not part of this prestation.');
     }
-    if (!eatBeforeOpen(booking.endsAt)) {
-      throw new ConflictException({
-        code: 'EAT_BEFORE_CLOSED',
-        message: 'Dates are set until 24 hours after the prestation ends.',
-      });
-    }
-    const value = dto.date === null ? null : new Date(`${dto.date}T00:00:00.000Z`);
-    if (value && Number.isNaN(value.getTime())) {
-      throw validationFailed('This is not a calendar day.', { field: 'date' });
-    }
-    const refusal = value && eatBeforeRefusal(booking.startsAt, value);
-    if (refusal) throw validationFailed(refusal, { field: 'date' });
-
-    const now = new Date();
-    await this.prisma.$transaction([
-      this.prisma.bookingMeal.update({
-        where: { bookingId_mealId: { bookingId, mealId: dishId } },
-        data: {
-          eatBefore: value,
-          eatBeforeSetAt: value ? now : null,
-          eatBeforeSetByUserId: value ? user.id : null,
-        },
-      }),
-      this.prisma.bookingMealDateChange.create({
-        data: {
-          bookingId,
-          mealId: dishId,
-          value,
-          changedByUserId: user.id,
-          changedAt: now,
-        },
-      }),
-    ]);
-    this.logger.log({
-      event: 'mission.eat_before_set',
-      bookingId,
-      dishId,
-      reset: !value,
+    throw new ForbiddenException({
+      code: 'EAT_BEFORE_COMPUTED',
+      message:
+        'The date is computed from the recipe: change its fridge days in the recipe instead.',
     });
-    const sheet = await this.conservation(clerkUserId, bookingId);
-    return sheet.dishes.find((dish) => dish.mealId === dishId)!;
   }
 
   /**
@@ -339,15 +289,7 @@ export class MissionsService {
             storage: row?.storageNote ?? null,
             reheating: row?.reheatingNote ?? null,
           },
-          eatBefore: eatBeforeView(
-            booking.startsAt,
-            storage,
-            {
-              eatBefore: row?.eatBefore ?? null,
-              eatBeforeSetAt: row?.eatBeforeSetAt ?? null,
-            },
-            alertDays,
-          ),
+          eatBefore: eatBeforeView(booking.startsAt, storage, alertDays),
         };
       })
       .sort(
