@@ -51,13 +51,29 @@ export const mandateActive = (mandate: { status: string } | null | undefined) =>
   mandate?.status === 'active';
 
 /**
- * CESU is paid to the platform's NAN, so it is offered only when that NAN is configured,
- * the batch cooker accepts the method, and the commission can still be collected.
+ * « Prix net » (26/11/2026): the SAS is the seller, so CESU and the immediate advance
+ * are paid to it and the commission is kept back from the batch cooker's payout. They
+ * are then the SAS's means of payment, offered with every batch cooker (MajorD,
+ * 06/12/2026): neither the batch cooker's opt-in nor a SEPA mandate matter. Only the
+ * former invoicing (`LEGACY_INVOICING_ENABLED`) debits the commission from the batch
+ * cooker and still needs them. Read from the environment at call time, like
+ * `cesuCollector`.
+ */
+export const sasCollects = (env: NodeJS.ProcessEnv = process.env) =>
+  env.LEGACY_INVOICING_ENABLED?.trim().toLowerCase() !== 'true';
+
+/**
+ * CESU is paid to the platform's NAN, so it is offered only when that NAN is configured.
+ * Under the former invoicing, the batch cooker must also accept the method and have an
+ * active mandate for the commission.
  */
 export const cesuAccepted = (
   sap: { acceptsCesu: boolean } | null | undefined,
   mandate: { status: string } | null | undefined,
-) => Boolean(sap?.acceptsCesu && cesuCollector() && mandateActive(mandate));
+) =>
+  Boolean(
+    cesuCollector() && (sasCollects() || (sap?.acceptsCesu && mandateActive(mandate))),
+  );
 
 /**
  * The SAS SAP declaration is configured: every immediate-advance request is made under
@@ -67,15 +83,17 @@ export const cesuAccepted = (
 export const sasSapSet = () => Boolean(sasIdentity().sapDeclarationNumber);
 
 /**
- * The immediate advance: URSSAF habilitation (flipped by an admin once the chef's
- * dossier, NOVA included, is checked), the SAS SAP declaration the request is made
- * under, and a mandate for the commission.
+ * The immediate advance: the SAS SAP declaration the request is made under. Under the
+ * former invoicing, also the batch cooker's URSSAF habilitation (flipped by an admin
+ * once the dossier, NOVA included, is checked) and a mandate for the commission.
  */
 export const advanceAccepted = (
   sap: { urssafTiersPrestationStatus: string } | null | undefined,
   mandate: { status: string } | null | undefined,
 ) =>
-  sap?.urssafTiersPrestationStatus === 'active' && sasSapSet() && mandateActive(mandate);
+  sasSapSet() &&
+  (sasCollects() ||
+    (sap?.urssafTiersPrestationStatus === 'active' && mandateActive(mandate)));
 
 export function toChefCesuInfo(chef: ChefCesuInfoRow): ChefCesuInfo {
   const acceptsCesu = cesuAccepted(chef.sapProfile, chef.sepaMandate);

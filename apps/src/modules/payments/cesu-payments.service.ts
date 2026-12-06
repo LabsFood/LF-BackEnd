@@ -129,14 +129,14 @@ export class CesuPaymentsService {
         'The chef is not verified by an admin, so this booking cannot be paid.',
       );
     }
-    // The commission on a CESU payment is debited from the chef afterwards, so no
-    // mandate means no CESU: the opt-in and the NAN alone are not enough.
+    // CESU is paid to the SAS's NAN (`cesuAccepted`); only the former invoicing, which
+    // debits the commission from the chef, also needs their opt-in and a mandate.
     if (!cesuAccepted(chef.sapProfile, chef.sepaMandate)) {
       throw new ConflictException({
         code: 'CESU_NOT_ACCEPTED',
         message:
-          'This chef does not accept prefinanced CESU (no opt-in, no CRCESU affiliation ' +
-          'number, or no active commission mandate).',
+          'Prefinanced CESU is not available for this booking (no CRCESU affiliation ' +
+          'number configured).',
       });
     }
     // §6 guard: an uncollectable commission stops the chef taking on new work.

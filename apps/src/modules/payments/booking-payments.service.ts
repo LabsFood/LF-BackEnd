@@ -17,7 +17,7 @@ import { TAX_CREDIT_BPS } from '../platform-settings/pricing.constants';
 import { UsersService } from '../users/users.service';
 import { CommissionDebitsService } from './commission-debits.service';
 import { cesuCollector } from './cesu-collector';
-import { advanceAccepted, cesuAccepted, sasSapSet } from './chef-cesu-info';
+import { advanceAccepted, cesuAccepted, sasCollects, sasSapSet } from './chef-cesu-info';
 import { commissionForPayment } from './commission-policy';
 import { commissionDueAutomatically } from './domain/urssaf-mode.rules';
 import { assertPayable, CONTRACT_SELECT, paymentPhase } from './payment-rules';
@@ -544,10 +544,12 @@ export class BookingPaymentsService {
         sapProfile: { select: { urssafTiersPrestationStatus: true } },
       },
     });
+    // « Prix net »: the request is made under the SAS, whatever the batch cooker's own
+    // habilitation (MajorD, 06/12/2026). Only the former invoicing still needs it.
     if (
       !chef ||
-      chef.sapProfile?.urssafTiersPrestationStatus !== 'active' ||
-      !sasSapSet()
+      !sasSapSet() ||
+      (!sasCollects() && chef.sapProfile?.urssafTiersPrestationStatus !== 'active')
     ) {
       throw new UnprocessableEntityException({
         code: 'URSSAF_NOT_ACCEPTED',
