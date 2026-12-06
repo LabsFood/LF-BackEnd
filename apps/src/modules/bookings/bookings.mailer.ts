@@ -83,8 +83,6 @@ export class BookingsMailer {
     priceCents: number;
     conditions: string | null;
     chefName: string;
-    /** The legal identity, one line per item (CGV art. 3.2). */
-    chefIdentity: string;
     withdrawalUntil: Date;
     earlyExecution: boolean;
     files: MailFile[];
@@ -105,7 +103,6 @@ export class BookingsMailer {
         ...priceVat(input.priceCents),
         conditions: input.conditions ?? '',
         chefName: input.chefName,
-        chefIdentity: input.chefIdentity,
         withdrawalUntil: DAY.format(input.withdrawalUntil),
         earlyExecution: input.earlyExecution,
         spaceUrl: this.spaceUrl('client', input.bookingId),

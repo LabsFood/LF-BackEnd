@@ -217,7 +217,8 @@ describe('BookingDocumentsService', () => {
         withdrawalUntil: new Date('2026-12-14T22:59:59.999Z'),
         earlyExecution: false,
       });
-      expect(sent.chefIdentity).toContain('SIREN 443061841');
+      // Lab’s Food sells: the batch cooker's legal identity is not in the email.
+      expect(sent).not.toHaveProperty('chefIdentity');
       expect(sent.files.map((f: { name: string }) => f.name)).toEqual([
         'CGV-LabsFood-v1.0.pdf',
         'formulaire-retractation-LF-2026-0042.pdf',

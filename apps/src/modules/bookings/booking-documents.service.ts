@@ -8,11 +8,7 @@ import { DAY_MS } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { coveredAmount } from '../payments/payment-settlement';
-import {
-  CHEF_LEGAL_SELECT,
-  legalIdentityLines,
-  publicChefLegalIdentity,
-} from '../users/chef-legal.views';
+import { CHEF_LEGAL_SELECT } from '../users/chef-legal.views';
 import { UsersService } from '../users/users.service';
 import { BookingWithdrawalsService } from './booking-withdrawals.service';
 import { BookingsMailer, type MailFile } from './bookings.mailer';
@@ -235,10 +231,6 @@ export class BookingDocumentsService {
         priceCents: booking.amountTtc ?? booking.priceCents,
         conditions: booking.quote?.offers[0]?.conditions ?? null,
         chefName: chefNameOf(booking),
-        chefIdentity: legalIdentityLines(
-          publicChefLegalIdentity(booking.chefProfile),
-          booking.chefProfile.displayName,
-        ).join('\n'),
         withdrawalUntil: withdrawalDeadline(booking.concludedAt!),
         earlyExecution: booking.earlyExecutionRequestedAt !== null,
         files,
