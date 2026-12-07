@@ -5,6 +5,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import type { UsersService } from '../users/users.service';
 import { BookingPaymentsService } from './booking-payments.service';
 import type { CommissionDebitsService } from './commission-debits.service';
+import type { PaymentsService } from './payments.service';
 import { settlePayment } from './payment-settlement';
 import { UrssafGateway } from './urssaf.gateway';
 
@@ -49,6 +50,7 @@ function setup(mode: 'disabled' | 'simulated' | 'manual', metadata: object = {})
   };
   const commissionDebits = { onCommissionDue: jest.fn() };
   const audit = { record: jest.fn() };
+  const payments = { closeOpenCardAttempts: jest.fn() };
   const users = {
     ensurePersistedFromClerk: jest.fn().mockResolvedValue({ id: 'admin' }),
   };
@@ -60,6 +62,7 @@ function setup(mode: 'disabled' | 'simulated' | 'manual', metadata: object = {})
     gateway,
     commissionDebits as unknown as CommissionDebitsService,
     audit as unknown as AuditService,
+    payments as unknown as PaymentsService,
   );
   return { service, prisma, commissionDebits, audit };
 }
