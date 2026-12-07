@@ -165,7 +165,7 @@ export const envValidationSchema = Joi.object({
 
   BREVO_API_KEY: Joi.string().allow('').optional(),
   BREVO_SENDER_EMAIL: Joi.string().email().default('noreply@labsfood.com'),
-  BREVO_SENDER_NAME: Joi.string().default('Lab’s Food'),
+  BREVO_SENDER_NAME: Joi.string().default('LAB’S FOOD'),
   /** Where the email layout's images live: batchcooking-web `public/email/` of this environment. */
   BREVO_ASSETS_URL: Joi.string()
     .uri({ scheme: ['https'] })

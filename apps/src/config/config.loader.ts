@@ -282,7 +282,7 @@ export const configLoader = (): AppConfig => ({
   brevo: {
     apiKey: process.env.BREVO_API_KEY,
     senderEmail: process.env.BREVO_SENDER_EMAIL ?? 'noreply@labsfood.com',
-    senderName: process.env.BREVO_SENDER_NAME ?? 'Lab’s Food',
+    senderName: process.env.BREVO_SENDER_NAME ?? 'LAB’S FOOD',
     assetsUrl: (process.env.BREVO_ASSETS_URL ?? 'https://www.labsfood.fr/email').replace(
       /\/$/,
       '',
