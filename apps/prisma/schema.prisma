@@ -1860,6 +1860,10 @@ model UrssafClientDossier {
   userId      String   @unique(map: "uq_urssaf_client_dossiers_user_id") @map("user_id") @db.Uuid
   storagePath String   @map("storage_path") @db.VarChar(512)
   ibanLast4   String   @map("iban_last4") @db.VarChar(4)
+  /// URSSAF's `idClient`, returned by method 010 (API modes). Kept when the dossier
+  /// is saved again: a later change of bank details is made with URSSAF directly.
+  urssafClientId String?   @unique(map: "uq_urssaf_client_dossiers_urssaf_client_id") @map("urssaf_client_id") @db.VarChar(64)
+  registeredAt   DateTime? @map("registered_at") @db.Timestamptz(6)
   filledAt    DateTime @default(now()) @map("filled_at") @db.Timestamptz(6)
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade, map: "fk_urssaf_client_dossiers_user_id")

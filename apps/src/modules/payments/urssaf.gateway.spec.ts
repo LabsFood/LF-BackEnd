@@ -29,6 +29,16 @@ describe('UrssafGateway', () => {
     expect(reference).toMatch(/^SIM-/);
   });
 
+  it.each(['sandbox', 'live'])(
+    'never invents a simulated reference in %s mode',
+    async (mode) => {
+      const api = gateway(mode);
+      expect(api.callsApi).toBe(true);
+      expect(api.adminAnswers).toBe(false);
+      await expect(api.submitPaymentRequest(REQUEST)).rejects.toThrow(/not wired/);
+    },
+  );
+
   it('lets no admin answer when disabled', () => {
     expect(gateway('disabled').adminAnswers).toBe(false);
   });

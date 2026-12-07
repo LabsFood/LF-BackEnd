@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 
 import type { UrssafGatewayMode } from '../../config/config.loader';
-import { adminMayAnswer } from './domain/urssaf-mode.rules';
+import { adminMayAnswer, callsUrssaf } from './domain/urssaf-mode.rules';
 
 export interface UrssafPaymentRequest {
   bookingId: string;
@@ -59,6 +59,11 @@ export class UrssafGateway {
     return this.mode === 'manual';
   }
 
+  /** Requests go to URSSAF's API, its bac-à-sable (`sandbox`) or its production (`live`). */
+  get callsApi(): boolean {
+    return callsUrssaf(this.mode);
+  }
+
   /** An admin records URSSAF's answers (simulated or manual). */
   get adminAnswers(): boolean {
     return adminMayAnswer(this.mode);
@@ -69,6 +74,11 @@ export class UrssafGateway {
     _request: UrssafPaymentRequest,
   ): Promise<UrssafTransmission> {
     if (this.manual) return { reference: null, transmittedAt: null };
+    // ponytail: the API modes arrive with the payment-request phase. Until then they
+    // fail loudly: a `SIM-` reference must never stand for a real request.
+    if (this.callsApi) {
+      throw new Error('The URSSAF API payment request is not wired yet.');
+    }
     return { reference: `SIM-${randomUUID()}`, transmittedAt: new Date() };
   }
 }

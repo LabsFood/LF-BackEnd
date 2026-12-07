@@ -39,7 +39,9 @@ import {
   ChefBankAccountController,
 } from './bank-accounts/chef-bank-accounts.controller';
 import { ChefBankAccountsService } from './bank-accounts/chef-bank-accounts.service';
+import { UrssafApiClient } from './urssaf-api.client';
 import { UrssafGateway } from './urssaf.gateway';
+import { UrssafRegistrationService } from './urssaf-registration.service';
 import {
   AdminUrssafDossiersController,
   UrssafDossiersController,
@@ -83,8 +85,10 @@ import { UrssafDossiersService } from './urssaf-dossiers.service';
   providers: [
     PaymentsService,
     BookingPaymentsService,
+    UrssafApiClient,
     UrssafGateway,
     UrssafDossiersService,
+    UrssafRegistrationService,
     ChefTransactionsService,
     CesuPaymentsService,
     CommissionDebitsService,

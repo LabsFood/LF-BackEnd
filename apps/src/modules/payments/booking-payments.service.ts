@@ -28,6 +28,7 @@ import {
   settlePayment,
 } from './payment-settlement';
 import { UrssafGateway } from './urssaf.gateway';
+import { UrssafRegistrationService } from './urssaf-registration.service';
 import { assertMethodCombinable } from './payment-mix';
 import { withheldCommission } from './payouts/net-price';
 import { sasIdentity } from './sas-identity';
@@ -132,6 +133,7 @@ export class BookingPaymentsService {
     private readonly urssaf: UrssafGateway,
     private readonly commissionDebits: CommissionDebitsService,
     private readonly audit: AuditService,
+    private readonly registration: UrssafRegistrationService,
   ) {}
 
   /**
@@ -176,9 +178,10 @@ export class BookingPaymentsService {
           clientId_chefProfileId: { clientId: client.id, chefProfileId: chef.id },
         },
       });
-      // Manual mode: the admin enrols the client with the dossier, so it comes first.
+      // The dossier comes first: the admin enrols the client with it (manual), or it
+      // is sent to URSSAF's method 010 (sandbox, live).
       const dossierMissing =
-        this.urssaf.manual &&
+        this.needsDossier &&
         link?.status !== 'active' &&
         !(await this.dossierFilled(client.id));
       const reasonCode: MethodReasonCode | null = cesuPending
@@ -568,7 +571,7 @@ export class BookingPaymentsService {
         message: 'A batch cooker cannot enrol with themselves.',
       });
     }
-    if (this.urssaf.manual && !(await this.dossierFilled(client.id))) {
+    if (this.needsDossier && !(await this.dossierFilled(client.id))) {
       throw new UnprocessableEntityException({
         code: 'URSSAF_DOSSIER_MISSING',
         message: URSSAF_REASON.URSSAF_DOSSIER_MISSING,
@@ -592,12 +595,34 @@ export class BookingPaymentsService {
               requestedAt: new Date(),
             },
           });
+    if (this.urssaf.callsApi && link.status === 'pending') {
+      await this.registerWithUrssaf(client.id);
+    }
     return this.linkView(
       await this.prisma.urssafLink.findUniqueOrThrow({
         where: { id: link.id },
         include: { chefProfile: { select: { id: true, displayName: true } } },
       }),
     );
+  }
+
+  /**
+   * Method 010 then 020 for a waiting link. URSSAF out of reach leaves the link
+   * waiting for the `urssaf-links-refresh` job; a refusal goes back to the client.
+   */
+  private async registerWithUrssaf(clientId: string): Promise<void> {
+    try {
+      const idClient = await this.registration.register(clientId);
+      await this.registration.refreshClient(clientId, idClient);
+    } catch (error) {
+      if (!(error instanceof ServiceUnavailableException)) throw error;
+      this.logger.warn({ event: 'urssaf.link_registration_deferred', userId: clientId });
+    }
+  }
+
+  /** The dossier is collected: entered by an admin (manual) or sent to URSSAF (API). */
+  private get needsDossier(): boolean {
+    return this.urssaf.manual || this.urssaf.callsApi;
   }
 
   /** `GET /admin/urssaf-links`: the enrolments, the ones waiting first. */

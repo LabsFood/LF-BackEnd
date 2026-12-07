@@ -1,3 +1,7 @@
+import {
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 
 import type { AuditService } from '../../common/audit/audit.service';
@@ -7,6 +11,7 @@ import { BookingPaymentsService } from './booking-payments.service';
 import type { CommissionDebitsService } from './commission-debits.service';
 import { settlePayment } from './payment-settlement';
 import { UrssafGateway } from './urssaf.gateway';
+import type { UrssafRegistrationService } from './urssaf-registration.service';
 
 jest.mock('./payment-settlement', () => ({
   ...jest.requireActual<object>('./payment-settlement'),
@@ -16,7 +21,10 @@ jest.mock('./payment-settlement', () => ({
 const PAYMENT_ID = 'p1';
 const UPDATED_AT = new Date('2026-11-16T10:00:00Z');
 
-function setup(mode: 'disabled' | 'simulated' | 'manual', metadata: object = {}) {
+function setup(
+  mode: 'disabled' | 'simulated' | 'manual' | 'sandbox' | 'live',
+  metadata: object = {},
+) {
   const payment = {
     id: PAYMENT_ID,
     bookingId: 'b1',
@@ -45,12 +53,28 @@ function setup(mode: 'disabled' | 'simulated' | 'manual', metadata: object = {})
       }),
     },
     urssafClientDossier: { count: jest.fn().mockResolvedValue(0) },
+    urssafLink: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      upsert: jest.fn().mockResolvedValue({ id: 'l1', status: 'pending' }),
+      findUniqueOrThrow: jest.fn().mockResolvedValue({
+        id: 'l1',
+        status: 'pending',
+        refusalReason: null,
+        requestedAt: new Date('2026-12-08T10:00:00Z'),
+        decidedAt: null,
+        chefProfile: { id: 'chef1', displayName: 'Chef' },
+      }),
+    },
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const commissionDebits = { onCommissionDue: jest.fn() };
   const audit = { record: jest.fn() };
   const users = {
     ensurePersistedFromClerk: jest.fn().mockResolvedValue({ id: 'admin' }),
+  };
+  const registration = {
+    register: jest.fn().mockResolvedValue('urssaf-c1'),
+    refreshClient: jest.fn().mockResolvedValue('pending'),
   };
   const gateway = new UrssafGateway({ get: () => mode } as unknown as ConfigService);
   const service = new BookingPaymentsService(
@@ -60,8 +84,9 @@ function setup(mode: 'disabled' | 'simulated' | 'manual', metadata: object = {})
     gateway,
     commissionDebits as unknown as CommissionDebitsService,
     audit as unknown as AuditService,
+    registration as unknown as UrssafRegistrationService,
   );
-  return { service, prisma, commissionDebits, audit };
+  return { service, prisma, commissionDebits, audit, registration };
 }
 
 describe('BookingPaymentsService — manual URSSAF route', () => {
@@ -198,6 +223,52 @@ describe('BookingPaymentsService — manual URSSAF route', () => {
       await expect(service.requestLink('clerk', 'chef1')).rejects.toMatchObject({
         response: { code: 'URSSAF_DOSSIER_MISSING' },
       });
+    });
+
+    it('waits for the URSSAF dossier with the API too', async () => {
+      const { service, registration } = setup('sandbox');
+      await expect(service.requestLink('clerk', 'chef1')).rejects.toMatchObject({
+        response: { code: 'URSSAF_DOSSIER_MISSING' },
+      });
+      expect(registration.register).not.toHaveBeenCalled();
+    });
+
+    it('registers the client with URSSAF, then reads whether the link opens', async () => {
+      const { service, prisma, registration } = setup('sandbox');
+      prisma.urssafClientDossier.count.mockResolvedValue(1);
+      const link = await service.requestLink('clerk', 'chef1');
+      expect(registration.register).toHaveBeenCalledWith('admin');
+      expect(registration.refreshClient).toHaveBeenCalledWith('admin', 'urssaf-c1');
+      expect(link).toMatchObject({ id: 'l1', status: 'pending' });
+    });
+
+    it('keeps the link waiting when URSSAF cannot be reached: the job retries', async () => {
+      const { service, prisma, registration } = setup('sandbox');
+      prisma.urssafClientDossier.count.mockResolvedValue(1);
+      registration.register.mockRejectedValue(
+        new ServiceUnavailableException({ code: 'URSSAF_UNAVAILABLE' }),
+      );
+      await expect(service.requestLink('clerk', 'chef1')).resolves.toMatchObject({
+        status: 'pending',
+      });
+    });
+
+    it('passes on a refusal the client can act on', async () => {
+      const { service, prisma, registration } = setup('sandbox');
+      prisma.urssafClientDossier.count.mockResolvedValue(1);
+      registration.register.mockRejectedValue(
+        new UnprocessableEntityException({ code: 'URSSAF_REGISTRATION_REFUSED' }),
+      );
+      await expect(service.requestLink('clerk', 'chef1')).rejects.toMatchObject({
+        response: { code: 'URSSAF_REGISTRATION_REFUSED' },
+      });
+    });
+
+    it('calls nothing in manual mode', async () => {
+      const { service, prisma, registration } = setup('manual');
+      prisma.urssafClientDossier.count.mockResolvedValue(1);
+      await service.requestLink('clerk', 'chef1');
+      expect(registration.register).not.toHaveBeenCalled();
     });
   });
 });
