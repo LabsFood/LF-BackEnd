@@ -228,6 +228,7 @@ describe('PaymentInvoicesService', () => {
         return Promise.resolve({
           id: `invoice-${sequence}`,
           invoiceNumber: `LF-CUS26-0000${sequence}`,
+          issuedAt: new Date('2026-12-08T10:00:00Z'),
         });
       });
       archive = jest.spyOn(service, 'archive').mockResolvedValue();

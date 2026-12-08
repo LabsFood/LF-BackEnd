@@ -85,7 +85,10 @@ export const envValidationSchema = Joi.object({
    * debit. Off by default: the SAS invoices instead, through an approved e-invoicing
    * platform (see `modules/einvoicing`). `true` turns the old documents back on.
    */
-  LEGACY_INVOICING_ENABLED: Joi.boolean().default(false),
+  LEGACY_INVOICING_ENABLED: Joi.boolean()
+    .default(false)
+    // A URSSAF API request carries the SAS invoice number: facture A has none to give.
+    .when('URSSAF_GATEWAY', { is: Joi.valid('sandbox', 'live'), then: Joi.valid(false) }),
   /** Debit attempts per facture B before an admin has to step in. */
   PAYMENTS_COMMISSION_DEBIT_MAX_ATTEMPTS: Joi.number().min(1).max(10).default(3),
   /** Numbering prefix of facture B (`LF-COM-<year>-NNNN`). */
@@ -176,7 +179,19 @@ export const envValidationSchema = Joi.object({
   /** The account id the bank consent (requisition) returned. */
   CESU_BANK_ACCOUNT_ID: Joi.string().allow('').optional(),
   /** The SAS's SAP declaration number, for its invoices and fiscal attestations. */
-  SAP_DECLARATION_NUMBER: Joi.string().trim().max(32).allow('').optional(),
+  SAP_DECLARATION_NUMBER: Joi.string()
+    .trim()
+    .max(32)
+    .allow('')
+    .optional()
+    // Sent to URSSAF as the intervenant of every request (`complement2`).
+    .when('URSSAF_GATEWAY', {
+      is: Joi.valid('sandbox', 'live'),
+      then: Joi.string()
+        .disallow('')
+        .pattern(/^SAP\d{9}$/)
+        .required(),
+    }),
   /** The SAS's SIREN and registered address, printed on the autofactures it issues. */
   /** The registered company behind « Lab’s Food »: invoice legal mentions only. */
   SAS_LEGAL_NAME: Joi.string().trim().max(255).allow('').optional(),

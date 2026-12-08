@@ -11,11 +11,25 @@ import { BookingPaymentsService } from './booking-payments.service';
 import type { CommissionDebitsService } from './commission-debits.service';
 import { settlePayment } from './payment-settlement';
 import { UrssafGateway } from './urssaf.gateway';
+import type { UrssafPaymentRequestsService } from './urssaf-payment-requests.service';
 import type { UrssafRegistrationService } from './urssaf-registration.service';
 
 jest.mock('./payment-settlement', () => ({
   ...jest.requireActual<object>('./payment-settlement'),
   settlePayment: jest.fn(),
+  assertNoPendingCesu: jest.fn(),
+  bookingCoverage: jest.fn().mockResolvedValue({ remainingAmountCents: 18000 }),
+}));
+jest.mock('./payment-rules', () => ({
+  ...jest.requireActual<object>('./payment-rules'),
+  assertPayable: jest.fn(),
+}));
+jest.mock('./payment-mix', () => ({ assertMethodCombinable: jest.fn() }));
+jest.mock('../users/french-tax-resident', () => ({
+  cardOnlyForClient: jest.fn().mockResolvedValue(false),
+}));
+jest.mock('./commission-policy', () => ({
+  commissionForPayment: jest.fn().mockResolvedValue({ rateBps: 1500 }),
 }));
 
 const PAYMENT_ID = 'p1';
@@ -44,6 +58,8 @@ function setup(
     payment: {
       findFirst: jest.fn().mockResolvedValue(payment),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      create: jest.fn().mockResolvedValue({ id: 'p9' }),
+      update: jest.fn().mockResolvedValue({}),
     },
     chefProfile: {
       findFirst: jest.fn().mockResolvedValue({
@@ -65,6 +81,21 @@ function setup(
         chefProfile: { id: 'chef1', displayName: 'Chef' },
       }),
     },
+    booking: {
+      findUniqueOrThrow: jest.fn().mockResolvedValue({
+        id: 'b1',
+        reference: 'LF-B1',
+        clientId: 'client1',
+        currency: 'EUR',
+        startsAt: new Date('2026-12-07T19:30:00Z'),
+        addressPostalCode: '75011',
+        chefProfile: {
+          id: 'chef1',
+          sapProfile: { urssafTiersPrestationStatus: 'active' },
+          sepaMandate: null,
+        },
+      }),
+    },
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const commissionDebits = { onCommissionDue: jest.fn() };
@@ -76,17 +107,24 @@ function setup(
     register: jest.fn().mockResolvedValue('urssaf-c1'),
     refreshClient: jest.fn().mockResolvedValue('pending'),
   };
+  const requests = {
+    clientIds: jest
+      .fn()
+      .mockResolvedValue({ idClient: 'urssaf-c1', birthDate: '1981-04-12' }),
+    transmit: jest.fn().mockResolvedValue('dp-1'),
+  };
   const gateway = new UrssafGateway({ get: () => mode } as unknown as ConfigService);
   const service = new BookingPaymentsService(
     prisma as unknown as PrismaService,
     users as unknown as UsersService,
-    {} as ConfigService,
+    { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
     gateway,
     commissionDebits as unknown as CommissionDebitsService,
     audit as unknown as AuditService,
     registration as unknown as UrssafRegistrationService,
+    requests as unknown as UrssafPaymentRequestsService,
   );
-  return { service, prisma, commissionDebits, audit, registration };
+  return { service, prisma, commissionDebits, audit, registration, requests };
 }
 
 describe('BookingPaymentsService — manual URSSAF route', () => {
@@ -269,6 +307,88 @@ describe('BookingPaymentsService — manual URSSAF route', () => {
       prisma.urssafClientDossier.count.mockResolvedValue(1);
       await service.requestLink('clerk', 'chef1');
       expect(registration.register).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('settleWithUrssafFor, with the API', () => {
+    const savedSap = process.env.SAP_DECLARATION_NUMBER;
+    beforeAll(() => {
+      process.env.SAP_DECLARATION_NUMBER = 'SAP100715036';
+    });
+    afterAll(() => {
+      process.env.SAP_DECLARATION_NUMBER = savedSap;
+    });
+
+    function apiSetup() {
+      const ctx = setup('sandbox');
+      ctx.prisma.urssafLink.findUnique.mockResolvedValue({ status: 'active' });
+      return ctx;
+    }
+
+    it('reads the client at URSSAF before creating anything, then keeps the request id', async () => {
+      const { service, prisma, requests } = apiSetup();
+      const result = await service.settleWithUrssafFor('b1');
+
+      expect(requests.clientIds).toHaveBeenCalledWith('client1');
+      expect(prisma.payment.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            metadata: expect.objectContaining({ urssafGateway: 'sandbox' }),
+          }),
+        }),
+      );
+      expect(requests.transmit).toHaveBeenCalledWith('p9', {
+        serviceDate: new Date('2026-12-07T19:30:00Z'),
+        amountTtcCents: 18000,
+        ids: { idClient: 'urssaf-c1', birthDate: '1981-04-12' },
+      });
+      expect(prisma.payment.update).toHaveBeenCalledWith({
+        where: { id: 'p9' },
+        data: {
+          metadata: expect.objectContaining({
+            urssafReference: 'dp-1',
+            urssafGateway: 'sandbox',
+            transmittedAt: expect.any(String),
+          }),
+        },
+      });
+      expect(result).toMatchObject({ paymentId: 'p9', status: 'processing' });
+    });
+
+    it('creates nothing when the client cannot be read at URSSAF', async () => {
+      const { service, prisma, requests } = apiSetup();
+      requests.clientIds.mockRejectedValue(
+        new ServiceUnavailableException({ code: 'URSSAF_UNAVAILABLE' }),
+      );
+      await expect(service.settleWithUrssafFor('b1')).rejects.toMatchObject({
+        response: { code: 'URSSAF_UNAVAILABLE' },
+      });
+      expect(prisma.payment.create).not.toHaveBeenCalled();
+    });
+
+    it('keeps a deferred request processing: the job sends it again', async () => {
+      const { service, prisma, requests } = apiSetup();
+      requests.transmit.mockResolvedValue(null);
+      await expect(service.settleWithUrssafFor('b1')).resolves.toMatchObject({
+        status: 'processing',
+        transmittedAt: null,
+      });
+      // `fail` runs in a transaction: none means the payment stays pending.
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('fails the payment with URSSAF’s reason and passes the refusal on', async () => {
+      const { service, prisma, requests } = apiSetup();
+      requests.transmit.mockRejectedValue(
+        new UnprocessableEntityException({
+          code: 'URSSAF_PAYMENT_REQUEST_REFUSED',
+          message: 'URSSAF ERR_MANDAT_ECHU: Mandat échu',
+        }),
+      );
+      await expect(service.settleWithUrssafFor('b1')).rejects.toMatchObject({
+        response: { code: 'URSSAF_PAYMENT_REQUEST_REFUSED' },
+      });
+      expect(prisma.$transaction).toHaveBeenCalled();
     });
   });
 });

@@ -256,6 +256,7 @@ Five jobs run in-process via `@nestjs/schedule`. There is no queue.
 | `bookings-requests` | every 10 min | CGV V1 requests: drops one whose card is not saved after 1 h, reminds the batch cooker at 24 h, expires it at `acceptBy` |
 | `bookings-charge-after` | every 30 min | CGV V1: charges the saved card, sends the advance to URSSAF or reminds a CESU client once the price falls due |
 | `urssaf-links-refresh` | every 30 min | `sandbox`/`live` only: registers with URSSAF (method 010) the clients whose links wait, then opens or refuses those links from method 020. Retries what URSSAF could not answer |
+| `urssaf-payments-refresh` | every 30 min | `sandbox`/`live` only: sends again the payment requests URSSAF could not be reached for (after looking them up by invoice number, method 070), then settles the paid ones and fails the refused or cancelled ones. An unpaid request (60, 120, 260) is logged `urssaf.payment_unpaid` and settled only once URSSAF has transferred the money |
 | `booking-reschedules-expiry` | hourly | Lapses reschedule proposals nobody answered in time |
 
 Each job checks in to a Sentry cron monitor of the same slug (`chef-dossier-daily`

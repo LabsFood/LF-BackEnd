@@ -8,6 +8,8 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { SentryCron } from '@sentry/nestjs';
 
 import { CARD_ONLY_OUTSIDE_FRANCE } from '../../common/commune.rules';
 import { cardOnlyForClient } from '../users/french-tax-resident';
@@ -28,6 +30,7 @@ import {
   settlePayment,
 } from './payment-settlement';
 import { UrssafGateway } from './urssaf.gateway';
+import { UrssafPaymentRequestsService } from './urssaf-payment-requests.service';
 import { UrssafRegistrationService } from './urssaf-registration.service';
 import { assertMethodCombinable } from './payment-mix';
 import { withheldCommission } from './payouts/net-price';
@@ -134,6 +137,7 @@ export class BookingPaymentsService {
     private readonly commissionDebits: CommissionDebitsService,
     private readonly audit: AuditService,
     private readonly registration: UrssafRegistrationService,
+    private readonly requests: UrssafPaymentRequestsService,
   ) {}
 
   /**
@@ -368,6 +372,10 @@ export class BookingPaymentsService {
       rateBps: this.config.get<number>('payments.commissionRateBps', 1500),
       vatRateBps: this.config.get<number>('payments.commissionVatRateBps', 2000),
     });
+    // With the API, who the client is at URSSAF: read before anything is created.
+    const urssafIds = this.urssaf.callsApi
+      ? await this.requests.clientIds(client.id)
+      : null;
 
     let paymentId: string;
     try {
@@ -378,6 +386,8 @@ export class BookingPaymentsService {
           status: 'pending',
           amountTtc,
           currency: booking.currency,
+          // Read by the URSSAF job to find its requests, even one cut off mid-way.
+          metadata: { urssafGateway: this.urssaf.mode, debitedCents },
           commission: {
             create: {
               chefProfileId: chef.id,
@@ -403,13 +413,29 @@ export class BookingPaymentsService {
 
     let transmission: Awaited<ReturnType<UrssafGateway['submitPaymentRequest']>>;
     try {
-      transmission = await this.urssaf.submitPaymentRequest({
-        bookingId: booking.id,
-        bookingReference: booking.reference,
-        amountCents: amountTtc,
-        clientShareCents: debitedCents,
-      });
+      if (urssafIds) {
+        // `null`: URSSAF was out of reach; the request stays `processing` and the
+        // job (`urssaf-payments-refresh`) sends it again with the same invoice.
+        const reference = await this.requests.transmit(paymentId, {
+          serviceDate: booking.startsAt,
+          amountTtcCents: amountTtc,
+          ids: urssafIds,
+        });
+        transmission = { reference, transmittedAt: reference ? new Date() : null };
+      } else {
+        transmission = await this.urssaf.submitPaymentRequest({
+          bookingId: booking.id,
+          bookingReference: booking.reference,
+          amountCents: amountTtc,
+          clientShareCents: debitedCents,
+        });
+      }
     } catch (error) {
+      if (error instanceof UnprocessableEntityException) {
+        // URSSAF refused it: the prestation is due again, the other methods on offer.
+        await this.fail(paymentId, (error.getResponse() as { message: string }).message);
+        throw error;
+      }
       // Nothing left URSSAF's way: the request must not keep the booking `processing`.
       await this.fail(paymentId, 'The request could not be sent to URSSAF.');
       this.logger.error(
@@ -510,6 +536,19 @@ export class BookingPaymentsService {
     }
 
     return { paymentId: payment.id, status: 'succeeded' as const };
+  }
+
+  /** Every 30 min, with the API: sends the deferred requests and settles the answers. */
+  @Cron(CronExpression.EVERY_30_MINUTES, { name: 'urssaf-payments-refresh' })
+  @SentryCron('urssaf-payments-refresh', {
+    checkinMargin: 10,
+    maxRuntime: 10,
+    failureIssueThreshold: 2,
+  })
+  refreshUrssafPayments(): Promise<Record<string, number>> {
+    return this.requests.refreshPending((paymentId, outcome, reason) =>
+      this.recordUrssafOutcome(paymentId, outcome, reason),
+    );
   }
 
   private async fail(paymentId: string, reason: string): Promise<void> {

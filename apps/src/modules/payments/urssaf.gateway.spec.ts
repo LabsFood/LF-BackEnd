@@ -35,7 +35,9 @@ describe('UrssafGateway', () => {
       const api = gateway(mode);
       expect(api.callsApi).toBe(true);
       expect(api.adminAnswers).toBe(false);
-      await expect(api.submitPaymentRequest(REQUEST)).rejects.toThrow(/not wired/);
+      await expect(api.submitPaymentRequest(REQUEST)).rejects.toThrow(
+        /UrssafPaymentRequestsService/,
+      );
     },
   );
 

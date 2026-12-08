@@ -6,7 +6,9 @@ import {
   parseStreet,
   paymentFateFromStatus,
   paymentRequestProblems,
+  requestOutcome,
   toInscriptionBody,
+  transmissionResult,
   toPaymentRequestBody,
 } from './urssaf-api.rules';
 
@@ -340,5 +342,101 @@ describe('linkStateFromTransmission', () => {
 
   it('never activates on an unknown KO code', () => {
     expect(linkStateFromTransmission({ etat: 'KO', code: 'AUTRE' })).toBe('pending');
+  });
+});
+
+describe('transmissionResult', () => {
+  it('keeps the id of a request URSSAF integrated', () => {
+    expect(transmissionResult({ idDemandePaiement: 'dp-1', errors: [] })).toEqual({
+      kind: 'accepted',
+      id: 'dp-1',
+    });
+  });
+
+  it('reads a duplicate invoice as already sent: the search finds its id', () => {
+    expect(
+      transmissionResult({
+        errors: [{ code: 'ERR_FACTURE_DOUBLON', message: 'Doublon' }],
+      }),
+    ).toEqual({ kind: 'duplicate' });
+  });
+
+  it('gives every code and message of a rejection', () => {
+    expect(
+      transmissionResult({
+        errors: [
+          { code: 'ERR_MANDAT_ECHU', message: 'Mandat échu' },
+          { code: 'ERR_DATE', description: 'Date de naissance' },
+        ],
+      }),
+    ).toEqual({
+      kind: 'rejected',
+      codes: ['ERR_MANDAT_ECHU', 'ERR_DATE'],
+      reason: 'URSSAF ERR_MANDAT_ECHU: Mandat échu; ERR_DATE: Date de naissance',
+    });
+  });
+
+  it('never reads an empty answer as accepted', () => {
+    expect(transmissionResult(undefined)).toEqual({
+      kind: 'rejected',
+      codes: [],
+      reason: 'URSSAF gave no answer for this request.',
+    });
+  });
+});
+
+describe('requestOutcome', () => {
+  it('settles a paid request', () => {
+    expect(requestOutcome({ statut: { code: '70' } })).toEqual({
+      settle: 'paid',
+      unpaid: false,
+    });
+  });
+
+  it('waits while URSSAF works on it', () => {
+    for (const code of ['10', '20', '30', '50', '999']) {
+      expect(requestOutcome({ statut: { code } })).toEqual({
+        settle: null,
+        unpaid: false,
+      });
+    }
+    expect(requestOutcome({})).toEqual({ settle: null, unpaid: false });
+  });
+
+  it("fails a refused request with URSSAF's reason", () => {
+    expect(
+      requestOutcome({
+        statut: { code: '40', libelle: 'Refusée' },
+        infoRejet: { code: 'REFUS_PARTICULIER', commentaire: 'Contestée' },
+      }),
+    ).toEqual({
+      settle: 'refused',
+      unpaid: false,
+      reason: 'URSSAF 40: REFUS_PARTICULIER Contestée',
+    });
+  });
+
+  it('fails a cancelled request', () => {
+    expect(requestOutcome({ statut: { code: '110', libelle: 'Annulée' } })).toEqual({
+      settle: 'refused',
+      unpaid: false,
+      reason: 'URSSAF 110: Annulée',
+    });
+  });
+
+  it('settles an unpaid request once URSSAF has transferred the money, and flags the debt', () => {
+    expect(
+      requestOutcome({
+        statut: { code: '60' },
+        infoVirement: { mntVirement: 90 },
+      }),
+    ).toEqual({ settle: 'paid', unpaid: true });
+  });
+
+  it('waits on an unpaid request with no transfer yet, flagged', () => {
+    expect(requestOutcome({ statut: { code: '60' } })).toEqual({
+      settle: null,
+      unpaid: true,
+    });
   });
 });

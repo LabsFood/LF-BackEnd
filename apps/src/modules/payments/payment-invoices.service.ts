@@ -35,6 +35,13 @@ const METHOD_LABEL: Record<string, string> = {
   avance_immediate: 'avance immédiate',
 };
 
+export interface IssuedInvoice {
+  id: string;
+  invoiceNumber: string;
+  issuedAt: Date;
+}
+const ISSUED_SELECT = { id: true, invoiceNumber: true, issuedAt: true } as const;
+
 /** Read links are short-lived, like the KYC ones: a leaked link dies in minutes. */
 const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
 
@@ -72,15 +79,18 @@ export class PaymentInvoicesService {
   /**
    * Issues and stores the client's invoice of a payment, in its own transaction.
    * Idempotent. For the « prix net » payments settled outside the card webhook (CESU,
-   * avance immédiate), when the SAS records the money as received.
+   * avance immédiate), when the SAS records the money as received, or, with URSSAF's
+   * API, when the request is sent: method 050 carries the invoice number and date.
+   * `null` under the former invoicing.
    */
-  async issueNow(paymentId: string, paidAt: Date): Promise<void> {
+  async issueNow(paymentId: string, paidAt: Date): Promise<IssuedInvoice | null> {
     // Facture A only ever covered card payments, issued by the webhook.
-    if (legacyInvoicingEnabled(this.config)) return;
+    if (legacyInvoicingEnabled(this.config)) return null;
     const invoice = await this.prisma.$transaction((tx) =>
       this.issue(tx, paymentId, paidAt),
     );
     await this.archive(invoice.id);
+    return invoice;
   }
 
   /**
@@ -95,10 +105,10 @@ export class PaymentInvoicesService {
     tx: Prisma.TransactionClient,
     paymentId: string,
     paidAt: Date,
-  ): Promise<{ id: string; invoiceNumber: string }> {
+  ): Promise<IssuedInvoice> {
     const existing = await tx.paymentInvoice.findUnique({
       where: { paymentId },
-      select: { id: true, invoiceNumber: true },
+      select: ISSUED_SELECT,
     });
     if (existing) return existing;
 
@@ -230,7 +240,7 @@ export class PaymentInvoicesService {
         currency: payment.currency,
         snapshot: snapshot as unknown as Prisma.InputJsonValue,
       },
-      select: { id: true, invoiceNumber: true },
+      select: ISSUED_SELECT,
     });
   }
 

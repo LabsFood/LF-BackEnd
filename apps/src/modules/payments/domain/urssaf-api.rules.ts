@@ -393,3 +393,65 @@ export function linkStateFromTransmission(s: { etat: string; code: string }): Li
   if (s.code === 'PARTICULIER_BLOQUE' || s.code === 'MANDAT_ECHU') return 'blocked';
   return 'pending';
 }
+
+/* ── Method 050's answer, one per request ───────────────────────────────────── */
+
+export type TransmissionResult =
+  | { kind: 'accepted'; id: string }
+  /** The invoice number is already known to URSSAF: method 070 gives its id. */
+  | { kind: 'duplicate' }
+  | { kind: 'rejected'; codes: string[]; reason: string };
+
+export function transmissionResult(
+  item:
+    | {
+        idDemandePaiement?: string;
+        errors?: Array<{ code: string; message?: string; description?: string }>;
+      }
+    | undefined,
+): TransmissionResult {
+  if (item?.idDemandePaiement) return { kind: 'accepted', id: item.idDemandePaiement };
+  const errors = item?.errors ?? [];
+  if (errors.some((e) => e.code === 'ERR_FACTURE_DOUBLON')) return { kind: 'duplicate' };
+  return {
+    kind: 'rejected',
+    codes: errors.map((e) => e.code),
+    reason: errors.length
+      ? `URSSAF ${errors.map((e) => `${e.code}: ${e.message ?? e.description ?? ''}`).join('; ')}`
+      : 'URSSAF gave no answer for this request.',
+  };
+}
+
+/* ── Method 070: what to do with a request's status ─────────────────────────── */
+
+export interface RequestOutcome {
+  /** `null`: nothing to settle yet. */
+  settle: 'paid' | 'refused' | null;
+  /** The client's debit failed: a debt to follow up, never a reversed payment. */
+  unpaid: boolean;
+  reason?: string;
+}
+
+export function requestOutcome(info: {
+  statut?: { code: string; libelle?: string };
+  infoRejet?: { code: string; commentaire?: string };
+  infoVirement?: { mntVirement: number };
+}): RequestOutcome {
+  const code = info.statut?.code ?? '';
+  switch (paymentFateFromStatus(code)) {
+    case 'paid':
+      return { settle: 'paid', unpaid: false };
+    case 'unpaid':
+      // The transfer to the SAS is what settles it, whatever the client's debit did.
+      return { settle: info.infoVirement ? 'paid' : null, unpaid: true };
+    case 'refused':
+    case 'cancelled': {
+      const why = info.infoRejet
+        ? [info.infoRejet.code, info.infoRejet.commentaire].filter(Boolean).join(' ')
+        : (info.statut?.libelle ?? '');
+      return { settle: 'refused', unpaid: false, reason: `URSSAF ${code}: ${why}` };
+    }
+    default:
+      return { settle: null, unpaid: false };
+  }
+}

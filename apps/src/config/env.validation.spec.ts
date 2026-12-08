@@ -110,6 +110,7 @@ describe('envValidationSchema — URSSAF API modes', () => {
     URSSAF_APPLICATION_ID: 'app-id',
     URSSAF_ID_TIERS_FACTURATION: 'labsfood.fr',
     KYC_ENCRYPTION_KEY: KEY,
+    SAP_DECLARATION_NUMBER: 'SAP100715036',
   };
 
   it('accepts sandbox with every API variable', () => {
@@ -120,6 +121,24 @@ describe('envValidationSchema — URSSAF API modes', () => {
     const env: Record<string, string> = { URSSAF_GATEWAY: 'sandbox', ...API };
     delete env[name];
     expect(validate(env).error?.message).toMatch(new RegExp(name));
+  });
+
+  it('refuses a SAS SAP number URSSAF would reject as the intervenant', () => {
+    const { error } = validate({
+      URSSAF_GATEWAY: 'sandbox',
+      ...API,
+      SAP_DECLARATION_NUMBER: 'SAP 1007',
+    });
+    expect(error?.message).toMatch(/SAP_DECLARATION_NUMBER/);
+  });
+
+  it('refuses the former invoicing: a request needs the SAS invoice number', () => {
+    const { error } = validate({
+      URSSAF_GATEWAY: 'sandbox',
+      ...API,
+      LEGACY_INVOICING_ENABLED: 'true',
+    });
+    expect(error?.message).toMatch(/LEGACY_INVOICING_ENABLED/);
   });
 
   it('refuses sandbox beside live Stripe keys: a test answer would settle a real prestation', () => {
