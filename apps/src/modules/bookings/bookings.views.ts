@@ -36,6 +36,8 @@ export const BOOKING_LIST_INCLUDE = {
       fullName: true,
       email: true,
       avatarUrl: true,
+      deletedAt: true,
+      archivedEmail: true,
       // Read to say "verified" or why not; the values never leave in a list.
       clientProfile: { select: CLIENT_ALLERGY_SELECT },
     },
@@ -209,7 +211,14 @@ export function toBookingListItem(
           ? shortName(booking.client.fullName)
           : booking.client.fullName,
       avatarUrl: booking.client.avatarUrl,
-      ...(audience === 'admin' && { email: booking.client.email }),
+      /** The client deleted their account: it is archived, read-only (MajorD 08/12). */
+      archived: booking.client.deletedAt !== null,
+      // An archived account's `email` is an `@deleted.invalid` placeholder.
+      ...(audience === 'admin' && {
+        email: booking.client.deletedAt
+          ? booking.client.archivedEmail
+          : booking.client.email,
+      }),
     },
     chef: { id: booking.chefProfile.id, displayName: booking.chefProfile.displayName },
     serviceOffer: booking.serviceOffer,

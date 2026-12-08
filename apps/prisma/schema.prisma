@@ -19,9 +19,18 @@ model User {
   avatarUrl                  String?                   @map("avatar_url") @db.VarChar(512)
   createdAt                  DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                  DateTime                  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  /// Set when Clerk deleted the account but bookings keep the row: its personal
-  /// data is blanked (`UsersService.deleteByClerkId`).
+  /// When the account was deleted (by its owner, an admin or Clerk). Deleting only
+  /// archives it: the row and everything attached to it stay, read-only, until
+  /// `retentionUntil` (`UsersService.archiveByClerkId`).
   deletedAt                  DateTime?                 @map("deleted_at") @db.Timestamptz(6)
+  /// The address the account had, kept aside while archived so the address is free
+  /// again for a new account (`email` then holds an `@deleted.invalid` placeholder).
+  archivedEmail              String?                   @map("archived_email") @db.VarChar(320)
+  /// End of the legal retention period of an archived account (privacy policy,
+  /// « Durée de conservation »). `AccountRetentionCron` anonymises it the day after.
+  retentionUntil             DateTime?                 @map("retention_until") @db.Timestamptz(6)
+  /// When the archive was anonymised: name, contact details and messages erased.
+  anonymisedAt               DateTime?                 @map("anonymised_at") @db.Timestamptz(6)
   bookingsAsClient           Booking[]                 @relation("BookingClient")
   paymentInvoices            PaymentInvoice[]
   catalogIngredientsCreated  CatalogIngredient[]       @relation("CatalogIngredientCreatedBy")
@@ -114,7 +123,7 @@ model ChefProfile {
   updatedAt              DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   availabilitySlots      AvailabilitySlot[]
   bookings               Booking[]                   @relation("BookingChefProfile")
-  user                   User                        @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_chef_profiles_user_id")
+  user                   User                        @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_profiles_user_id")
   serviceOffers          ServiceOffer[]
   documents              ChefDocument[]
   application            ChefApplication?            @relation("ChefProfileApplication")
@@ -349,7 +358,7 @@ model ClientProfile {
   status               ClientProfileStatus @default(active)
   createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user                 User                @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "client_profiles_user_id_fkey")
+  user                 User                @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "client_profiles_user_id_fkey")
 
   @@map("client_profiles")
 }
@@ -642,7 +651,7 @@ model Quote {
   bookingId           String?      @unique(map: "uq_quotes_booking_id") @map("booking_id") @db.Uuid
   createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  client              User         @relation("QuoteClient", fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "quotes_client_id_fkey")
+  client              User         @relation("QuoteClient", fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "quotes_client_id_fkey")
   booking             Booking?     @relation("QuoteBooking", fields: [bookingId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_quotes_booking_id")
   offers              QuoteOffer[]
   expressDishes       Meal[]       @relation("QuoteExpressDishes")
@@ -1245,9 +1254,9 @@ model Conversation {
   createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  client       User?                     @relation("ConversationClient", fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_conversations_client_id")
+  client       User?                     @relation("ConversationClient", fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_conversations_client_id")
   chefProfile  ChefProfile?              @relation("ConversationChefProfile", fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_conversations_chef_profile_id")
-  supportUser  User?                     @relation("ConversationSupportUser", fields: [supportUserId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_conversations_support_user_id")
+  supportUser  User?                     @relation("ConversationSupportUser", fields: [supportUserId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_conversations_support_user_id")
   participants ConversationParticipant[]
   messages     Message[]
   attachments  MessageAttachment[]
@@ -1272,7 +1281,7 @@ model ConversationParticipant {
   createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_conversation_participants_conversation_id")
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_conversation_participants_user_id")
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_conversation_participants_user_id")
 
   @@id([conversationId, userId], map: "pk_conversation_participants")
   @@index([userId], map: "ix_conversation_participants_user_id")
@@ -1864,7 +1873,7 @@ model UrssafLink {
   decidedAt     DateTime?        @map("decided_at") @db.Timestamptz(6)
   createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  client        User             @relation("UrssafLinkClient", fields: [clientId], references: [id], onDelete: Cascade, map: "fk_urssaf_links_client_id")
+  client        User             @relation("UrssafLinkClient", fields: [clientId], references: [id], onDelete: Restrict, map: "fk_urssaf_links_client_id")
   chefProfile   ChefProfile      @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, map: "fk_urssaf_links_chef_profile_id")
 
   @@unique([clientId, chefProfileId], map: "uq_urssaf_links_client_chef")
@@ -1898,7 +1907,7 @@ model UrssafClientDossier {
   registeredAt   DateTime? @map("registered_at") @db.Timestamptz(6)
   filledAt       DateTime  @default(now()) @map("filled_at") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade, map: "fk_urssaf_client_dossiers_user_id")
+  user           User      @relation(fields: [userId], references: [id], onDelete: Restrict, map: "fk_urssaf_client_dossiers_user_id")
 
   @@map("urssaf_client_dossiers")
 }
@@ -2041,7 +2050,7 @@ model Notification {
   subjectId   String    @map("subject_id") @db.Uuid
   readAt      DateTime? @map("read_at") @db.Timestamptz(6)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_notifications_user_id")
+  user        User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_notifications_user_id")
 
   @@index([userId, createdAt], map: "ix_notifications_user_id_created_at")
   @@map("notifications")
@@ -2467,7 +2476,7 @@ model Review {
   updatedAt         DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   booking           Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_reviews_booking_id")
   chefProfile       ChefProfile  @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_reviews_chef_profile_id")
-  author            User         @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_reviews_author_id")
+  author            User         @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_reviews_author_id")
   moderatedBy       User?        @relation("ReviewModerator", fields: [moderatedByUserId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_reviews_moderated_by_user_id")
 
   @@index([chefProfileId, status, createdAt], map: "ix_reviews_chef_status_created_at")

@@ -2,7 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 import { BOOKING_STATUSES } from '../../bookings/domain/booking-status';
 
-export const DELETION_OUTCOMES = ['deleted', 'anonymised'] as const;
+export const DELETION_OUTCOMES = ['archived'] as const;
 export type DeletionOutcome = (typeof DELETION_OUTCOMES)[number];
 
 /** Answer of `DELETE /me` and `DELETE /admin/users/:id`. */
@@ -17,10 +17,11 @@ export class DeletedUserDto {
   @ApiProperty({
     enum: DELETION_OUTCOMES,
     description:
-      '`deleted`: nothing referenced the account, it is gone. `anonymised`: past ' +
-      'bookings still reference it, so it stays with its name, email and phone erased ' +
-      'and the batch cooker page taken offline.',
-    example: 'anonymised',
+      '`archived`, always: sign-in is gone and the account is kept, read-only, until ' +
+      'the end of the legal retention period, then anonymised. Allergies, food ' +
+      'preferences and home access notes are erased at once; a batch cooker page ' +
+      'goes offline.',
+    example: 'archived',
   })
   outcome!: DeletionOutcome;
 }

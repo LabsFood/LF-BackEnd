@@ -16,7 +16,7 @@ const mockedVerifyWebhook = verifyWebhook as jest.MockedFunction<typeof verifyWe
 describe('ClerkWebhooksService', () => {
   let users: {
     upsertFromClerkUserJson: jest.Mock;
-    deleteByClerkId: jest.Mock;
+    archiveByClerkId: jest.Mock;
     findByClerkId: jest.Mock;
   };
   let audit: { record: jest.Mock };
@@ -26,7 +26,7 @@ describe('ClerkWebhooksService', () => {
   beforeEach(() => {
     users = {
       upsertFromClerkUserJson: jest.fn().mockResolvedValue({ id: 'db-1' }),
-      deleteByClerkId: jest.fn().mockResolvedValue('deleted'),
+      archiveByClerkId: jest.fn().mockResolvedValue(false),
       findByClerkId: jest.fn().mockResolvedValue({ id: 'db-1' }),
     };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
@@ -56,7 +56,7 @@ describe('ClerkWebhooksService', () => {
       expect(users.upsertFromClerkUserJson).toHaveBeenCalledWith(data);
     });
 
-    it('deletes on user.deleted', async () => {
+    it('archives on user.deleted, silent when our screens already did', async () => {
       await service.handleVerifiedEvent({
         type: 'user.deleted',
         object: 'event',
@@ -64,7 +64,7 @@ describe('ClerkWebhooksService', () => {
         event_attributes: { http_request: { client_ip: '', user_agent: '' } },
       } as unknown as WebhookEvent);
 
-      expect(users.deleteByClerkId).toHaveBeenCalledWith('user_1');
+      expect(users.archiveByClerkId).toHaveBeenCalledWith('user_1');
       expect(audit.record).not.toHaveBeenCalled();
     });
 
@@ -75,23 +75,23 @@ describe('ClerkWebhooksService', () => {
       event_attributes: { http_request: { client_ip: '', user_agent: '' } },
     } as unknown as WebhookEvent;
 
-    it('records a user their bookings kept as anonymised', async () => {
-      users.deleteByClerkId.mockResolvedValue('anonymised');
+    it('journals an account deleted from the Clerk dashboard as archived', async () => {
+      users.archiveByClerkId.mockResolvedValue(true);
 
       await expect(service.handleVerifiedEvent(deleted)).resolves.toBeUndefined();
 
       expect(audit.record).toHaveBeenCalledWith({
         actorType: 'system',
-        action: 'user.anonymised',
+        action: 'user.archived',
         subjectType: 'user',
         subjectId: 'db-1',
-        metadata: { clerkUserId: 'user_1', reason: 'bookings-reference-user' },
+        metadata: { clerkUserId: 'user_1', reason: 'clerk-user-deleted' },
       });
     });
 
     it('lets any failure through, so Clerk retries it', async () => {
       const outage = new Error('connection lost');
-      users.deleteByClerkId.mockRejectedValue(outage);
+      users.archiveByClerkId.mockRejectedValue(outage);
 
       await expect(service.handleVerifiedEvent(deleted)).rejects.toBe(outage);
       expect(audit.record).not.toHaveBeenCalled();

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { AccountDeletionController } from './account-deletion.controller';
 import { AccountDeletionService } from './account-deletion.service';
+import { AccountRetentionCron } from './account-retention.cron';
 import { AdminChefsController } from './admin-chefs.controller';
 import { AdminChefsService } from './admin-chefs.service';
 import { AvatarController } from './avatar.controller';
@@ -18,7 +19,13 @@ import { UsersService } from './users.service';
     AdminChefsController,
     AccountDeletionController,
   ],
-  providers: [UsersService, AvatarService, AdminChefsService, AccountDeletionService],
+  providers: [
+    UsersService,
+    AvatarService,
+    AdminChefsService,
+    AccountDeletionService,
+    AccountRetentionCron,
+  ],
   exports: [UsersService],
 })
 export class UsersModule {}

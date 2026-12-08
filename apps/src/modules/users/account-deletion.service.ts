@@ -29,8 +29,9 @@ interface Deleter {
  * Deleting an account of any role, by its owner or by an admin.
  *
  * Refused while a booking of theirs is not completed nor cancelled, and for the last
- * admin. Otherwise Clerk's account goes first, then `UsersService.deleteByClerkId`
- * deletes or anonymises the row, the same cleanup as Clerk's `user.deleted` webhook.
+ * admin. Otherwise Clerk's account goes first (no more sign-in), then
+ * `UsersService.archiveByClerkId` archives the row, the same step as Clerk's
+ * `user.deleted` webhook. Nothing is deleted: see that method.
  */
 @Injectable()
 export class AccountDeletionService {
@@ -72,7 +73,8 @@ export class AccountDeletionService {
 
     let outcome: DeletedUserDto['outcome'];
     try {
-      outcome = await this.users.deleteByClerkId(user.clerkUserId);
+      await this.users.archiveByClerkId(user.clerkUserId);
+      outcome = 'archived';
     } catch (error) {
       // Clerk's account is already gone: its `user.deleted` webhook, which Svix
       // retries, runs this same cleanup again.
@@ -96,14 +98,7 @@ export class AccountDeletionService {
       actorUserId: by.actorUserId,
       self: by.actorUserId === user.id,
     });
-    // A hard-deleted actor cannot be the FK target of `audit_log.actor_user_id`: the
-    // insert would fail (P2003) and the journal line would be lost. Their id stays in
-    // `subjectId`, and `actorType` still says who asked.
-    const gone = outcome === 'deleted' && by.actorUserId === user.id;
-    await this.audit.record({
-      ...this.entry(user, by, { outcome }),
-      ...(gone && { actorUserId: null }),
-    });
+    await this.audit.record(this.entry(user, by, { outcome }));
     return { id: user.id, outcome };
   }
 

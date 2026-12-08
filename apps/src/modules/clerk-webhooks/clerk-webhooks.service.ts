@@ -30,11 +30,9 @@ export class ClerkWebhooksService {
           this.logger.warn('user.deleted webhook missing id; skipping');
           return;
         }
-        if ((await this.users.deleteByClerkId(clerkUserId)) === 'deleted') {
-          this.logger.log(`Removed users row for deleted Clerk user ${clerkUserId}`);
-          return;
-        }
-        await this.anonymised(clerkUserId);
+        // Already archived when the deletion came from our own screens.
+        if (await this.users.archiveByClerkId(clerkUserId))
+          await this.archived(clerkUserId);
         return;
       }
       default:
@@ -42,19 +40,18 @@ export class ClerkWebhooksService {
     }
   }
 
-  /** Bookings still reference the row, so it was kept with its personal data blanked. */
-  private async anonymised(clerkUserId: string): Promise<void> {
+  /** Deleted in Clerk's dashboard: the row is archived until the end of retention. */
+  private async archived(clerkUserId: string): Promise<void> {
     const user = await this.users.findByClerkId(clerkUserId);
     this.logger.log(
-      `Anonymised users.id=${user?.id ?? 'unknown'} for deleted Clerk user ` +
-        `${clerkUserId}: bookings still reference it`,
+      `Archived users.id=${user?.id ?? 'unknown'} for deleted Clerk user ${clerkUserId}`,
     );
     await this.audit.record({
       actorType: 'system',
-      action: 'user.anonymised',
+      action: 'user.archived',
       subjectType: 'user',
       subjectId: user?.id ?? null,
-      metadata: { clerkUserId, reason: 'bookings-reference-user' },
+      metadata: { clerkUserId, reason: 'clerk-user-deleted' },
     });
   }
 
