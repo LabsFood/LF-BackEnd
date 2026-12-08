@@ -44,7 +44,6 @@ const CONTRACT_SELECT = {
   client: { select: { email: true, fullName: true } },
   chefProfile: { select: { displayName: true, ...CHEF_LEGAL_SELECT } },
   serviceOffer: { select: { name: true } },
-  formule: { select: { name: true } },
   quote: {
     select: {
       title: true,
@@ -226,7 +225,7 @@ export class BookingDocumentsService {
         bookingId: booking.id,
         reference: booking.reference,
         client: booking.client,
-        title: booking.quote?.title ?? booking.formule?.name ?? booking.serviceOffer.name,
+        title: booking.quote?.title ?? booking.serviceOffer.name,
         startsAt: booking.startsAt,
         slot: booking.timeSlot,
         address: addressOf(booking),

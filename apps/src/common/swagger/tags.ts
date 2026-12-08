@@ -75,7 +75,7 @@ export const TAG_DESCRIPTIONS: Record<keyof typeof TAGS, string> = {
   adminContent:
     'Batch cookers publish directly; admins look afterwards: the review queue, one-click ' +
     'review, taking content down with a reason. Admins only.',
-  adminCatalog: 'Meals, weekly menus and pricing formules. Admins only.',
+  adminCatalog: 'Meals and weekly menus. Admins only.',
   adminBookings:
     'Every booking on the platform: list, open, create for a client, change any field ' +
     'or status. Admins only.',

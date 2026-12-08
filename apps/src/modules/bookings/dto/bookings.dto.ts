@@ -135,15 +135,6 @@ export class NewBookingDto {
   @IsUUID()
   serviceOfferId!: string;
 
-  @ApiPropertyOptional({
-    description: 'A pricing formule. Its price replaces the offer’s.',
-    example: 'essentiel',
-  })
-  @IsOptional()
-  @IsString()
-  @Length(1, 32)
-  formuleId?: string;
-
   @ApiProperty({
     type: String,
     format: 'date-time',
@@ -283,12 +274,7 @@ export class NewBookingForClientDto extends NewBookingDto {
 
 /** What a client may change: the details while `pending`, and two statuses. */
 export class UpdateBookingDto extends PartialType(
-  OmitType(NewBookingDto, [
-    'serviceOfferId',
-    'formuleId',
-    'consents',
-    'paymentMethod',
-  ] as const),
+  OmitType(NewBookingDto, ['serviceOfferId', 'consents', 'paymentMethod'] as const),
 ) {
   @ApiPropertyOptional({
     enum: ['cancelled', 'completed'],
@@ -311,12 +297,7 @@ export class ChefUpdateBookingDto {
 }
 
 export class AdminUpdateBookingDto extends PartialType(
-  OmitType(NewBookingDto, [
-    'serviceOfferId',
-    'formuleId',
-    'consents',
-    'paymentMethod',
-  ] as const),
+  OmitType(NewBookingDto, ['serviceOfferId', 'consents', 'paymentMethod'] as const),
 ) {
   @ApiPropertyOptional({
     enum: BOOKING_STATUSES,

@@ -214,7 +214,7 @@ export class AdminBookingsController {
   @ApiNotFoundResponse({ description: '`OFFER_NOT_FOUND` or `CLIENT_NOT_FOUND`.' })
   @ApiConflictResponse({ description: '`SAME_PERSON` or `CHEF_UNAVAILABLE`.' })
   @ApiUnprocessableEntityResponse({
-    description: 'A past start, `FORMULE_UNAVAILABLE` or `MEAL_UNAVAILABLE`.',
+    description: 'A past start, or `MEAL_UNAVAILABLE`.',
   })
   @ApiGeoResponses()
   @ApiAdminAuthResponses()

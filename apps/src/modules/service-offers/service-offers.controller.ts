@@ -34,7 +34,9 @@ import {
   ApiClerkAuthResponses,
 } from '../../common/swagger/auth-responses';
 import { TAGS } from '../../common/swagger/tags';
+import { UsersService } from '../users/users.service';
 import {
+  AdminCreateServiceOfferDto,
   CreateServiceOfferDto,
   OfferPriceQueryDto,
   UpdateServiceOfferDto,
@@ -174,21 +176,34 @@ const PRICE_EXAMPLE = {
   },
 };
 
-/** The back office reads every batch cooker's offers; it does not edit them. */
+/**
+ * The back office reads every batch cooker's offers, and can add, change or delete
+ * one for them (MajorD, 08/12): audited, and the batch cooker is told in-app.
+ */
 @ApiTags(TAGS.adminCatalog)
 @ApiBearerAuth()
 @Controller('admin/service-offers')
 @UseGuards(ClerkAuthGuard, AdminGuard)
 export class AdminServiceOffersController {
-  constructor(private readonly offers: ServiceOffersService) {}
+  constructor(
+    private readonly offers: ServiceOffersService,
+    private readonly users: UsersService,
+  ) {}
+
+  /** The admin's Postgres uuid: the audit records a person. */
+  private async adminId(user: ClerkUser): Promise<string> {
+    const row = await this.users.findByClerkId(user.userId);
+    return row!.id;
+  }
 
   @Get()
   @ApiOperation({
     summary: 'Admin: every batch cooker’s service offers',
     description:
       'The offers batch cookers sell (a length of visit and its price), grouped by cook ' +
-      'then active first and by price, with how many bookings each carries. Not the ' +
-      'platform formules of `GET /admin/formules`: those are the same for everyone.',
+      'then active first and by price, with how many bookings each carries and its ' +
+      'revenue (bookings not cancelled, TTC split HT and VAT at `vatRateBps`). Not the ' +
+      'formules table, which the demo used and nothing reads any more.',
   })
   @ApiOkResponse({
     description: 'Every offer, with its batch cooker.',
@@ -200,12 +215,100 @@ export class AdminServiceOffersController {
           displayName: 'Chef Marie D.',
         },
         bookingsCount: 3,
+        vatRateBps: 1000,
+        priceHtCents: 16364,
+        revenue: { ttcCents: 54000, htCents: 49091, vatCents: 4909 },
       },
     ],
   })
   @ApiAdminAuthResponses()
   list() {
     return this.offers.listAll();
+  }
+
+  @Get('summary')
+  @ApiOperation({
+    summary: 'Admin: batch cookers no client can book',
+    description:
+      'Online batch cookers (verified, active) without a single active offer: clients ' +
+      'cannot book them.',
+  })
+  @ApiOkResponse({
+    description: 'Who has no active offer.',
+    example: {
+      chefsWithoutActiveOffer: [
+        { id: 'c2eebc99-9c0b-4ef8-bb6d-6bb9bd380a33', displayName: 'Chef Marie D.' },
+      ],
+    },
+  })
+  @ApiAdminAuthResponses()
+  summary() {
+    return this.offers.adminSummary();
+  }
+
+  @Post()
+  @ApiOperation({
+    summary: 'Admin: add an offer for a batch cooker',
+    description:
+      'Same rules as the batch cooker’s own route. Audited; the batch cooker is told.',
+  })
+  @ApiCreatedResponse({ description: 'The offer.', example: OFFER_EXAMPLE })
+  @ApiUnprocessableEntityResponse({
+    description:
+      '`SHOPPING_FEE_WITHOUT_SHOPPING`, `PORTION_PRICE_WITHOUT_PORTIONS` or ' +
+      '`OFFER_NAME_INVALID`.',
+  })
+  @ApiNotFoundResponse({ description: '`CHEF_NOT_FOUND`.' })
+  @ApiAdminAuthResponses()
+  async create(
+    @CurrentClerkUser() user: ClerkUser,
+    @Body() body: AdminCreateServiceOfferDto,
+  ) {
+    const { chefProfileId, ...dto } = body;
+    return this.offers.adminCreate(await this.adminId(user), chefProfileId, dto);
+  }
+
+  @Patch(':id')
+  @ApiOperation({
+    summary: 'Admin: change a batch cooker’s offer',
+    description:
+      'Same fields and rules as the batch cooker’s own route; bookings already made keep ' +
+      'their price. Audited; the batch cooker is told.',
+  })
+  @ApiParam(OFFER_ID)
+  @ApiOkResponse({ description: 'The offer as saved.', example: OFFER_EXAMPLE })
+  @ApiUnprocessableEntityResponse({
+    description:
+      '`SHOPPING_FEE_WITHOUT_SHOPPING`, `PORTION_PRICE_WITHOUT_PORTIONS` or ' +
+      '`OFFER_NAME_INVALID`.',
+  })
+  @ApiNotFoundResponse({ description: '`OFFER_NOT_FOUND`.' })
+  @ApiAdminAuthResponses()
+  async update(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: UpdateServiceOfferDto,
+  ) {
+    return this.offers.adminUpdate(await this.adminId(user), id, body);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Admin: delete a batch cooker’s offer',
+    description:
+      'Only an offer never booked; otherwise turn it off. Audited; the batch cooker is told.',
+  })
+  @ApiParam(OFFER_ID)
+  @ApiNoContentResponse({ description: 'Deleted.' })
+  @ApiConflictResponse({ description: '`OFFER_IN_USE`: it has bookings.' })
+  @ApiNotFoundResponse({ description: '`OFFER_NOT_FOUND`.' })
+  @ApiAdminAuthResponses()
+  async remove(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.offers.adminRemove(await this.adminId(user), id);
   }
 }
 

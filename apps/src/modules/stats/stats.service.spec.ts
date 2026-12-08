@@ -21,6 +21,77 @@ describe('StatsService', () => {
     );
   });
 
+  it('splits bookings by service offer, custom prestations together', async () => {
+    const prisma = {
+      booking: {
+        aggregate: jest.fn().mockResolvedValue({ _sum: {} }),
+        groupBy: jest
+          .fn()
+          .mockResolvedValueOnce([])
+          .mockResolvedValueOnce([
+            { serviceOfferId: 'o1', _count: { _all: 2 } },
+            { serviceOfferId: 'c1', _count: { _all: 1 } },
+            { serviceOfferId: 'o2', _count: { _all: 5 } },
+            { serviceOfferId: 'c2', _count: { _all: 2 } },
+          ]),
+      },
+      serviceOffer: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'o1',
+            name: 'Session 3 h',
+            chefProfile: { id: 'p1', displayName: 'Awa' },
+          },
+          {
+            id: 'o2',
+            name: 'Batch famille',
+            chefProfile: { id: 'p2', displayName: 'Hugo' },
+          },
+          {
+            id: 'c1',
+            name: 'Prestation sur-mesure',
+            chefProfile: { id: 'p1', displayName: 'Awa' },
+          },
+          {
+            id: 'c2',
+            name: 'Prestation sur-mesure',
+            chefProfile: { id: 'p2', displayName: 'Hugo' },
+          },
+        ]),
+      },
+      bookingMeal: { groupBy: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+
+    const { serviceOfferSplit } = await new StatsService(
+      prisma,
+      {} as UsersService,
+    ).getAdminDashboard();
+
+    expect(serviceOfferSplit).toEqual([
+      {
+        serviceOfferId: 'o2',
+        name: 'Batch famille',
+        chef: { id: 'p2', displayName: 'Hugo' },
+        custom: false,
+        count: 5,
+      },
+      {
+        serviceOfferId: null,
+        name: 'Prestation sur-mesure',
+        chef: null,
+        custom: true,
+        count: 3,
+      },
+      {
+        serviceOfferId: 'o1',
+        name: 'Session 3 h',
+        chef: { id: 'p1', displayName: 'Awa' },
+        custom: false,
+        count: 2,
+      },
+    ]);
+  });
+
   describe('client figures', () => {
     const users = {
       ensurePersistedFromClerk: jest.fn().mockResolvedValue({ id: 'user-1' }),

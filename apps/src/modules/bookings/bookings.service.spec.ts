@@ -87,7 +87,6 @@ const row = (overrides: Record<string, unknown> = {}) => ({
     shoppingIncluded: false,
     shoppingFeeCents: 0,
   },
-  formule: null,
   payments: [],
   quote: null,
   _count: { bookingMeals: 0 },
@@ -144,7 +143,6 @@ describe('BookingsService', () => {
       serviceOffer: { findFirst: jest.fn().mockResolvedValue(OFFER) },
       user: { findFirst: jest.fn().mockResolvedValue({ id: 'client-1' }) },
       conversation: { count: jest.fn().mockResolvedValue(0) },
-      formule: { findFirst: jest.fn().mockResolvedValue(null) },
       meal: {
         count: jest.fn().mockResolvedValue(0),
         findMany: jest.fn().mockResolvedValue([]),
@@ -326,22 +324,6 @@ describe('BookingsService', () => {
         response: { code: 'ADDRESS_CITY_MISMATCH', communes: ['Montreuil'] },
       });
       expect(prisma.booking.create).not.toHaveBeenCalled();
-    });
-
-    it('prices from the formule when one is chosen', async () => {
-      prisma.formule.findFirst.mockResolvedValue({
-        id: 'essentiel',
-        priceTtc: 24_900,
-        priceAfterTax: 12_450,
-      });
-
-      await service.create('client', 'clerk_1', { ...dto, formuleId: 'essentiel' });
-
-      expect(prisma.booking.create.mock.calls[0][0].data).toMatchObject({
-        formuleId: 'essentiel',
-        priceCents: 24_900,
-        amountAfterTax: 12_450,
-      });
     });
 
     it('adds the shopping fee apart when the batch cooker does the shopping', async () => {

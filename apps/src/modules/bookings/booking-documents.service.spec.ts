@@ -48,7 +48,6 @@ const booking = (over: Record<string, unknown> = {}) => ({
   client: { email: 'sophie@example.com', fullName: 'Sophie Martin' },
   chefProfile: { displayName: 'Chef Marie', ...LEGAL },
   serviceOffer: { name: 'Session 3 h' },
-  formule: null,
   quote: null,
   bookingMeals: [{ meal: { name: 'Dahl de lentilles' } }],
   shoppingList: null,

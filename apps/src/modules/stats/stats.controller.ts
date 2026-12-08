@@ -74,7 +74,8 @@ export class StatsController {
     summary: 'Back-office figures',
     description:
       'Across all bookings: `revenue` (sums in cents, before and after the tax credit), ' +
-      '`sessionsByStatus` (bookings per status), `formuleSplit` (bookings per formule) ' +
+      '`sessionsByStatus` (bookings per status), `serviceOfferSplit` (bookings per batch ' +
+      'cooker offer, custom prestations together, most booked first) ' +
       'and `topMeals` (the 5 meals with the most portions booked).',
   })
   @ApiOkResponse({
@@ -85,7 +86,25 @@ export class StatsController {
         { status: 'confirmed', _count: { _all: 42 } },
         { status: 'completed', _count: { _all: 18 } },
       ],
-      formuleSplit: [{ formuleId: 'confort', _count: { _all: 30 } }],
+      serviceOfferSplit: [
+        {
+          serviceOfferId: '9c3ebc99-9c0b-4ef8-bb6d-6bb9bd380a99',
+          name: 'Session 3 h',
+          chef: {
+            id: 'c2eebc99-9c0b-4ef8-bb6d-6bb9bd380a33',
+            displayName: 'Chef Marie D.',
+          },
+          custom: false,
+          count: 30,
+        },
+        {
+          serviceOfferId: null,
+          name: 'Prestation sur-mesure',
+          chef: null,
+          custom: true,
+          count: 4,
+        },
+      ],
       topMeals: [
         { mealId: 'd3eebc99-9c0b-4ef8-bb6d-6bb9bd380a44', _sum: { portions: 120 } },
       ],

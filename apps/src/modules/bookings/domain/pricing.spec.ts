@@ -131,7 +131,7 @@ describe('booking pricing', () => {
     });
   });
 
-  it('treats a formule as a package: the shopping only, its own after-credit price', () => {
+  it('treats a demo-formule booking as a package: the shopping only', () => {
     const lines = supplementsFor(
       { persons: 8, portions: [], extraMeals: 4, shoppingFeeCents: 1000, formule: true },
       RULES,
@@ -142,10 +142,6 @@ describe('booking pricing', () => {
       extraMealsCents: 0,
       extraPortionsCents: 0,
       shoppingFeeCents: 1000,
-    });
-    expect(bookingAmounts(24900, lines, 12450)).toMatchObject({
-      amountTtc: 25900,
-      amountAfterTax: 12950,
     });
   });
 

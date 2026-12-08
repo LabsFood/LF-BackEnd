@@ -256,8 +256,7 @@ export class BookingsService {
   }
 
   /**
-   * A `pending` booking, priced here: the formule's price when one is chosen,
-   * otherwise the offer's. A batch cooker books for a client they already know;
+   * A `pending` booking, priced here from the service offer. A batch cooker books for a client they already know;
    * the client accepts by paying.
    */
   async create(
@@ -317,14 +316,6 @@ export class BookingsService {
       offer.chefProfileId,
       this.config.get<number>('payments.commissionDebitMaxAttempts', 3),
     );
-    const formule = dto.formuleId
-      ? await this.prisma.formule.findFirst({
-          where: { id: dto.formuleId, active: true },
-        })
-      : null;
-    if (dto.formuleId && !formule) {
-      throw invalid('This formule is not offered.', 'FORMULE_UNAVAILABLE');
-    }
     assertMealCount(offer.mealsIncluded, dto.meals?.length ?? 0, dto.extraMeals ?? 0);
     const rules = offerRules(offer, await supplementRulesInForce(this.prisma));
     // An offer without the shopping leaves it to the client, whatever the caller sent:
@@ -389,20 +380,19 @@ export class BookingsService {
       await this.availability.assertBookable(offer.chefProfileId, dto.startsAt, endsAt);
     }
 
-    // The offer's price (or the formule's), then each supplement on its own line.
+    // The offer's price, then each supplement on its own line.
     const amounts = bookingAmounts(
-      formule?.priceTtc ?? offer.priceCents,
+      offer.priceCents,
       supplementsFor(
         {
           persons: dto.persons,
           portions: (dto.meals ?? []).map((meal) => meal.portions ?? portions),
           extraMeals: dto.extraMeals ?? 0,
           shoppingFeeCents: shoppingFee(offer, shoppingByClient),
-          formule: Boolean(formule),
+          formule: false,
         },
         rules,
       ),
-      formule?.priceAfterTax,
     );
     const { id } = await this.withReference(now, (reference) =>
       this.prisma.$transaction(async (tx) => {
@@ -412,7 +402,6 @@ export class BookingsService {
             clientId,
             chefProfileId: offer.chefProfileId,
             serviceOfferId: offer.id,
-            formuleId: formule?.id ?? null,
             ...schedule(dto.startsAt, endsAt),
             persons: dto.persons ?? null,
             ...address,

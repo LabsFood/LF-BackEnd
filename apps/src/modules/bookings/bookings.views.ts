@@ -42,7 +42,6 @@ export const BOOKING_LIST_INCLUDE = {
   },
   chefProfile: { select: CHEF_CESU_INFO_SELECT },
   serviceOffer: { select: { id: true, name: true } },
-  formule: { select: { id: true, name: true } },
   // Money that came in, or a declaration waiting for its answer.
   // Recettes lot 6: the service only; groceries are paid apart.
   payments: {
@@ -214,7 +213,6 @@ export function toBookingListItem(
     },
     chef: { id: booking.chefProfile.id, displayName: booking.chefProfile.displayName },
     serviceOffer: booking.serviceOffer,
-    formule: booking.formule,
     /** `cb`, `avance_immediate`, `cesu`: a booking can be split between two. */
     // A card intent left `pending` may be abandoned for good: only money that came
     // in, or a CESU or URSSAF answer awaited, says how the booking is paid.

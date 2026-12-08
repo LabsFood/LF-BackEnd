@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { BookingStatus } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { CUSTOM_OFFER_NAME } from '../quotes/quote-offers.service';
 import { UsersService } from '../users/users.service';
 
 /** A session that has not happened yet, or is happening: still ahead of the client. */
@@ -85,7 +86,7 @@ export class StatsService {
   }
 
   async getAdminDashboard() {
-    const [revenueAgg, bookingsByStatus, formuleSplit, topMeals] = await Promise.all([
+    const [revenueAgg, bookingsByStatus, byOffer, topMeals] = await Promise.all([
       this.prisma.booking.aggregate({
         _sum: { amountTtc: true, amountAfterTax: true, priceCents: true },
       }),
@@ -94,9 +95,8 @@ export class StatsService {
         _count: { _all: true },
       }),
       this.prisma.booking.groupBy({
-        by: ['formuleId'],
+        by: ['serviceOfferId'],
         _count: { _all: true },
-        where: { formuleId: { not: null } },
       }),
       // Lab's Food meals only, as before chefs owned dishes. Counting chef dishes
       // too is a change of meaning, not a fix: drop the filter when that is wanted.
@@ -112,8 +112,61 @@ export class StatsService {
     return {
       revenue: revenueAgg._sum,
       sessionsByStatus: bookingsByStatus,
-      formuleSplit,
+      serviceOfferSplit: await this.serviceOfferSplit(byOffer),
       topMeals,
     };
+  }
+
+  /**
+   * Bookings per batch cooker offer, the most booked first. The demo `formules`
+   * table is not read: every booking has a service offer. The hidden
+   * "Prestation sur-mesure" line each batch cooker gets from an accepted custom
+   * request is one row for all of them (`custom: true`, no id).
+   */
+  private async serviceOfferSplit(
+    groups: { serviceOfferId: string; _count: { _all: number } }[],
+  ) {
+    if (groups.length === 0) return [];
+    const offers = await this.prisma.serviceOffer.findMany({
+      where: { id: { in: groups.map((g) => g.serviceOfferId) } },
+      select: {
+        id: true,
+        name: true,
+        chefProfile: { select: { id: true, displayName: true } },
+      },
+    });
+    const byId = new Map(offers.map((o) => [o.id, o]));
+    let customCount = 0;
+    const rows: {
+      serviceOfferId: string | null;
+      name: string;
+      chef: { id: string; displayName: string } | null;
+      custom: boolean;
+      count: number;
+    }[] = [];
+    for (const g of groups) {
+      const offer = byId.get(g.serviceOfferId);
+      if (offer?.name === CUSTOM_OFFER_NAME) {
+        customCount += g._count._all;
+        continue;
+      }
+      rows.push({
+        serviceOfferId: g.serviceOfferId,
+        name: offer?.name ?? g.serviceOfferId,
+        chef: offer?.chefProfile ?? null,
+        custom: false,
+        count: g._count._all,
+      });
+    }
+    if (customCount > 0) {
+      rows.push({
+        serviceOfferId: null,
+        name: CUSTOM_OFFER_NAME,
+        chef: null,
+        custom: true,
+        count: customCount,
+      });
+    }
+    return rows.sort((a, b) => b.count - a.count);
   }
 }
