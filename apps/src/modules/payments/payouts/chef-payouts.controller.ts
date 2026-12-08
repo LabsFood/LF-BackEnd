@@ -200,6 +200,19 @@ export class ChefOwnPayoutsController {
       to: query.to ? new Date(query.to) : undefined,
     });
   }
+
+  @Get('bank')
+  @ApiOperation({
+    summary: 'My Stripe transfers to my bank, newest first, with their arrival date',
+    description:
+      'Read live from the connected account (last 10). `status`: `pending` and ' +
+      '`in_transit` are on the way (`arrivalDate` expected), `paid` arrived, `failed` ' +
+      'was refused by the bank (`failureCode`): the money stays on the Stripe balance. ' +
+      '`available: false` without Stripe or a connected account.',
+  })
+  bank(@CurrentClerkUser() user: ClerkUser) {
+    return this.payouts.myBankPayouts(user.userId);
+  }
 }
 
 /** The batch cooker's own autofactures. */
