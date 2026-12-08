@@ -31,7 +31,8 @@
     "db:recipes:reprise": "ts-node --compiler-options '{\"module\":\"CommonJS\"}' prisma/recipes-reprise.ts",
     "db:recipes:reprise:dry": "ts-node --compiler-options '{\"module\":\"CommonJS\"}' prisma/recipes-reprise.ts --dry-run",
     "ai:bench:recipes": "ts-node --compiler-options '{\"module\":\"CommonJS\"}' prisma/recipe-import-bench.ts",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "urssaf:sandbox": "ts-node --compiler-options '{\"module\":\"CommonJS\"}' scripts/urssaf-sandbox-scenario.ts"
   },
   "keywords": [],
   "author": "Labs Food Developers Team",

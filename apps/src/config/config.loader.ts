@@ -6,7 +6,13 @@ const optionalNumber = (value?: string): number | undefined => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
 };
-export const URSSAF_GATEWAY_MODES = ['disabled', 'simulated', 'manual'] as const;
+export const URSSAF_GATEWAY_MODES = [
+  'disabled',
+  'simulated',
+  'manual',
+  'sandbox',
+  'live',
+] as const;
 export type UrssafGatewayMode = (typeof URSSAF_GATEWAY_MODES)[number];
 
 /**
@@ -59,11 +65,26 @@ export interface AppConfig {
      * `disabled`: the immediate advance is not offered at all. `simulated`: it runs
      * end to end with an admin answering in URSSAF's place. `manual`: an admin enters
      * real requests on the intermediary's online space and records the real answers.
-     * There is no `live` yet: it arrives with the URSSAF API access, behind `UrssafGateway`.
+     * `sandbox` and `live` call the URSSAF "tiers de prestation" API (its bac-à-sable,
+     * its production), with the same code and different credentials.
      */
     gateway: UrssafGatewayMode;
     /** Base64 AES-256 key for the clients' URSSAF dossiers. */
     kycEncryptionKey?: string;
+    /** Credentials and endpoints of the API; set for `sandbox` and `live` only. */
+    api: {
+      /** Up to and including `/tiersPrestations`, no trailing slash. */
+      baseUrl?: string;
+      tokenUrl?: string;
+      clientId?: string;
+      clientSecret?: string;
+      /** Sent as the `recouv.application.id` header on every call. */
+      applicationId?: string;
+      /** Required by the contract, not used by URSSAF: any stable string. */
+      idTiersFacturation?: string;
+      /** Sandbox only: where the test-book request/response traces are written. */
+      traceDir?: string;
+    };
   };
   payments: {
     /** Platform commission on the pre-VAT amount, in basis points. 1500 = the
@@ -84,6 +105,8 @@ export interface AppConfig {
     commissionDebitTrigger: CommissionDebitTrigger;
     /** The former facture A / facture B + SEPA debit: off unless `LEGACY_INVOICING_ENABLED`. */
     legacyInvoicing: boolean;
+    /** `upload`: admins upload each session's invoice (env.validation.ts). */
+    invoicingMode: 'generated' | 'upload';
     /** Debit attempts allowed per facture B before an admin has to intervene. */
     commissionDebitMaxAttempts: number;
     /** Numbering prefix of facture B: `<prefix>-<year>-NNNN`. */
@@ -155,6 +178,7 @@ export interface AppConfig {
       bankAccountRejected?: number;
       bankAccountToReviewAdmin?: number;
       reviewDecisionChef?: number;
+      sessionInvoiceClient?: number;
       reviewDecisionAuthor?: number;
     };
     webhookToken?: string;
@@ -247,9 +271,19 @@ export const configLoader = (): AppConfig => ({
     connectWebhookSecret: process.env.STRIPE_CONNECT_WEBHOOK_SECRET,
   },
   urssaf: {
-    // Joi (env.validation.ts) rejects any other value, and `simulated` beside live Stripe keys.
+    // Joi (env.validation.ts) rejects any other value, and `simulated` or `sandbox`
+    // beside live Stripe keys.
     gateway: (process.env.URSSAF_GATEWAY ?? 'disabled') as UrssafGatewayMode,
     kycEncryptionKey: process.env.KYC_ENCRYPTION_KEY,
+    api: {
+      baseUrl: process.env.URSSAF_API_BASE_URL?.replace(/\/+$/, ''),
+      tokenUrl: process.env.URSSAF_TOKEN_URL,
+      clientId: process.env.URSSAF_CLIENT_ID,
+      clientSecret: process.env.URSSAF_CLIENT_SECRET,
+      applicationId: process.env.URSSAF_APPLICATION_ID,
+      idTiersFacturation: process.env.URSSAF_ID_TIERS_FACTURATION,
+      traceDir: process.env.URSSAF_TRACE_DIR,
+    },
   },
   payments: {
     commissionRateBps: Number(process.env.PAYMENTS_COMMISSION_RATE_BPS ?? 1500),
@@ -258,6 +292,7 @@ export const configLoader = (): AppConfig => ({
     commissionDebitTrigger: (process.env.PAYMENTS_COMMISSION_DEBIT_TRIGGER ??
       'on_payment') as CommissionDebitTrigger,
     legacyInvoicing: process.env.LEGACY_INVOICING_ENABLED === 'true',
+    invoicingMode: process.env.INVOICING_MODE === 'upload' ? 'upload' : 'generated',
     commissionDebitMaxAttempts: Number(
       process.env.PAYMENTS_COMMISSION_DEBIT_MAX_ATTEMPTS ?? 3,
     ),
@@ -350,6 +385,7 @@ export const configLoader = (): AppConfig => ({
       reviewReportedAdmin: optionalNumber(process.env.BREVO_TPL_REVIEW_REPORTED_ADMIN),
       bankAccountSaved: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_SAVED),
       bankAccountRejected: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_REJECTED),
+      sessionInvoiceClient: optionalNumber(process.env.BREVO_TPL_SESSION_INVOICE_CLIENT),
       bankAccountToReviewAdmin: optionalNumber(
         process.env.BREVO_TPL_BANK_ACCOUNT_TO_REVIEW_ADMIN,
       ),

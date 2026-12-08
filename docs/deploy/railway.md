@@ -49,8 +49,14 @@ Optional override: set `API_PORT` explicitly if you use a fixed internal port.
 | `PAYMENTS_COMMISSION_RATE_BPS`, `PAYMENTS_COMMISSION_VAT_RATE_BPS` | Platform commission in basis points (defaults `1500` / `2000`). Fallback until an admin saves the rate from the console (`PATCH /admin/settings/commission`) |
 | `PAYMENTS_COMMISSION_DEBIT_TRIGGER`, `PAYMENTS_COMMISSION_DEBIT_MAX_ATTEMPTS`, `PAYMENTS_COMMISSION_INVOICE_PREFIX` | Commission debits on CESU payments (defaults `on_payment`, `3`, `LF-COM`) |
 | `PAYMENTS_INVOICE_PREFIX` | Numbering template of the client's invoice, facture A (default `LF-CUSYY-XXXXX`: `YY` the year's last two digits, the Xs the year's sequence, giving `LF-CUS26-00001`). Refused at startup without `YY` and a trailing run of `X` |
-| `URSSAF_GATEWAY` | Immediate advance: `disabled` (default), `simulated` or `manual`. `simulated` is refused beside a live Stripe key; `manual` (an admin enters requests on the intermediary's space) is allowed |
-| `KYC_ENCRYPTION_KEY` | AES-256 key, 32 bytes base64 (`openssl rand -base64 32`), sealing the clients' URSSAF dossiers. Required when `URSSAF_GATEWAY=manual`; never rotate without re-encrypting |
+| `INVOICING_MODE` | `generated` (default): the platform issues the client's invoice. `upload` (from 2026-12-08, until invoicing goes through an API): nothing is generated; admins upload one PDF per session (`PUT /admin/bookings/{id}/session-invoice`, list of the missing ones at `GET /admin/session-invoices/missing`), the client gets it in « Mes factures » by email (`BREVO_TPL_SESSION_INVOICE_CLIENT`), and an immediate-advance request goes to URSSAF only once its invoice is uploaded. Refused at startup with `LEGACY_INVOICING_ENABLED=true` |
+| `URSSAF_GATEWAY` | Immediate advance: `disabled` (default), `simulated`, `manual`, `sandbox` or `live`. `simulated` and `sandbox` are refused beside a live Stripe key; `manual` (an admin enters requests on the intermediary's space) is allowed; `sandbox` and `live` call URSSAF's API (its bac-à-sable, its production) and need the six `URSSAF_*` API variables below |
+| `URSSAF_API_BASE_URL`, `URSSAF_TOKEN_URL` | Required for `sandbox` and `live`. HTTPS. The base URL ends at `/tiersPrestations`, no trailing slash; both come from the credentials archive URSSAF sends |
+| `URSSAF_CLIENT_ID`, `URSSAF_CLIENT_SECRET` | Required for `sandbox` and `live`. OAuth2 client credentials (scope `homeplus.tiersprestations`). Secret: set in the Railway dashboard, never in chat or in git |
+| `URSSAF_APPLICATION_ID` | Required for `sandbox` and `live`. Sent as the `recouv.application.id` header |
+| `URSSAF_ID_TIERS_FACTURATION` | Required for `sandbox` and `live`. Required by the contract and unused by URSSAF: any stable string (e.g. `labsfood.fr`) |
+| `URSSAF_TRACE_DIR` | Sandbox only (refused with `live`): directory where the test-book request/response traces are written. They hold client data: fictitious accounts only |
+| `KYC_ENCRYPTION_KEY` | AES-256 key, 32 bytes base64 (`openssl rand -base64 32`), sealing the clients' URSSAF dossiers. Required when `URSSAF_GATEWAY` is `manual`, `sandbox` or `live`; never rotate without re-encrypting |
 | `STRIPE_CONNECT_RETURN_URL`, `STRIPE_CONNECT_REFRESH_URL` | Where Stripe returns a chef after Connect onboarding — production batchcooking-web routes, not `localhost:3005` |
 | `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME` | Email |
 | `GOOGLE_MAPS_API_KEY` | Maps — not used yet |
@@ -250,6 +256,8 @@ Five jobs run in-process via `@nestjs/schedule`. There is no queue.
 | `bookings-unpaid-hold` | hourly | Reminds both sides of an unpaid `pending` booking at 48 h, cancels it at 72 h (older model, no `paymentMethod`) |
 | `bookings-requests` | every 10 min | CGV V1 requests: drops one whose card is not saved after 1 h, reminds the batch cooker at 24 h, expires it at `acceptBy` |
 | `bookings-charge-after` | every 30 min | CGV V1: charges the saved card, sends the advance to URSSAF or reminds a CESU client once the price falls due |
+| `urssaf-links-refresh` | every 30 min | `sandbox`/`live` only: registers with URSSAF (method 010) the clients whose links wait, then opens or refuses those links from method 020. Retries what URSSAF could not answer |
+| `urssaf-payments-refresh` | every 30 min | `sandbox`/`live` only: sends again the payment requests URSSAF could not be reached for (after looking them up by invoice number, method 070), then settles the paid ones and fails the refused or cancelled ones. An unpaid request (60, 120, 260) is logged `urssaf.payment_unpaid` and settled only once URSSAF has transferred the money |
 | `booking-reschedules-expiry` | hourly | Lapses reschedule proposals nobody answered in time |
 
 Each job checks in to a Sentry cron monitor of the same slug (`chef-dossier-daily`

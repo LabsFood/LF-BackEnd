@@ -8,6 +8,8 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { SentryCron } from '@sentry/nestjs';
 
 import { CARD_ONLY_OUTSIDE_FRANCE } from '../../common/commune.rules';
 import { cardOnlyForClient } from '../users/french-tax-resident';
@@ -28,6 +30,9 @@ import {
   settlePayment,
 } from './payment-settlement';
 import { UrssafGateway } from './urssaf.gateway';
+import { UrssafPaymentRequestsService } from './urssaf-payment-requests.service';
+import { UrssafRegistrationService } from './urssaf-registration.service';
+import { invoicesUploaded } from './legacy-invoicing';
 import { assertMethodCombinable } from './payment-mix';
 import { PaymentsService } from './payments.service';
 import { withheldCommission } from './payouts/net-price';
@@ -105,6 +110,8 @@ interface UrssafPaymentMetadata {
   debitedCents?: number;
   /** Manual mode: the reference the intermediary gave the request. */
   externalReference?: string;
+  /** The client's debit failed (60, 120, 260), flagged once by the job. */
+  unpaid?: { code: string; at: string };
   /** Recettes lot 6: URSSAF took it back (status 120), why and when. */
   urssafStatus?: number;
   repriseReason?: string;
@@ -135,6 +142,8 @@ export class BookingPaymentsService {
     private readonly urssaf: UrssafGateway,
     private readonly commissionDebits: CommissionDebitsService,
     private readonly audit: AuditService,
+    private readonly registration: UrssafRegistrationService,
+    private readonly requests: UrssafPaymentRequestsService,
     private readonly payments: PaymentsService,
   ) {}
 
@@ -180,9 +189,10 @@ export class BookingPaymentsService {
           clientId_chefProfileId: { clientId: client.id, chefProfileId: chef.id },
         },
       });
-      // Manual mode: the admin enrols the client with the dossier, so it comes first.
+      // The dossier comes first: the admin enrols the client with it (manual), or it
+      // is sent to URSSAF's method 010 (sandbox, live).
       const dossierMissing =
-        this.urssaf.manual &&
+        this.needsDossier &&
         link?.status !== 'active' &&
         !(await this.dossierFilled(client.id));
       // `payment-mix.ts`: the advance never shares a booking with another method. A
@@ -386,6 +396,10 @@ export class BookingPaymentsService {
       rateBps: this.config.get<number>('payments.commissionRateBps', 1500),
       vatRateBps: this.config.get<number>('payments.commissionVatRateBps', 2000),
     });
+    // With the API, who the client is at URSSAF: read before anything is created.
+    const urssafIds = this.urssaf.callsApi
+      ? await this.requests.clientIds(client.id)
+      : null;
 
     let paymentId: string;
     try {
@@ -396,6 +410,8 @@ export class BookingPaymentsService {
           status: 'pending',
           amountTtc,
           currency: booking.currency,
+          // Read by the URSSAF job to find its requests, even one cut off mid-way.
+          metadata: { urssafGateway: this.urssaf.mode, debitedCents },
           commission: {
             create: {
               chefProfileId: chef.id,
@@ -421,13 +437,30 @@ export class BookingPaymentsService {
 
     let transmission: Awaited<ReturnType<UrssafGateway['submitPaymentRequest']>>;
     try {
-      transmission = await this.urssaf.submitPaymentRequest({
-        bookingId: booking.id,
-        bookingReference: booking.reference,
-        amountCents: amountTtc,
-        clientShareCents: debitedCents,
-      });
+      if (urssafIds) {
+        // `null`: URSSAF was out of reach; the request stays `processing` and the
+        // job (`urssaf-payments-refresh`) sends it again with the same invoice.
+        const reference = await this.requests.transmit(paymentId, {
+          clientId: client.id,
+          serviceDate: booking.startsAt,
+          amountTtcCents: amountTtc,
+          ids: urssafIds,
+        });
+        transmission = { reference, transmittedAt: reference ? new Date() : null };
+      } else {
+        transmission = await this.urssaf.submitPaymentRequest({
+          bookingId: booking.id,
+          bookingReference: booking.reference,
+          amountCents: amountTtc,
+          clientShareCents: debitedCents,
+        });
+      }
     } catch (error) {
+      if (error instanceof UnprocessableEntityException) {
+        // URSSAF refused it: the prestation is due again, the other methods on offer.
+        await this.fail(paymentId, (error.getResponse() as { message: string }).message);
+        throw error;
+      }
       // Nothing left URSSAF's way: the request must not keep the booking `processing`.
       await this.fail(paymentId, 'The request could not be sent to URSSAF.');
       this.logger.error(
@@ -469,9 +502,9 @@ export class BookingPaymentsService {
    * `refused`: the payment fails and the prestation is due again, with the other
    * methods still on offer. The client is never left in a dead end.
    *
-   * Called by an admin while the gateway is simulated or manual; URSSAF's own
-   * notification will call it once the live gateway exists. In manual mode the
-   * commission stays `pending`: the admin starts its debit by hand.
+   * Called by an admin (any mode but disabled) and, with the API, by the
+   * `urssaf-payments-refresh` job. In manual mode the commission stays `pending`: the
+   * admin starts its debit by hand.
    */
   async recordUrssafOutcome(
     paymentId: string,
@@ -528,6 +561,31 @@ export class BookingPaymentsService {
     }
 
     return { paymentId: payment.id, status: 'succeeded' as const };
+  }
+
+  /** Every 30 min, with the API: sends the deferred requests and settles the answers. */
+  @Cron(CronExpression.EVERY_30_MINUTES, { name: 'urssaf-payments-refresh' })
+  @SentryCron('urssaf-payments-refresh', {
+    checkinMargin: 10,
+    maxRuntime: 10,
+    failureIssueThreshold: 2,
+  })
+  refreshUrssafPayments(): Promise<Record<string, number>> {
+    return this.requests.refreshPending((paymentId, outcome, reason) =>
+      this.recordUrssafOutcome(paymentId, outcome, reason),
+    );
+  }
+  /**
+   * After a session invoice is uploaded: its immediate-advance request, held for it,
+   * goes to URSSAF now rather than at the next run of the job. Never throws.
+   */
+  async sendAwaitingUrssaf(bookingId: string): Promise<void> {
+    if (!this.urssaf.callsApi) return;
+    await this.requests.refreshPending(
+      (paymentId, outcome, reason) =>
+        this.recordUrssafOutcome(paymentId, outcome, reason),
+      bookingId,
+    );
   }
 
   private async fail(paymentId: string, reason: string): Promise<void> {
@@ -589,7 +647,7 @@ export class BookingPaymentsService {
         message: 'A batch cooker cannot enrol with themselves.',
       });
     }
-    if (this.urssaf.manual && !(await this.dossierFilled(client.id))) {
+    if (this.needsDossier && !(await this.dossierFilled(client.id))) {
       throw new UnprocessableEntityException({
         code: 'URSSAF_DOSSIER_MISSING',
         message: URSSAF_REASON.URSSAF_DOSSIER_MISSING,
@@ -613,12 +671,34 @@ export class BookingPaymentsService {
               requestedAt: new Date(),
             },
           });
+    if (this.urssaf.callsApi && link.status === 'pending') {
+      await this.registerWithUrssaf(client.id);
+    }
     return this.linkView(
       await this.prisma.urssafLink.findUniqueOrThrow({
         where: { id: link.id },
         include: { chefProfile: { select: { id: true, displayName: true } } },
       }),
     );
+  }
+
+  /**
+   * Method 010 then 020 for a waiting link. URSSAF out of reach leaves the link
+   * waiting for the `urssaf-links-refresh` job; a refusal goes back to the client.
+   */
+  private async registerWithUrssaf(clientId: string): Promise<void> {
+    try {
+      const idClient = await this.registration.register(clientId);
+      await this.registration.refreshClient(clientId, idClient);
+    } catch (error) {
+      if (!(error instanceof ServiceUnavailableException)) throw error;
+      this.logger.warn({ event: 'urssaf.link_registration_deferred', userId: clientId });
+    }
+  }
+
+  /** The dossier is collected: entered by an admin (manual) or sent to URSSAF (API). */
+  private get needsDossier(): boolean {
+    return this.urssaf.manual || this.urssaf.callsApi;
   }
 
   /** `GET /admin/urssaf-links`: the enrolments, the ones waiting first. */
@@ -643,8 +723,9 @@ export class BookingPaymentsService {
   }
 
   /**
-   * An admin records URSSAF's answer to an enrolment: in its place (simulated), or as
-   * the intermediary's space shows it (manual).
+   * An admin records URSSAF's answer to an enrolment: in its place (simulated), as the
+   * intermediary's space shows it (manual), or over what the API decided (sandbox,
+   * live), for example to reopen a link a refusal closed.
    */
   async decideLink(
     adminClerkUserId: string,
@@ -670,10 +751,10 @@ export class BookingPaymentsService {
     await this.audit.record({
       actorType: 'admin',
       actorUserId: admin.id,
-      action: this.urssaf.manual ? 'urssaf.link_recorded' : 'urssaf.link_simulated',
+      action: this.urssaf.simulated ? 'urssaf.link_simulated' : 'urssaf.link_recorded',
       subjectType: 'urssaf_link',
       subjectId: linkId,
-      metadata: { from: link.status, to: decision },
+      metadata: { from: link.status, to: decision, mode: this.urssaf.mode },
       requestId,
     });
     return this.linkView(updated);
@@ -774,14 +855,17 @@ export class BookingPaymentsService {
                 sapProfile: { select: { novaCode: true } },
               },
             },
+            sessionInvoice: { select: { invoiceNumber: true } },
           },
         },
       },
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
+    const uploaded = invoicesUploaded(this.config);
     return payments.map((payment) => {
       const meta = urssafMetadata(payment.metadata);
+      const gateway = meta.urssafGateway ?? null;
       return {
         paymentId: payment.id,
         status: payment.status,
@@ -792,6 +876,17 @@ export class BookingPaymentsService {
         externalReference: meta.externalReference ?? null,
         transmittedAt: meta.transmittedAt ?? null,
         failureReason: payment.failureReason,
+        /** The client's debit failed: URSSAF pays anyway; the admin may settle it. */
+        unpaid: meta.unpaid ?? null,
+        /** The mode the request was made under: `sandbox`/`live` ones go by the API. */
+        gateway,
+        /** Held until an admin uploads the session invoice (`INVOICING_MODE=upload`). */
+        awaitingInvoice:
+          uploaded &&
+          payment.status === 'pending' &&
+          (gateway === 'sandbox' || gateway === 'live') &&
+          !meta.urssafReference &&
+          !payment.booking.sessionInvoice,
         createdAt: payment.createdAt,
         paidAt: payment.paidAt,
         /**
@@ -857,10 +952,12 @@ export class BookingPaymentsService {
   }
 
   /**
-   * An admin records URSSAF's answer to a payment request: in its place (simulated),
-   * or as the intermediary's space shows it (manual). In manual mode a `paid` answer
-   * needs the intermediary's reference, given now or at transmission; a refusal does
-   * not, since the intermediary may refuse before giving one.
+   * An admin records URSSAF's answer to a payment request: in its place (simulated), as
+   * the intermediary's space shows it (manual), or over the API (sandbox, live: a
+   * request left from the manual mode, an unpaid one, one the job cannot settle).
+   * A `paid` answer for a request entered by hand, or never acknowledged by the API,
+   * needs a reference, given now or at transmission; a refusal does not, since the
+   * intermediary may refuse before giving one.
    */
   async recordAdminOutcome(
     adminClerkUserId: string,
@@ -873,9 +970,12 @@ export class BookingPaymentsService {
     this.assertAdminAnswers();
     const admin = await this.users.ensurePersistedFromClerk(adminClerkUserId);
 
-    if (this.urssaf.manual) {
+    if (!this.urssaf.simulated) {
       const payment = await this.pendingRequest(paymentId);
       const meta = urssafMetadata(payment.metadata);
+      // The API gave it an id: nothing to give by hand.
+      if (meta.urssafReference)
+        return this.answerAsAdmin(admin.id, paymentId, outcome, reason, requestId);
       const given = externalReference?.trim();
       if (outcome === 'paid' && !meta.externalReference && !given) {
         throw new UnprocessableEntityException({
@@ -897,14 +997,26 @@ export class BookingPaymentsService {
       }
     }
 
+    return this.answerAsAdmin(admin.id, paymentId, outcome, reason, requestId);
+  }
+
+  private async answerAsAdmin(
+    adminId: string,
+    paymentId: string,
+    outcome: 'paid' | 'refused',
+    reason: string | undefined,
+    requestId?: string,
+  ) {
     const result = await this.recordUrssafOutcome(paymentId, outcome, reason);
     await this.audit.record({
       actorType: 'admin',
-      actorUserId: admin.id,
-      action: this.urssaf.manual ? 'urssaf.payment_recorded' : 'urssaf.payment_simulated',
+      actorUserId: adminId,
+      action: this.urssaf.simulated
+        ? 'urssaf.payment_simulated'
+        : 'urssaf.payment_recorded',
       subjectType: 'payment',
       subjectId: paymentId,
-      metadata: { outcome },
+      metadata: { outcome, mode: this.urssaf.mode },
       requestId,
     });
     this.logger.log({ event: 'urssaf.payment_recorded', paymentId, outcome });
@@ -984,8 +1096,9 @@ export class BookingPaymentsService {
   private assertAdminAnswers(): void {
     if (!this.urssaf.adminAnswers) {
       throw new ForbiddenException({
+        // The code stays for the admin console, which reads it: the advance is off.
         code: 'URSSAF_NOT_MANUAL_OR_SIMULATED',
-        message: 'Only a simulated or manual gateway lets an admin answer for URSSAF.',
+        message: 'The immediate advance is off on this server: nothing to answer.',
       });
     }
   }

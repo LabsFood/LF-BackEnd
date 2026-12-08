@@ -25,7 +25,11 @@ import {
   PaymentInvoiceSnapshot,
   renderPaymentInvoicePdf,
 } from './payment-invoice-document';
-import { legacyInvoicingEnabled, legacyInvoicingOff } from './legacy-invoicing';
+import {
+  invoicesUploaded,
+  legacyInvoicingEnabled,
+  legacyInvoicingOff,
+} from './legacy-invoicing';
 import { htOf, SERVICE_VAT_RATE_BPS } from './payouts/net-price';
 import { sasIdentity } from './sas-identity';
 
@@ -34,6 +38,13 @@ const METHOD_LABEL: Record<string, string> = {
   cesu: 'CESU',
   avance_immediate: 'avance immédiate',
 };
+
+export interface IssuedInvoice {
+  id: string;
+  invoiceNumber: string;
+  issuedAt: Date;
+}
+const ISSUED_SELECT = { id: true, invoiceNumber: true, issuedAt: true } as const;
 
 /** Read links are short-lived, like the KYC ones: a leaked link dies in minutes. */
 const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
@@ -72,15 +83,18 @@ export class PaymentInvoicesService {
   /**
    * Issues and stores the client's invoice of a payment, in its own transaction.
    * Idempotent. For the « prix net » payments settled outside the card webhook (CESU,
-   * avance immédiate), when the SAS records the money as received.
+   * avance immédiate), when the SAS records the money as received, or, with URSSAF's
+   * API, when the request is sent: method 050 carries the invoice number and date.
+   * `null` under the former invoicing, and while the admins upload the invoices.
    */
-  async issueNow(paymentId: string, paidAt: Date): Promise<void> {
+  async issueNow(paymentId: string, paidAt: Date): Promise<IssuedInvoice | null> {
     // Facture A only ever covered card payments, issued by the webhook.
-    if (legacyInvoicingEnabled(this.config)) return;
+    if (legacyInvoicingEnabled(this.config) || invoicesUploaded(this.config)) return null;
     const invoice = await this.prisma.$transaction((tx) =>
       this.issue(tx, paymentId, paidAt),
     );
     await this.archive(invoice.id);
+    return invoice;
   }
 
   /**
@@ -95,10 +109,10 @@ export class PaymentInvoicesService {
     tx: Prisma.TransactionClient,
     paymentId: string,
     paidAt: Date,
-  ): Promise<{ id: string; invoiceNumber: string }> {
+  ): Promise<IssuedInvoice> {
     const existing = await tx.paymentInvoice.findUnique({
       where: { paymentId },
-      select: { id: true, invoiceNumber: true },
+      select: ISSUED_SELECT,
     });
     if (existing) return existing;
 
@@ -230,7 +244,7 @@ export class PaymentInvoicesService {
         currency: payment.currency,
         snapshot: snapshot as unknown as Prisma.InputJsonValue,
       },
-      select: { id: true, invoiceNumber: true },
+      select: ISSUED_SELECT,
     });
   }
 
@@ -311,9 +325,26 @@ export class PaymentInvoicesService {
     }
   }
 
-  /** The caller's invoices, as client or as the chef they were issued for. */
+  /**
+   * The caller's invoices, as client or as the chef they were issued for: the ones the
+   * platform generated and the ones admins uploaded (`INVOICING_MODE=upload`).
+   */
   async listMine(clerkUserId: string, bookingId?: string): Promise<PaymentInvoiceDto[]> {
     const user = await this.users.ensurePersistedFromClerk(clerkUserId);
+    const uploaded = await this.prisma.sessionInvoice.findMany({
+      where: { booking: this.bookingOf(user.id), ...(bookingId ? { bookingId } : {}) },
+      select: {
+        id: true,
+        invoiceNumber: true,
+        invoiceDate: true,
+        amountTtcCents: true,
+        currency: true,
+        bookingId: true,
+        booking: {
+          select: { reference: true, chefProfile: { select: { displayName: true } } },
+        },
+      },
+    });
     const rows = await this.prisma.paymentInvoice.findMany({
       where: { ...this.ownedBy(user.id), ...(bookingId ? { bookingId } : {}) },
       orderBy: { issuedAt: 'desc' },
@@ -329,17 +360,30 @@ export class PaymentInvoicesService {
         chefProfile: { select: { displayName: true } },
       },
     });
-    return rows.map((row) => ({
-      id: row.id,
-      invoiceNumber: row.invoiceNumber,
-      issuedAt: row.issuedAt,
-      amountTtcCents: row.amountTtcCents,
-      currency: row.currency,
-      bookingId: row.bookingId,
-      bookingReference: row.booking.reference,
-      chefDisplayName: row.chefProfile.displayName,
-      pdfReady: row.storagePath !== null,
-    }));
+    return [
+      ...uploaded.map((row) => ({
+        id: row.id,
+        invoiceNumber: row.invoiceNumber,
+        issuedAt: row.invoiceDate,
+        amountTtcCents: row.amountTtcCents,
+        currency: row.currency,
+        bookingId: row.bookingId,
+        bookingReference: row.booking.reference,
+        chefDisplayName: row.booking.chefProfile.displayName,
+        pdfReady: true,
+      })),
+      ...rows.map((row) => ({
+        id: row.id,
+        invoiceNumber: row.invoiceNumber,
+        issuedAt: row.issuedAt,
+        amountTtcCents: row.amountTtcCents,
+        currency: row.currency,
+        bookingId: row.bookingId,
+        bookingReference: row.booking.reference,
+        chefDisplayName: row.chefProfile.displayName,
+        pdfReady: row.storagePath !== null,
+      })),
+    ].sort((a, b) => b.issuedAt.getTime() - a.issuedAt.getTime());
   }
 
   /**
@@ -349,10 +393,16 @@ export class PaymentInvoicesService {
    */
   async downloadUrl(clerkUserId: string, invoiceId: string): Promise<DocumentLinkDto> {
     const user = await this.users.ensurePersistedFromClerk(clerkUserId);
-    const invoice = await this.prisma.paymentInvoice.findFirst({
-      where: { id: invoiceId, ...this.ownedBy(user.id) },
-      select: { id: true, invoiceNumber: true, storagePath: true },
-    });
+    const invoice =
+      (await this.prisma.paymentInvoice.findFirst({
+        where: { id: invoiceId, ...this.ownedBy(user.id) },
+        select: { id: true, invoiceNumber: true, storagePath: true },
+      })) ??
+      // An invoice an admin uploaded: its file is already stored.
+      (await this.prisma.sessionInvoice.findFirst({
+        where: { id: invoiceId, booking: this.bookingOf(user.id) },
+        select: { id: true, invoiceNumber: true, storagePath: true },
+      }));
     if (!invoice) {
       throw new NotFoundException({
         code: 'INVOICE_NOT_FOUND',
@@ -381,6 +431,11 @@ export class PaymentInvoicesService {
   }
 
   private ownedBy(userId: string): Prisma.PaymentInvoiceWhereInput {
+    return { OR: [{ clientId: userId }, { chefProfile: { userId } }] };
+  }
+
+  /** The same owners, seen from the booking an uploaded invoice belongs to. */
+  private bookingOf(userId: string): Prisma.BookingWhereInput {
     return { OR: [{ clientId: userId }, { chefProfile: { userId } }] };
   }
 

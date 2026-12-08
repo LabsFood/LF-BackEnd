@@ -272,11 +272,12 @@ export class AdminUrssafController {
   @Post('urssaf-links/:id/decision')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Record URSSAF’s answer to an enrolment (simulated or manual)',
+    summary: 'Record or override URSSAF’s answer to an enrolment',
     description:
-      'Only while `URSSAF_GATEWAY` is `simulated` (an admin answers in URSSAF’s place) ' +
-      'or `manual` (the admin copies the answer shown on the intermediary’s space). ' +
-      'Sets the enrolment `active` or `refused`.',
+      'Any `URSSAF_GATEWAY` but `disabled`: `simulated` (an admin answers in URSSAF’s ' +
+      'place), `manual` (the admin copies the answer shown on the intermediary’s space), ' +
+      '`sandbox` and `live` (the admin overrides the API, for example to reopen a link ' +
+      'an account refusal closed). Sets the enrolment `active` or `refused`.',
   })
   @ApiParam({ name: 'id', description: 'The enrolment id.', example: LINK_ID })
   @ApiOkResponse({
@@ -285,7 +286,7 @@ export class AdminUrssafController {
   })
   @ApiForbiddenResponse({
     description:
-      'Not an admin, or `URSSAF_NOT_MANUAL_OR_SIMULATED`: no admin answers on this gateway.',
+      'Not an admin, or `URSSAF_NOT_MANUAL_OR_SIMULATED`: the immediate advance is off.',
   })
   @ApiNotFoundResponse({ description: 'No enrolment with this id.' })
   @ApiAdminAuthResponses()
@@ -323,6 +324,10 @@ export class AdminUrssafController {
         externalReference: 'UNI-2026-000123',
         transmittedAt: '2026-10-13T09:30:00.000Z',
         failureReason: null,
+        // With the API: the client's debit failed (60, 120, 260); null otherwise.
+        unpaid: null,
+        gateway: 'live',
+        awaitingInvoice: false,
         createdAt: '2026-10-13T09:12:00.000Z',
         paidAt: null,
         booking: {
@@ -365,7 +370,7 @@ export class AdminUrssafController {
   })
   @ApiForbiddenResponse({
     description:
-      'Not an admin, or `URSSAF_NOT_MANUAL_OR_SIMULATED`: no admin answers on this gateway.',
+      'Not an admin, or `URSSAF_NOT_MANUAL_OR_SIMULATED`: the immediate advance is off.',
   })
   @ApiNotFoundResponse({ description: 'No immediate-advance request with this id.' })
   @ApiAdminAuthResponses()
@@ -386,13 +391,14 @@ export class AdminUrssafController {
   @Post('urssaf-payments/:id/outcome')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Record URSSAF’s answer to a payment request (simulated or manual)',
+    summary: 'Record or override URSSAF’s answer to a payment request',
     description:
-      'Only while `URSSAF_GATEWAY` is `simulated` or `manual`. `paid` settles the ' +
-      'prestation; in simulated mode the commission debit starts, in manual mode it ' +
-      'waits for the admin (chef transactions summary). `refused` fails the request, ' +
-      'and the client can pay another way. In manual mode `paid` needs ' +
-      '`externalReference`, given here or at transmission.',
+      'Any `URSSAF_GATEWAY` but `disabled`; with the API (`sandbox`, `live`) it overrides ' +
+      'the job: a request left from the manual mode, an unpaid one, one stuck. `paid` ' +
+      'settles the prestation; the commission debit starts, except in manual mode where ' +
+      'it waits for the admin (chef transactions summary). `refused` fails the request, ' +
+      'and the client can pay another way. `paid` needs `externalReference` (here or at ' +
+      'transmission) for a request URSSAF’s API never gave an id.',
   })
   @ApiParam({ name: 'id', description: 'The payment id.', example: PAYMENT_ID })
   @ApiOkResponse({
@@ -407,7 +413,7 @@ export class AdminUrssafController {
   })
   @ApiForbiddenResponse({
     description:
-      'Not an admin, or `URSSAF_NOT_MANUAL_OR_SIMULATED`: no admin answers on this gateway.',
+      'Not an admin, or `URSSAF_NOT_MANUAL_OR_SIMULATED`: the immediate advance is off.',
   })
   @ApiNotFoundResponse({ description: 'No immediate-advance request with this id.' })
   @ApiAdminAuthResponses()

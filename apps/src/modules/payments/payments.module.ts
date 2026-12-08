@@ -39,12 +39,17 @@ import {
   ChefBankAccountController,
 } from './bank-accounts/chef-bank-accounts.controller';
 import { ChefBankAccountsService } from './bank-accounts/chef-bank-accounts.service';
+import { UrssafApiClient } from './urssaf-api.client';
 import { UrssafGateway } from './urssaf.gateway';
+import { UrssafPaymentRequestsService } from './urssaf-payment-requests.service';
+import { UrssafRegistrationService } from './urssaf-registration.service';
 import {
   AdminUrssafDossiersController,
   UrssafDossiersController,
 } from './urssaf-dossiers.controller';
 import { UrssafDossiersService } from './urssaf-dossiers.service';
+import { AdminSessionInvoicesController } from './session-invoices.controller';
+import { SessionInvoicesService } from './session-invoices.service';
 
 /**
  * Everything that touches money: card payments, prefinanced CESU, the URSSAF
@@ -74,6 +79,7 @@ import { UrssafDossiersService } from './urssaf-dossiers.service';
     SepaMandatesController,
     FiscalAttestationsController,
     PaymentInvoicesController,
+    AdminSessionInvoicesController,
     AdminChefPayoutsController,
     ChefPayoutStatementsController,
     ChefOwnPayoutsController,
@@ -83,8 +89,11 @@ import { UrssafDossiersService } from './urssaf-dossiers.service';
   providers: [
     PaymentsService,
     BookingPaymentsService,
+    UrssafApiClient,
     UrssafGateway,
     UrssafDossiersService,
+    UrssafRegistrationService,
+    UrssafPaymentRequestsService,
     ChefTransactionsService,
     CesuPaymentsService,
     CommissionDebitsService,
@@ -92,6 +101,7 @@ import { UrssafDossiersService } from './urssaf-dossiers.service';
     SepaMandatesService,
     FiscalAttestationsService,
     PaymentInvoicesService,
+    SessionInvoicesService,
     ChefPayoutsService,
     AccountingExportService,
     BankReconciliationService,

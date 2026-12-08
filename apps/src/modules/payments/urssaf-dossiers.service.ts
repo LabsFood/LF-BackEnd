@@ -219,6 +219,16 @@ export class UrssafDossiersService {
     };
   }
 
+  /**
+   * The decrypted dossier, for method 010 (`UrssafRegistrationService`). Server use
+   * only: never returned by a route, never logged.
+   */
+  async readForRegistration(userId: string, storagePath: string): Promise<UrssafDossier> {
+    const dossier = await this.read(userId, storagePath);
+    this.logger.log({ event: 'urssaf.dossier_read_for_registration', userId });
+    return dossier;
+  }
+
   private key(userId: string): Buffer {
     try {
       return cipherKey(this.config.get<string>('urssaf.kycEncryptionKey'));

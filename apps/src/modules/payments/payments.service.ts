@@ -31,7 +31,7 @@ import {
   settlePayment,
 } from './payment-settlement';
 import { assertMethodCombinable } from './payment-mix';
-import { legacyInvoicingEnabled } from './legacy-invoicing';
+import { invoicesUploaded, legacyInvoicingEnabled } from './legacy-invoicing';
 
 /** PaymentIntent states that can still be confirmed by the client. */
 const CONFIRMABLE_INTENT_STATUSES = new Set<Stripe.PaymentIntent.Status>([
@@ -721,18 +721,20 @@ export class PaymentsService {
       });
       // The client's invoice, numbered in the same transaction: the SAS's own (« prix
       // net ») or facture A in the chef's name (former invoicing). The PDF is drawn once
-      // the transaction is committed.
-      const invoice = await this.invoices.issue(tx, payment.id, paidAt);
+      // the transaction is committed. None while the admins upload them.
+      const invoice = invoicesUploaded(this.config)
+        ? null
+        : await this.invoices.issue(tx, payment.id, paidAt);
       return { ...settled, invoice };
     });
-    await this.invoices.archive(outcome.invoice.id);
+    if (outcome.invoice) await this.invoices.archive(outcome.invoice.id);
     if (!legacyInvoicingEnabled(this.config)) await this.payouts.payCardNow(payment.id);
 
     this.logger.log(
       `Payment ${payment.id} succeeded (booking ${payment.bookingId}); ` +
         `${outcome.coveredAmountCents}/${outcome.bookingAmountTtcCents} covered` +
         `${outcome.bookingConfirmed ? ', booking confirmed' : ''}; ` +
-        `invoice ${outcome.invoice.invoiceNumber}.`,
+        `invoice ${outcome.invoice?.invoiceNumber ?? 'to upload'}.`,
     );
   }
 

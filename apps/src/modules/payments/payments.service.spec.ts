@@ -74,6 +74,7 @@ describe('PaymentsService', () => {
   let invoices: { issue: jest.Mock; archive: jest.Mock };
   let service: PaymentsService;
   let legacyOn: boolean;
+  let uploadOn: boolean;
   let payouts: { payCardNow: jest.Mock };
 
   /** Amount already settled on the booking, as the coverage sum sees it. */
@@ -81,6 +82,7 @@ describe('PaymentsService', () => {
 
   beforeEach(() => {
     legacyOn = true;
+    uploadOn = false;
     payouts = { payCardNow: jest.fn() };
     tx = {
       booking: {
@@ -144,7 +146,11 @@ describe('PaymentsService', () => {
             ? 3
             : key === 'payments.legacyInvoicing'
               ? legacyOn
-              : fallback,
+              : key === 'payments.invoicingMode'
+                ? uploadOn
+                  ? 'upload'
+                  : 'generated'
+                : fallback,
     );
     const config = { get, getOrThrow: get };
 
@@ -551,6 +557,25 @@ describe('PaymentsService', () => {
       expect(invoices.archive).toHaveBeenCalledWith('invoice-1');
       expect(tx.booking.update).toHaveBeenCalled();
       // The net goes to the batch cooker right after the charge, with its autofacture.
+      expect(payouts.payCardNow).toHaveBeenCalledWith('payment-1');
+    });
+
+    it('issues no invoice when the admins upload them, and still pays the batch cooker', async () => {
+      legacyOn = false;
+      uploadOn = true;
+      prisma.payment.findUnique.mockResolvedValue({
+        id: 'payment-1',
+        purpose: 'service',
+        bookingId: 'booking-1',
+        status: 'pending',
+        amountTtc: 12_500,
+      });
+
+      await service.handlePaymentIntentSucceeded(intent);
+
+      expect(invoices.issue).not.toHaveBeenCalled();
+      expect(invoices.archive).not.toHaveBeenCalled();
+      expect(tx.booking.update).toHaveBeenCalled();
       expect(payouts.payCardNow).toHaveBeenCalledWith('payment-1');
     });
 

@@ -1,0 +1,233 @@
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import { SentryCron } from '@sentry/nestjs';
+
+import { AuditService } from '../../common/audit/audit.service';
+import { stackOf } from '../../common/logging/app-logger';
+import { GeoService } from '../../integrations/geo.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import {
+  inscriptionProblems,
+  linkStateFromTransmission,
+  toInscriptionBody,
+  type LinkState,
+} from './domain/urssaf-api.rules';
+import { UrssafApiClient, UrssafApiError } from './urssaf-api.client';
+import { UrssafDossiersService } from './urssaf-dossiers.service';
+import { UrssafGateway } from './urssaf.gateway';
+
+const PROBLEM_MESSAGES: Record<string, string> = {
+  INVALID_NAME: 'Letters A to Z, spaces, hyphens and apostrophes only.',
+  INVALID_EMAIL: 'An email address URSSAF accepts (no apostrophe or accent).',
+  REQUIRED: 'Required.',
+  TOO_LONG: 'At most 38 characters.',
+};
+
+/** Clients checked per run: method 020 allows 300 calls a minute. */
+const BATCH = 100;
+
+/**
+ * Method 010 (register a client) and 020 (may we transmit for them?), in `sandbox`
+ * and `live`. A client is registered once (`urssaf_client_dossiers.urssaf_client_id`);
+ * URSSAF then emails them to accept, and their links open when 020 answers `OK`.
+ *
+ * Logs ids only: the dossier is read decrypted here and never leaves for the logs.
+ */
+@Injectable()
+export class UrssafRegistrationService {
+  private readonly logger = new Logger(UrssafRegistrationService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly dossiers: UrssafDossiersService,
+    private readonly geo: GeoService,
+    private readonly client: UrssafApiClient,
+    private readonly urssaf: UrssafGateway,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** The client's URSSAF id, registering them first if needed. */
+  async register(userId: string): Promise<string> {
+    const row = await this.prisma.urssafClientDossier.findUnique({ where: { userId } });
+    if (!row) {
+      throw new UnprocessableEntityException({
+        code: 'URSSAF_DOSSIER_MISSING',
+        message: 'The URSSAF dossier comes first.',
+      });
+    }
+    if (row.urssafClientId) return row.urssafClientId;
+
+    const dossier = await this.dossiers.readForRegistration(userId, row.storagePath);
+    const commune = await this.geo.assertCommune(
+      dossier.address.postalCode,
+      dossier.address.city,
+      'address.city',
+    );
+    const addressCommune = {
+      code: commune?.code ?? '',
+      label: commune?.nom ?? dossier.address.city,
+    };
+    const problems = inscriptionProblems(dossier, addressCommune);
+    if (problems.length > 0) {
+      throw new UnprocessableEntityException({
+        code: 'URSSAF_DOSSIER_INVALID',
+        message: 'Some answers cannot be sent to URSSAF as they are.',
+        errors: problems.map((p) => ({
+          ...p,
+          message: PROBLEM_MESSAGES[p.code] ?? p.code,
+        })),
+      });
+    }
+
+    const { body, warnings } = toInscriptionBody(dossier, addressCommune);
+    let idClient: string;
+    try {
+      ({ idClient } = await this.client.registerClient(body));
+    } catch (error) {
+      throw await this.registrationFailed(userId, error);
+    }
+
+    // Conditional: two concurrent registrations keep the first id.
+    await this.prisma.urssafClientDossier.updateMany({
+      where: { userId, urssafClientId: null },
+      data: { urssafClientId: idClient, registeredAt: new Date() },
+    });
+    await this.audit.record({
+      actorType: 'system',
+      action: 'urssaf.client_registered',
+      subjectType: 'user',
+      subjectId: userId,
+      metadata: { mode: this.urssaf.mode, warnings },
+    });
+    this.logger.log({ event: 'urssaf.client_registered', userId, warnings });
+    return idClient;
+  }
+
+  /**
+   * Method 020 for one client: opens or refuses their waiting links. `null` when the
+   * client is not registered yet.
+   */
+  async refreshClient(userId: string, knownId?: string): Promise<LinkState | null> {
+    const idClient =
+      knownId ??
+      (await this.prisma.urssafClientDossier.findUnique({ where: { userId } }))
+        ?.urssafClientId;
+    if (!idClient) return null;
+
+    const { statut } = await this.client.transmissionStatus({ idClient });
+    const state = linkStateFromTransmission(statut);
+    if (state === 'active') {
+      await this.prisma.urssafLink.updateMany({
+        where: { clientId: userId, status: 'pending' },
+        data: { status: 'active', refusalReason: null, decidedAt: new Date() },
+      });
+    } else if (state === 'blocked') {
+      await this.prisma.urssafLink.updateMany({
+        where: { clientId: userId, status: 'pending' },
+        data: {
+          status: 'refused',
+          refusalReason: `URSSAF ${statut.code}: ${statut.description ?? ''}`.trim(),
+          decidedAt: new Date(),
+        },
+      });
+    }
+    this.logger.log({
+      event: 'urssaf.transmission_status',
+      userId,
+      state,
+      code: statut.code,
+    });
+    return state;
+  }
+
+  /** Every 30 min: registers and checks the clients whose links wait on URSSAF. */
+  @Cron(CronExpression.EVERY_30_MINUTES, { name: 'urssaf-links-refresh' })
+  @SentryCron('urssaf-links-refresh', {
+    checkinMargin: 10,
+    maxRuntime: 10,
+    failureIssueThreshold: 2,
+  })
+  async refreshPending(): Promise<Record<string, number>> {
+    if (!this.urssaf.callsApi) return { skipped: 1 };
+    const started = Date.now();
+    const counts: Record<string, number> = {};
+    try {
+      const waiting = await this.prisma.urssafLink.findMany({
+        where: { status: 'pending' },
+        distinct: ['clientId'],
+        select: { clientId: true },
+        orderBy: { requestedAt: 'asc' },
+        take: BATCH,
+      });
+      for (const { clientId } of waiting) {
+        let outcome: string;
+        try {
+          const idClient = await this.register(clientId);
+          outcome = (await this.refreshClient(clientId, idClient)) ?? 'unregistered';
+        } catch (error) {
+          outcome = 'failed';
+          this.logger.warn({
+            event: 'urssaf.link_refresh_failed',
+            userId: clientId,
+            code:
+              (error as { response?: { code?: string } }).response?.code ??
+              (error as Error).name,
+          });
+        }
+        counts[outcome] = (counts[outcome] ?? 0) + 1;
+      }
+      this.logger.log({
+        event: 'job.urssaf_links_refresh',
+        ...counts,
+        ms: Date.now() - started,
+      });
+      return counts;
+    } catch (error) {
+      this.logger.error({ event: 'job.urssaf_links_refresh_failed' }, stackOf(error));
+      return counts;
+    }
+  }
+
+  /** Maps a failed 010 call; a refusal closes the waiting links with URSSAF's reason. */
+  private async registrationFailed(userId: string, error: unknown): Promise<Error> {
+    const api = error instanceof UrssafApiError ? error : null;
+    if (!api || api.retryable) {
+      this.logger.warn({
+        event: 'urssaf.registration_unavailable',
+        userId,
+        code: api?.code,
+      });
+      return new ServiceUnavailableException({
+        code: 'URSSAF_UNAVAILABLE',
+        message: 'URSSAF could not be reached. The request is kept and retried.',
+      });
+    }
+    await this.prisma.urssafLink.updateMany({
+      where: { clientId: userId, status: 'pending' },
+      data: {
+        status: 'refused',
+        refusalReason: `URSSAF ${api.code}: ${api.message}`,
+        decidedAt: new Date(),
+      },
+    });
+    await this.audit.record({
+      actorType: 'system',
+      action: 'urssaf.client_registered',
+      subjectType: 'user',
+      subjectId: userId,
+      outcome: 'failed',
+      metadata: { mode: this.urssaf.mode, urssafCode: api.code, status: api.status },
+    });
+    return new UnprocessableEntityException({
+      code: 'URSSAF_REGISTRATION_REFUSED',
+      message: 'URSSAF refused the registration.',
+      urssafCode: api.code,
+      urssafMessage: api.message,
+    });
+  }
+}

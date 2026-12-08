@@ -1,0 +1,9 @@
+<!-- subject: Votre facture Lab’s Food -->
+{% comment %}
+params: firstName invoiceNumber replaced bookingUrl
+To the client when an admin uploads the invoice of their session (INVOICING_MODE=upload), or replaces it. Carries the number only, never the amount or the PDF.
+{% endcomment %}
+<h1 class="h1" style="margin:0 0 20px;font-family:'Fraunces',Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-0.01em;color:#2C3E50;">{% if params.replaced %}Votre facture a été mise à jour{% else %}Votre facture est disponible{% endif %}</h1>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">{% if params.firstName %}Bonjour {{ params.firstName }},{% else %}Bonjour,{% endif %}</p>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">{% if params.replaced %}La facture de votre prestation a été remplacée par la facture n°&nbsp;<strong>{{ params.invoiceNumber }}</strong>. C’est désormais celle-ci qui fait foi.{% else %}La facture n°&nbsp;<strong>{{ params.invoiceNumber }}</strong> de votre prestation est disponible dans votre espace.{% endif %}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 20px;"><tr><td align="center" style="border-radius:12px;background:#F39C12;"><a href="{{ params.bookingUrl }}" style="display:block;padding:16px 24px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.2;font-weight:700;color:#2C3E50;text-decoration:none;border-radius:12px;">Voir ma facture&nbsp;&nbsp;→</a></td></tr></table>
