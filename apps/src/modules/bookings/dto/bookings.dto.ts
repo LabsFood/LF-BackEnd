@@ -22,6 +22,7 @@ import {
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
 import type { BookingStatus, PaymentMethod } from '../../../generated/prisma/client';
 import { PhotoConfirmDto } from '../../dishes/dto/photo.dto';
+import { REQUEST_STATES, type RequestState } from '../domain/booking-request.rules';
 import { BOOKING_STATUSES } from '../domain/booking-status';
 
 export class BookingsQueryDto extends PaginationQueryDto {
@@ -63,6 +64,30 @@ export class AdminBookingsQueryDto extends ChefBookingsQueryDto {
   @IsOptional()
   @IsUUID()
   chefId?: string;
+
+  @ApiPropertyOptional({
+    enum: REQUEST_STATES,
+    example: 'awaiting_card',
+    description:
+      'Where a booking request stands (CGV V1), as `request.state` says. Bookings of ' +
+      'the pay-to-confirm model have no request and never match.',
+  })
+  @IsOptional()
+  @IsIn(REQUEST_STATES)
+  request?: RequestState;
+
+  @ApiPropertyOptional({
+    minLength: 2,
+    maxLength: 100,
+    example: 'LF-2026',
+    description:
+      'Search, case-insensitive: the reference, the client’s name or email, ' +
+      'the batch cooker’s name, the town.',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(2, 100)
+  q?: string;
 }
 
 export class BookingMealDto {

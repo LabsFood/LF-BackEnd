@@ -231,6 +231,49 @@ describe('BookingsService', () => {
       });
     });
 
+    it('combines a status, a request state and a search without one overwriting the other', async () => {
+      await service.listFor('client', 'clerk_1', {
+        status: 'pending',
+        request: 'awaiting_card',
+        q: ' LF-2026 ',
+      });
+
+      const { where } = prisma.booking.findMany.mock.calls[0][0];
+      expect(where.status).toBe('pending');
+      expect(where.AND).toEqual([
+        expect.objectContaining({ paymentMethod: { not: null }, requestedAt: null }),
+        {
+          OR: expect.arrayContaining([
+            { reference: { contains: 'LF-2026', mode: 'insensitive' } },
+            { client: { fullName: { contains: 'LF-2026', mode: 'insensitive' } } },
+            {
+              chefProfile: { displayName: { contains: 'LF-2026', mode: 'insensitive' } },
+            },
+          ]),
+        },
+      ]);
+      expect(prisma.booking.count.mock.calls[0][0].where).toBe(where);
+    });
+
+    it('counts every status and request state, zero included', async () => {
+      prisma.booking.count.mockResolvedValue(3);
+      (prisma.booking as Record<string, jest.Mock>).groupBy = jest
+        .fn()
+        .mockResolvedValue([{ status: 'confirmed', _count: { _all: 2 } }]);
+
+      const counts = await service.adminCounts();
+
+      expect(counts.total).toBe(3);
+      expect(counts.status).toMatchObject({ confirmed: 2, pending: 0, disputed: 0 });
+      expect(counts.request).toEqual({
+        awaiting_card: 3,
+        awaiting_chef: 3,
+        accepted: 3,
+        refused: 3,
+        expired: 3,
+      });
+    });
+
     it('says how a booking is paid from money that came in, not an abandoned card', async () => {
       prisma.booking.findMany.mockResolvedValue([
         row({

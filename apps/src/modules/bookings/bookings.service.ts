@@ -79,6 +79,9 @@ import {
   CARD_WAIT_MS,
   methodProblem,
   type MethodProblem,
+  REQUEST_STATES,
+  type RequestState,
+  requestStateWhere,
 } from './domain/booking-request.rules';
 import {
   bookingAmounts,
@@ -231,6 +234,11 @@ export class BookingsService {
       ...(query.clientId && { clientId: query.clientId }),
       ...(query.chefId && { chefProfileId: query.chefId }),
       ...this.scope(caller),
+      // Apart, under AND: the request filter has its own `status`, and the search its own OR.
+      AND: [
+        ...(query.request ? [requestStateWhere(query.request)] : []),
+        ...(query.q ? [bookingSearchWhere(query.q)] : []),
+      ],
     };
     // The agenda reads forward; a client and the back office want the latest first.
     const order = role === 'chef' ? 'asc' : 'desc';
@@ -249,6 +257,30 @@ export class BookingsService {
       data: rows.map((row) => toBookingListItem(row, role, rates)),
       meta: buildPaginationMeta(bounds, total),
     };
+  }
+
+  /**
+   * `GET /admin/bookings/counts`: how many bookings in each status and each request
+   * state, over the whole base, so each choice of the console's filters shows its count.
+   */
+  async adminCounts() {
+    const [total, byStatus, byRequest] = await Promise.all([
+      this.prisma.booking.count(),
+      this.prisma.booking.groupBy({ by: ['status'], _count: { _all: true } }),
+      Promise.all(
+        REQUEST_STATES.map((state) =>
+          this.prisma.booking.count({ where: requestStateWhere(state) }),
+        ),
+      ),
+    ]);
+    const status = Object.fromEntries(
+      Object.values(BookingStatus).map((s) => [s, 0]),
+    ) as Record<BookingStatus, number>;
+    for (const g of byStatus) status[g.status] = g._count._all;
+    const request = Object.fromEntries(
+      REQUEST_STATES.map((state, i) => [state, byRequest[i]]),
+    ) as Record<RequestState, number>;
+    return { total, status, request };
   }
 
   async detailFor(role: Audience, clerkUserId: string, id: string) {
@@ -1404,4 +1436,18 @@ export class BookingsService {
       }
     }
   }
+}
+
+/** The console's search: reference, client name or email, batch cooker's name, town. */
+export function bookingSearchWhere(q: string): Prisma.BookingWhereInput {
+  const contains = { contains: q.trim(), mode: 'insensitive' as const };
+  return {
+    OR: [
+      { reference: contains },
+      { addressCity: contains },
+      { client: { fullName: contains } },
+      { client: { email: contains } },
+      { chefProfile: { displayName: contains } },
+    ],
+  };
 }

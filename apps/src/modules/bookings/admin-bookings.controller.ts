@@ -175,12 +175,48 @@ export class AdminBookingsController {
     return bytes;
   }
 
+  @Get('counts')
+  @ApiOperation({
+    summary: 'Count bookings by status and by request state',
+    description:
+      'Over the whole base, whatever the filters: what the console shows beside each ' +
+      'choice of its two filters. `request` counts only CGV V1 requests.',
+  })
+  @ApiOkResponse({
+    description: 'The counts.',
+    example: {
+      total: 47,
+      status: {
+        pending: 7,
+        confirmed: 9,
+        shopping: 2,
+        cooking: 1,
+        delivered: 3,
+        completed: 18,
+        cancelled: 6,
+        disputed: 1,
+      },
+      request: {
+        awaiting_card: 2,
+        awaiting_chef: 4,
+        accepted: 12,
+        refused: 1,
+        expired: 1,
+      },
+    },
+  })
+  @ApiAdminAuthResponses()
+  counts() {
+    return this.bookings.adminCounts();
+  }
+
   @Get()
   @ApiOperation({
     summary: 'List every booking',
     description:
       'Latest first, one page at a time. Filter by `clientId`, `chefId` (the batch ' +
-      'cooker page), `status`, and `from` / `to` on the start.',
+      'cooker page), `status`, `request` (the state of a CGV V1 request), `from` / `to` ' +
+      'on the start, and search with `q`. Filters combine.',
   })
   @ApiOkResponse({
     description: 'One page, with `meta` for the paging.',

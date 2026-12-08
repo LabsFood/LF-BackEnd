@@ -5,7 +5,9 @@ import {
   acceptBy,
   chargeDueAt,
   methodProblem,
+  REQUEST_STATES,
   requestState,
+  requestStateWhere,
   settlementPlan,
 } from './booking-request.rules';
 
@@ -171,5 +173,49 @@ describe('booking request rules (CGV V1 5.1, 5.2, 7.3)', () => {
 
   it('keeps an unsaved card request one hour', () => {
     expect(CARD_WAIT_MS).toBe(H);
+  });
+});
+
+/** A tiny evaluator of the filter shape, to check it against `requestState` row by row. */
+function matches(where: Record<string, unknown>, row: Record<string, unknown>): boolean {
+  return Object.entries(where).every(([key, cond]) => {
+    if (key === 'OR') {
+      return (cond as Record<string, unknown>[]).some((w) => matches(w, row));
+    }
+    const value = row[key];
+    if (cond === null) return value === null;
+    if (typeof cond === 'object' && cond && 'not' in cond) {
+      const not = (cond as { not: unknown }).not;
+      return not === null ? value !== null : value !== not;
+    }
+    return value === cond;
+  });
+}
+
+describe('requestStateWhere', () => {
+  const t = new Date('2026-12-01T10:00:00Z');
+  const rows: Parameters<typeof requestState>[0][] = [];
+  for (const paymentMethod of [null, 'cb'] as const)
+    for (const status of ['pending', 'confirmed', 'cancelled'] as const)
+      for (const requestedAt of [null, t])
+        for (const acceptedAt of [null, t])
+          for (const refusedAt of [null, t])
+            rows.push({
+              paymentMethod,
+              status,
+              cardSavedAt: null,
+              requestedAt,
+              acceptedAt,
+              refusedAt,
+            });
+
+  it.each(REQUEST_STATES)('selects exactly the rows labelled %s', (state) => {
+    for (const row of rows) {
+      const where = requestStateWhere(state) as unknown as Record<string, unknown>;
+      expect([row, matches(where, row as unknown as Record<string, unknown>)]).toEqual([
+        row,
+        requestState(row) === state,
+      ]);
+    }
   });
 });
