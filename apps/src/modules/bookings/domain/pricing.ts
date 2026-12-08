@@ -121,7 +121,8 @@ export const shoppingFee = (
 /**
  * Adults beyond those included, the extra dishes the client asked for (the
  * "Plats supp." counter), each dish's portions beyond those covered, and the shopping.
- * A formule is a package: it takes the shopping only.
+ * A booking made on a demo formule (`bookings.formule_id`, before service offers)
+ * is a package: it takes the shopping only.
  */
 export function supplementsFor(
   input: {
@@ -163,23 +164,16 @@ export const supplementsTotal = (s: Supplements) =>
 
 /**
  * A new booking's amounts. All of it is the service, so all of it takes the tax
- * credit; a formule keeps its own after-credit price for its part.
+ * credit.
  */
-export function bookingAmounts(
-  priceCents: number,
-  supplements: Supplements,
-  formuleAfterTaxCents?: number,
-) {
+export function bookingAmounts(priceCents: number, supplements: Supplements) {
   const extra = supplementsTotal(supplements);
   const amountTtc = priceCents + extra;
   return {
     priceCents,
     ...supplements,
     amountTtc,
-    amountAfterTax:
-      formuleAfterTaxCents === undefined
-        ? afterTaxCredit(amountTtc)
-        : formuleAfterTaxCents + afterTaxCredit(extra),
+    amountAfterTax: afterTaxCredit(amountTtc),
   };
 }
 

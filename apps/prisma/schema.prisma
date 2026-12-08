@@ -63,6 +63,11 @@ model ChefProfile {
   bio                    String?
   city                   String?                     @db.VarChar(120)
   serviceRadiusKm        Int                         @default(10) @map("service_radius_km")
+  /// Means of payment the batch cooker takes besides the card (MajorD, 08/12/2026):
+  /// they choose them in « Mode de rémunération », and a client only sees those. On by
+  /// default, so nothing changes for a cook who never touches them. Later gated by tier.
+  cesuEnabled             Boolean                     @default(true) @map("cesu_enabled")
+  immediateAdvanceEnabled Boolean                     @default(true) @map("immediate_advance_enabled")
   /// Languages spoken with clients: codes from `GET /referentials/languages`.
   languages              String[]                    @default([])
   /// What this batch cooker always brings (salt, oil…): names as typed. A computed
@@ -300,6 +305,7 @@ model Booking {
   serviceOffer              ServiceOffer            @relation(fields: [serviceOfferId], references: [id], onUpdate: NoAction, map: "fk_bookings_service_offer_id")
   payments                  Payment[]
   paymentInvoices           PaymentInvoice[]
+  sessionInvoice            SessionInvoice?
   groceryRun                GroceryRun?
   photos                    BookingPhoto[]
   mealDateChanges           BookingMealDateChange[]
@@ -337,6 +343,9 @@ model ClientProfile {
   addressStreet        String?             @map("address_street") @db.VarChar(255)
   addressCity          String?             @map("address_city") @db.VarChar(120)
   addressPostalCode    String?             @map("address_postal_code") @db.VarChar(16)
+  /// Monaco (MajorD, 06/12/2026): when the client declared being fiscally attached to
+  /// France; null when not declared. Opens the advance and CESU at a Monaco address.
+  frenchTaxResidentAt  DateTime?           @map("french_tax_resident_at") @db.Timestamptz(6)
   status               ClientProfileStatus @default(active)
   createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -840,6 +849,8 @@ model ChefApplication {
   companySiret         String?          @map("company_siret") @db.VarChar(14)
   sapPath              SapPath          @default(type_b) @map("sap_path")
   sapDeclarationNumber String?          @map("sap_declaration_number") @db.VarChar(16)
+  /// Type-b route: the cooperative that covers the candidate (proof only, 08/12/2026).
+  sapCooperativeName   String?          @map("sap_cooperative_name") @db.VarChar(120)
 
   /// Proof of consent, kept verbatim as sent by the form (FLOW-01 §8, 5 years).
   consentPrivacyPolicy Boolean  @map("consent_privacy_policy")
@@ -1441,6 +1452,30 @@ model PaymentInvoice {
   @@map("payment_invoices")
 }
 
+/// The invoice an admin uploads for a session while the platform does not invoice
+/// itself (`INVOICING_MODE=upload`, 08/12/2026): one per booking, whatever paid it. Its
+/// number and date are what URSSAF receives in the payment request (method 050).
+/// Replacing it keeps the former file in the bucket and its details in the audit.
+model SessionInvoice {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId      String   @unique(map: "uq_session_invoices_booking_id") @map("booking_id") @db.Uuid
+  invoiceNumber  String   @unique(map: "uq_session_invoices_invoice_number") @map("invoice_number") @db.VarChar(32)
+  invoiceDate    DateTime @map("invoice_date") @db.Date
+  /// The session's TTC price when the invoice was uploaded.
+  amountTtcCents Int      @map("amount_ttc_cents")
+  currency       String   @default("EUR") @db.VarChar(3)
+  /// Object key in the invoices bucket.
+  storagePath    String   @map("storage_path") @db.VarChar(512)
+  /// The admin who uploaded the current file (no FK: the audit row is the record).
+  uploadedById   String   @map("uploaded_by_id") @db.Uuid
+  uploadedAt     DateTime @map("uploaded_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  booking        Booking  @relation(fields: [bookingId], references: [id], onDelete: Restrict, map: "fk_session_invoices_booking_id")
+
+  @@map("session_invoices")
+}
+
 /// Platform commission on a payment. Rate and VAT are frozen at creation time so an
 /// audit can replay the amounts even after the configured rate changes.
 /// `chefProfileId` is denormalised (unlike on `Payment`) because "commission generated
@@ -1853,13 +1888,17 @@ enum UrssafLinkStatus {
 /// ponytail: a hard-deleted account cascades this row and leaves the sealed object,
 /// kept like the chef's KYC documents; purge it with the retention job once one exists.
 model UrssafClientDossier {
-  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId      String   @unique(map: "uq_urssaf_client_dossiers_user_id") @map("user_id") @db.Uuid
-  storagePath String   @map("storage_path") @db.VarChar(512)
-  ibanLast4   String   @map("iban_last4") @db.VarChar(4)
-  filledAt    DateTime @default(now()) @map("filled_at") @db.Timestamptz(6)
-  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade, map: "fk_urssaf_client_dossiers_user_id")
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String    @unique(map: "uq_urssaf_client_dossiers_user_id") @map("user_id") @db.Uuid
+  storagePath    String    @map("storage_path") @db.VarChar(512)
+  ibanLast4      String    @map("iban_last4") @db.VarChar(4)
+  /// URSSAF's `idClient`, returned by method 010 (API modes). Kept when the dossier
+  /// is saved again: a later change of bank details is made with URSSAF directly.
+  urssafClientId String?   @unique(map: "uq_urssaf_client_dossiers_urssaf_client_id") @map("urssaf_client_id") @db.VarChar(64)
+  registeredAt   DateTime? @map("registered_at") @db.Timestamptz(6)
+  filledAt       DateTime  @default(now()) @map("filled_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade, map: "fk_urssaf_client_dossiers_user_id")
 
   @@map("urssaf_client_dossiers")
 }

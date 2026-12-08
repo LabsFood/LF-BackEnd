@@ -630,6 +630,32 @@ describe('UsersService', () => {
       });
     });
 
+    it('stamps the French tax residence declaration once, and withdraws it', async () => {
+      jest
+        .spyOn(service, 'ensurePersistedFromClerk')
+        .mockResolvedValue(currentUser as never);
+      prisma.chefProfile.findUnique.mockResolvedValue(null);
+      prisma.clientProfile.upsert.mockResolvedValue({ id: 'profile-1' });
+      const first = new Date('2026-12-01T10:00:00Z');
+
+      prisma.clientProfile.findUnique.mockResolvedValue(null);
+      await service.updateProfileByClerkUserId('user_1', { frenchTaxResident: true });
+      const stamped = prisma.clientProfile.upsert.mock.calls.at(-1)[0];
+      expect(stamped.update.frenchTaxResidentAt).toBeInstanceOf(Date);
+      expect(stamped.update).not.toHaveProperty('frenchTaxResident');
+
+      prisma.clientProfile.findUnique.mockResolvedValue({ frenchTaxResidentAt: first });
+      await service.updateProfileByClerkUserId('user_1', { frenchTaxResident: true });
+      expect(prisma.clientProfile.upsert.mock.calls.at(-1)[0].update).toMatchObject({
+        frenchTaxResidentAt: first,
+      });
+
+      await service.updateProfileByClerkUserId('user_1', { frenchTaxResident: false });
+      expect(prisma.clientProfile.upsert.mock.calls.at(-1)[0].update).toMatchObject({
+        frenchTaxResidentAt: null,
+      });
+    });
+
     it('never writes users.role when saving a client profile', async () => {
       jest
         .spyOn(service, 'ensurePersistedFromClerk')
@@ -1553,8 +1579,8 @@ describe('UsersService', () => {
       expect(prisma.sapProfile.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { chefProfileId: 'chef-1' },
+          // The former invoicing's CESU opt-in is left as it is when not sent.
           update: {
-            acceptsCesu: false,
             declarationType: 'type_a_nova',
             novaCode: 'SAP123456789',
             cooperativeName: null,
@@ -1564,24 +1590,41 @@ describe('UsersService', () => {
       );
     });
 
-    it('upserts a type B declaration and clears the NOVA code', async () => {
+    it('lets a cooperative chef keep the route, keeping the name from the candidature', async () => {
+      prisma.sapProfile.findUnique.mockResolvedValueOnce({
+        declarationType: 'type_b_cooperative',
+        cooperativeName: 'Unico',
+        cooperativeMembershipProof: null,
+      });
       await service.updateSapProfileByClerkUserId('clerk_1', {
         declarationType: 'type_b_cooperative',
-        cooperativeName: 'Coop SAP',
-        cooperativeMembershipProof: 'https://files.test/proof.pdf',
+        acceptsCesu: true,
       });
 
       expect(prisma.sapProfile.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
           update: {
-            acceptsCesu: false,
+            acceptsCesu: true,
             declarationType: 'type_b_cooperative',
             novaCode: null,
-            cooperativeName: 'Coop SAP',
-            cooperativeMembershipProof: 'https://files.test/proof.pdf',
+            cooperativeName: 'Unico',
+            cooperativeMembershipProof: null,
           },
         }),
       );
+    });
+
+    it('refuses moving into the cooperative route from the chef space', async () => {
+      prisma.sapProfile.findUnique.mockResolvedValueOnce({
+        declarationType: 'type_a_nova',
+      });
+      await expect(
+        service.updateSapProfileByClerkUserId('clerk_1', {
+          declarationType: 'type_b_cooperative',
+          cooperativeName: 'Unico',
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.sapProfile.upsert).not.toHaveBeenCalled();
     });
 
     it('never accepts the URSSAF status nor a CRCESU number from the caller', async () => {

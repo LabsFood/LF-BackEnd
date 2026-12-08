@@ -208,10 +208,12 @@ export class FiscalAttestationsService {
         },
         booking: {
           ...(clientId ? { clientId } : {}),
-          // A prestation in Monaco gives no French tax credit (MajorD, 2026-12-02).
+          // A prestation in Monaco gives no French tax credit (MajorD, 2026-12-02),
+          // unless the client declared being fiscally attached to France (06/12).
           OR: [
             { addressPostalCode: null },
             { addressPostalCode: { notIn: [...POSTCODES_OUTSIDE_FRANCE] } },
+            { client: { clientProfile: { frenchTaxResidentAt: { not: null } } } },
           ],
         },
       },

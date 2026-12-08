@@ -61,3 +61,5 @@ graphify-out/*
 
 # Banc import de recettes IA : fiches de cuisiniers et résultats, jamais commités
 apps/bench-recettes/
+# URSSAF sandbox test book traces (npm run urssaf:sandbox)
+apps/urssaf-traces/

@@ -143,7 +143,11 @@ describe('ChefApplicationsAdminService.approve', () => {
     expect(prisma.sapProfile.upsert).toHaveBeenCalledWith({
       where: { chefProfileId: 'cp-1' },
       update: {},
-      create: { chefProfileId: 'cp-1', declarationType: 'type_a_nova' },
+      create: {
+        chefProfileId: 'cp-1',
+        declarationType: 'type_a_nova',
+        novaCode: 'SAP443061841',
+      },
     });
   });
 

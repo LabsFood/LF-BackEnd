@@ -41,6 +41,8 @@ describe('renderWithdrawalFormPdf', () => {
     ]) {
       expect(text).toContain(fact);
     }
+    // MajorD, 06/12: the batch cooker's SIREN is not the client's business.
+    expect(text).not.toContain('SIREN');
   });
 });
 
@@ -50,7 +52,6 @@ describe('renderDeboursMandatePdf', () => {
     reference: 'LF-2026-0042',
     clientName: 'Sophie Martin',
     chefName: 'Marie Dupont EI',
-    chefSiren: '443061841',
     startsAt: new Date('2026-12-10T08:00:00.000Z'),
     address: '3 rue des Lilas, 93100 Montreuil',
     meals: ['Dahl de lentilles', 'Gratin dauphinois'],
@@ -71,7 +72,6 @@ describe('renderDeboursMandatePdf', () => {
       "LAB'S FOOD - BATCHCOOKING",
       'RCS Paris 131 895 203',
       'Marie Dupont EI',
-      '443061841',
       'Dahl de lentilles',
       'au centime près',
       'article 1994 du Code civil',

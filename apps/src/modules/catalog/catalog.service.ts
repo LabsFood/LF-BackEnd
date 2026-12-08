@@ -34,7 +34,6 @@ import { SuggestionsService } from '../dishes/suggestions.service';
 import {
   CreateMealDto,
   CreateMenuWeekDto,
-  UpdateFormuleDto,
   UpdateMealDto,
   UpdateMenuWeekDto,
 } from './dto/catalog-admin.dto';
@@ -413,17 +412,6 @@ export class CatalogService {
       );
     }
     return mealIds;
-  }
-
-  listFormules() {
-    return this.prisma.formule.findMany({ orderBy: { createdAt: 'desc' } });
-  }
-
-  updateFormule(id: string, payload: UpdateFormuleDto) {
-    return this.prisma.formule.update({
-      where: { id },
-      data: payload,
-    });
   }
 }
 

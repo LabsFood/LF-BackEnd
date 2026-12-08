@@ -519,11 +519,14 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
   state (`not-due`, `due`, `processing`, `paid`, `failed`), the amounts and the
   methods this client can use with this batch cooker. A method the batch cooker
   does not take is left out; `dueNowCents` is computed here, never in the browser.
-- **What a batch cooker takes is derived, not declared twice**: card when their
-  Stripe account can be charged and paid out, CESU when `sap_profiles.accepts_cesu`,
-  an active SEPA mandate and the platform's `CESU_PLATFORM_NAN` (the client pays
-  Lab’s Food Batchcooking SAS, never the batch cooker), immediate advance when
-  `sap_profiles.urssaf_tiers_prestation_status = active`.
+- **What a batch cooker takes** (`chef-cesu-info.ts`): card when their Stripe
+  account can be charged and paid out, always; CESU (paid to the platform's
+  `CESU_PLATFORM_NAN`, never to the batch cooker) and the immediate advance (under
+  the SAS SAP number) when the batch cooker takes them: `chef_profiles.cesu_enabled`,
+  `immediate_advance_enabled`, on by default, set with
+  `GET|PATCH /me/chef-profile/payment-methods` (MajorD, 08/12; later gated by tier).
+  Under `LEGACY_INVOICING_ENABLED` the former opt-in, habilitation and SEPA mandate
+  apply instead.
 - **Card**: `POST /payments/checkout-session` returns a Stripe Checkout `url`. A
   destination charge: the batch cooker receives the amount less the commission,
   withheld by Stripe. The amount is recomputed (`409 AMOUNT_MISMATCH`), return URLs

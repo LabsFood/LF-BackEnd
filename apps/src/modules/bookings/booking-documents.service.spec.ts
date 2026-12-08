@@ -48,7 +48,6 @@ const booking = (over: Record<string, unknown> = {}) => ({
   client: { email: 'sophie@example.com', fullName: 'Sophie Martin' },
   chefProfile: { displayName: 'Chef Marie', ...LEGAL },
   serviceOffer: { name: 'Session 3 h' },
-  formule: null,
   quote: null,
   bookingMeals: [{ meal: { name: 'Dahl de lentilles' } }],
   shoppingList: null,
@@ -121,7 +120,7 @@ describe('BookingDocumentsService', () => {
       });
       expect(documents.renderWithdrawalFormPdf).toHaveBeenCalledWith({
         reference: 'LF-2026-0042',
-        chefName: 'Marie Dupont EI',
+        chefName: 'Chef Marie',
         bookedOn: new Date('2026-11-29T09:00:00.000Z'),
         clientName: 'Sophie Martin',
         clientAddress: '3 rue des Lilas, 93100 Montreuil',
@@ -212,12 +211,13 @@ describe('BookingDocumentsService', () => {
         title: 'Session 3 h',
         address: '3 rue des Lilas, 93100 Montreuil',
         priceCents: 12_000,
-        chefName: 'Marie Dupont EI',
+        chefName: 'Chef Marie',
         // 30 November → 14 December, a Monday.
         withdrawalUntil: new Date('2026-12-14T22:59:59.999Z'),
         earlyExecution: false,
       });
-      expect(sent.chefIdentity).toContain('SIREN 443061841');
+      // Lab’s Food sells: the batch cooker's legal identity is not in the email.
+      expect(sent).not.toHaveProperty('chefIdentity');
       expect(sent.files.map((f: { name: string }) => f.name)).toEqual([
         'CGV-LabsFood-v1.0.pdf',
         'formulaire-retractation-LF-2026-0042.pdf',

@@ -42,7 +42,6 @@ export const BOOKING_ITEM_EXAMPLE = {
   },
   chef: { id: 'c2eebc99-9c0b-4ef8-bb6d-6bb9bd380a33', displayName: 'Chef Marie D.' },
   serviceOffer: { id: '9c3ebc99-9c0b-4ef8-bb6d-6bb9bd380a99', name: 'Session 3 h' },
-  formule: null,
   paymentMethods: ['cb'],
   paidCents: 24000,
   netCents: 19680,

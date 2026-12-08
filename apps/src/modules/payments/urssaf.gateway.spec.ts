@@ -29,6 +29,19 @@ describe('UrssafGateway', () => {
     expect(reference).toMatch(/^SIM-/);
   });
 
+  it.each(['sandbox', 'live'])(
+    'never invents a simulated reference in %s mode',
+    async (mode) => {
+      const api = gateway(mode);
+      expect(api.callsApi).toBe(true);
+      // An admin may still override the API (08/12/2026).
+      expect(api.adminAnswers).toBe(true);
+      await expect(api.submitPaymentRequest(REQUEST)).rejects.toThrow(
+        /UrssafPaymentRequestsService/,
+      );
+    },
+  );
+
   it('lets no admin answer when disabled', () => {
     expect(gateway('disabled').adminAnswers).toBe(false);
   });

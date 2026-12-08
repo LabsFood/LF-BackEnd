@@ -18,6 +18,7 @@ const PLATFORM_NAN = '7654321';
 beforeEach(() => {
   process.env.CESU_PLATFORM_NAN = PLATFORM_NAN;
   process.env.CESU_PLATFORM_NAME = 'Lab’s Food';
+  delete process.env.LEGACY_INVOICING_ENABLED;
 });
 
 afterAll(() => {
@@ -29,6 +30,8 @@ const CESU_READY_CHEF = {
   id: 'chef-1',
   isActive: true,
   isVerified: true,
+  cesuEnabled: true,
+  immediateAdvanceEnabled: true,
   sapProfile: { acceptsCesu: true },
   sepaMandate: { status: 'active' },
 };
@@ -327,11 +330,14 @@ describe('CesuPaymentsService', () => {
       );
     });
 
-    it('refuses a chef who has not opted in to CESU', async () => {
+    it('refuses a chef who has not opted in to CESU, under the former invoicing', async () => {
+      process.env.LEGACY_INVOICING_ENABLED = 'true';
       prisma.booking.findFirst.mockResolvedValue({
         ...PENDING_BOOKING,
         chefProfile: {
           ...CESU_READY_CHEF,
+          cesuEnabled: true,
+          immediateAdvanceEnabled: true,
           sapProfile: { acceptsCesu: false },
         },
       });
@@ -341,7 +347,8 @@ describe('CesuPaymentsService', () => {
       );
     });
 
-    it('refuses a chef with no active mandate: their commission could not be debited', async () => {
+    it('refuses a chef with no active mandate under the former invoicing: their commission could not be debited', async () => {
+      process.env.LEGACY_INVOICING_ENABLED = 'true';
       prisma.booking.findFirst.mockResolvedValue({
         ...PENDING_BOOKING,
         chefProfile: { ...CESU_READY_CHEF, sepaMandate: { status: 'pending' } },
@@ -679,6 +686,8 @@ describe('CesuPaymentsService', () => {
         displayName: 'Chef Marie D.',
         isActive: true,
         isVerified: true,
+        cesuEnabled: true,
+        immediateAdvanceEnabled: true,
         sapProfile: { acceptsCesu: true },
         sepaMandate: { status: 'active' },
       });
@@ -694,12 +703,15 @@ describe('CesuPaymentsService', () => {
       expect(info.supportedIssuers).toContain('domiserve');
     });
 
-    it('withholds the NAN for a chef who has not opted in', async () => {
+    it('withholds the NAN for a chef who has not opted in, under the former invoicing', async () => {
+      process.env.LEGACY_INVOICING_ENABLED = 'true';
       prisma.chefProfile.findUnique.mockResolvedValue({
         id: 'chef-1',
         displayName: 'Chef Marie D.',
         isActive: true,
         isVerified: true,
+        cesuEnabled: true,
+        immediateAdvanceEnabled: true,
         sapProfile: { acceptsCesu: false },
       });
 
@@ -708,12 +720,31 @@ describe('CesuPaymentsService', () => {
       expect(info).toMatchObject({ acceptsCesu: false, payeeNan: null });
     });
 
+    it('gives the SAS NAN with every batch cooker under « prix net », opt-in or not', async () => {
+      prisma.chefProfile.findUnique.mockResolvedValue({
+        id: 'chef-1',
+        displayName: 'Chef Marie D.',
+        isActive: true,
+        isVerified: true,
+        cesuEnabled: true,
+        immediateAdvanceEnabled: true,
+        sapProfile: null,
+        sepaMandate: null,
+      });
+
+      const info = await service.getChefCesuInfo('chef-1');
+
+      expect(info).toMatchObject({ acceptsCesu: true, payeeNan: PLATFORM_NAN });
+    });
+
     it('404s on a chef who is not open for bookings', async () => {
       prisma.chefProfile.findUnique.mockResolvedValue({
         id: 'chef-1',
         displayName: 'Chef Marie D.',
         isActive: false,
         isVerified: true,
+        cesuEnabled: true,
+        immediateAdvanceEnabled: true,
         sapProfile: null,
       });
 

@@ -149,7 +149,7 @@ export class ChefBookingsController {
     description: '`SLOT_UNAVAILABLE`, `SAME_PERSON` or `CHEF_UNAVAILABLE`.',
   })
   @ApiUnprocessableEntityResponse({
-    description: 'A past start, `FORMULE_UNAVAILABLE` or `MEAL_UNAVAILABLE`.',
+    description: 'A past start, or `MEAL_UNAVAILABLE`.',
   })
   @ApiGeoResponses()
   @ApiClerkAuthResponses()

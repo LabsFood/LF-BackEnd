@@ -87,7 +87,6 @@ const row = (overrides: Record<string, unknown> = {}) => ({
     shoppingIncluded: false,
     shoppingFeeCents: 0,
   },
-  formule: null,
   payments: [],
   quote: null,
   _count: { bookingMeals: 0 },
@@ -144,7 +143,6 @@ describe('BookingsService', () => {
       serviceOffer: { findFirst: jest.fn().mockResolvedValue(OFFER) },
       user: { findFirst: jest.fn().mockResolvedValue({ id: 'client-1' }) },
       conversation: { count: jest.fn().mockResolvedValue(0) },
-      formule: { findFirst: jest.fn().mockResolvedValue(null) },
       meal: {
         count: jest.fn().mockResolvedValue(0),
         findMany: jest.fn().mockResolvedValue([]),
@@ -230,6 +228,49 @@ describe('BookingsService', () => {
         netCents: 16_400,
         commissionCents: 3_600,
         commissionEstimated: true,
+      });
+    });
+
+    it('combines a status, a request state and a search without one overwriting the other', async () => {
+      await service.listFor('client', 'clerk_1', {
+        status: 'pending',
+        request: 'awaiting_card',
+        q: ' LF-2026 ',
+      });
+
+      const { where } = prisma.booking.findMany.mock.calls[0][0];
+      expect(where.status).toBe('pending');
+      expect(where.AND).toEqual([
+        expect.objectContaining({ paymentMethod: { not: null }, requestedAt: null }),
+        {
+          OR: expect.arrayContaining([
+            { reference: { contains: 'LF-2026', mode: 'insensitive' } },
+            { client: { fullName: { contains: 'LF-2026', mode: 'insensitive' } } },
+            {
+              chefProfile: { displayName: { contains: 'LF-2026', mode: 'insensitive' } },
+            },
+          ]),
+        },
+      ]);
+      expect(prisma.booking.count.mock.calls[0][0].where).toBe(where);
+    });
+
+    it('counts every status and request state, zero included', async () => {
+      prisma.booking.count.mockResolvedValue(3);
+      (prisma.booking as Record<string, jest.Mock>).groupBy = jest
+        .fn()
+        .mockResolvedValue([{ status: 'confirmed', _count: { _all: 2 } }]);
+
+      const counts = await service.adminCounts();
+
+      expect(counts.total).toBe(3);
+      expect(counts.status).toMatchObject({ confirmed: 2, pending: 0, disputed: 0 });
+      expect(counts.request).toEqual({
+        awaiting_card: 3,
+        awaiting_chef: 3,
+        accepted: 3,
+        refused: 3,
+        expired: 3,
       });
     });
 
@@ -326,22 +367,6 @@ describe('BookingsService', () => {
         response: { code: 'ADDRESS_CITY_MISMATCH', communes: ['Montreuil'] },
       });
       expect(prisma.booking.create).not.toHaveBeenCalled();
-    });
-
-    it('prices from the formule when one is chosen', async () => {
-      prisma.formule.findFirst.mockResolvedValue({
-        id: 'essentiel',
-        priceTtc: 24_900,
-        priceAfterTax: 12_450,
-      });
-
-      await service.create('client', 'clerk_1', { ...dto, formuleId: 'essentiel' });
-
-      expect(prisma.booking.create.mock.calls[0][0].data).toMatchObject({
-        formuleId: 'essentiel',
-        priceCents: 24_900,
-        amountAfterTax: 12_450,
-      });
     });
 
     it('adds the shopping fee apart when the batch cooker does the shopping', async () => {

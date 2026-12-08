@@ -20,16 +20,27 @@ export const CESU_SUPPORTED_ISSUERS: readonly CesuIssuer[] = [
 export const CHEF_CESU_INFO_SELECT = {
   id: true,
   displayName: true,
+  cesuEnabled: true,
+  immediateAdvanceEnabled: true,
   sapProfile: { select: { acceptsCesu: true } },
   sepaMandate: { select: { status: true } },
 } as const;
 
-export type ChefCesuInfoRow = {
+export type ChefCesuInfoRow = ChefMethodChoice & {
   id: string;
   displayName: string;
   sapProfile: { acceptsCesu: boolean } | null;
   sepaMandate: { status: string } | null;
 };
+
+/**
+ * What the batch cooker chose to take besides the card (`chef_profiles`, MajorD
+ * 08/12/2026). Read under the SAS invoicing; the former invoicing keeps its own opt-in.
+ */
+export interface ChefMethodChoice {
+  cesuEnabled: boolean;
+  immediateAdvanceEnabled: boolean;
+}
 
 export interface ChefCesuInfo {
   chefProfileId: string;
@@ -51,13 +62,31 @@ export const mandateActive = (mandate: { status: string } | null | undefined) =>
   mandate?.status === 'active';
 
 /**
+ * « Prix net » (26/11/2026): the SAS is the seller, so CESU and the immediate advance
+ * are paid to it and the commission is kept back from the batch cooker's payout. No
+ * SEPA mandate is needed; the batch cooker only says whether they take each method
+ * (`ChefMethodChoice`, MajorD 08/12/2026, on by default). Only the former invoicing
+ * (`LEGACY_INVOICING_ENABLED`) debits the commission from the batch cooker and still
+ * needs its opt-in and mandate. Read from the environment at call time, like
+ * `cesuCollector`.
+ */
+export const sasCollects = (env: NodeJS.ProcessEnv = process.env) =>
+  env.LEGACY_INVOICING_ENABLED?.trim().toLowerCase() !== 'true';
+
+/**
  * CESU is paid to the platform's NAN, so it is offered only when that NAN is configured,
- * the batch cooker accepts the method, and the commission can still be collected.
+ * and the batch cooker takes it. Under the former invoicing, the batch cooker must
+ * accept it there and have an active mandate for the commission.
  */
 export const cesuAccepted = (
   sap: { acceptsCesu: boolean } | null | undefined,
   mandate: { status: string } | null | undefined,
-) => Boolean(sap?.acceptsCesu && cesuCollector() && mandateActive(mandate));
+  choice: Pick<ChefMethodChoice, 'cesuEnabled'>,
+) =>
+  Boolean(
+    cesuCollector() &&
+    (sasCollects() ? choice.cesuEnabled : sap?.acceptsCesu && mandateActive(mandate)),
+  );
 
 /**
  * The SAS SAP declaration is configured: every immediate-advance request is made under
@@ -67,18 +96,23 @@ export const cesuAccepted = (
 export const sasSapSet = () => Boolean(sasIdentity().sapDeclarationNumber);
 
 /**
- * The immediate advance: URSSAF habilitation (flipped by an admin once the chef's
- * dossier, NOVA included, is checked), the SAS SAP declaration the request is made
- * under, and a mandate for the commission.
+ * The immediate advance: the SAS SAP declaration the request is made under, and the
+ * batch cooker takes it. Under the former invoicing, instead the batch cooker's URSSAF
+ * habilitation (flipped by an admin once the dossier, NOVA included, is checked) and a
+ * mandate for the commission.
  */
 export const advanceAccepted = (
   sap: { urssafTiersPrestationStatus: string } | null | undefined,
   mandate: { status: string } | null | undefined,
+  choice: Pick<ChefMethodChoice, 'immediateAdvanceEnabled'>,
 ) =>
-  sap?.urssafTiersPrestationStatus === 'active' && sasSapSet() && mandateActive(mandate);
+  sasSapSet() &&
+  (sasCollects()
+    ? choice.immediateAdvanceEnabled
+    : sap?.urssafTiersPrestationStatus === 'active' && mandateActive(mandate));
 
 export function toChefCesuInfo(chef: ChefCesuInfoRow): ChefCesuInfo {
-  const acceptsCesu = cesuAccepted(chef.sapProfile, chef.sepaMandate);
+  const acceptsCesu = cesuAccepted(chef.sapProfile, chef.sepaMandate, chef);
   const collector = acceptsCesu ? cesuCollector() : null;
   return {
     chefProfileId: chef.id,
@@ -95,6 +129,8 @@ export const OFFERED_METHODS_SELECT = {
   stripeAccountId: true,
   stripeChargesEnabled: true,
   stripePayoutsEnabled: true,
+  cesuEnabled: true,
+  immediateAdvanceEnabled: true,
   sapProfile: true,
   sepaMandate: { select: { status: true } },
 } as const;
@@ -105,7 +141,7 @@ export const OFFERED_METHODS_SELECT = {
  * not `disabled`).
  */
 export const offeredMethods = (
-  chef: {
+  chef: ChefMethodChoice & {
     stripeAccountId: string | null;
     stripeChargesEnabled: boolean;
     stripePayoutsEnabled: boolean;
@@ -119,6 +155,6 @@ export const offeredMethods = (
     chef.stripeAccountId && chef.stripeChargesEnabled && chef.stripePayoutsEnabled,
   ),
   avance_immediate:
-    urssafMode !== 'disabled' && advanceAccepted(chef.sapProfile, chef.sepaMandate),
-  cesu: cesuAccepted(chef.sapProfile, chef.sepaMandate),
+    urssafMode !== 'disabled' && advanceAccepted(chef.sapProfile, chef.sepaMandate, chef),
+  cesu: cesuAccepted(chef.sapProfile, chef.sepaMandate, chef),
 });

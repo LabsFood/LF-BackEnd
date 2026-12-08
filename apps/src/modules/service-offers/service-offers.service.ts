@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 
 import { Prisma } from '../../generated/prisma/client';
+import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   bookingAmounts,
@@ -19,6 +20,8 @@ import {
   supplementsFor,
   type SupplementRules,
 } from '../bookings/domain/pricing';
+import { NotificationsService } from '../notifications/notifications.service';
+import { htOf, SERVICE_VAT_RATE_BPS } from '../payments/payouts/net-price';
 import { CUSTOM_OFFER_NAME } from '../quotes/quote-offers.service';
 import { UsersService } from '../users/users.service';
 import {
@@ -66,6 +69,8 @@ export class ServiceOffersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly users: UsersService,
+    private readonly notifications: NotificationsService,
+    private readonly audit: AuditService,
   ) {}
 
   async list(clerkUserId: string) {
@@ -103,15 +108,161 @@ export class ServiceOffersService {
         _count: { select: { bookings: true } },
       },
     });
-    return rows.map(({ chefProfile, _count, ...row }) => ({
-      ...view(row, platform),
-      chef: chefProfile,
-      bookingsCount: _count.bookings,
-    }));
+    const revenue = await this.prisma.booking.groupBy({
+      by: ['serviceOfferId'],
+      where: { status: { not: 'cancelled' } },
+      _sum: { amountTtc: true },
+    });
+    const revenueOf = new Map(
+      revenue.map((r) => [r.serviceOfferId, r._sum.amountTtc ?? 0]),
+    );
+    const vatRateBps = SERVICE_VAT_RATE_BPS;
+    return rows.map(({ chefProfile, _count, ...row }) => {
+      const ttcCents = revenueOf.get(row.id) ?? 0;
+      const htCents = htOf(ttcCents, vatRateBps);
+      return {
+        ...view(row, platform),
+        chef: chefProfile,
+        bookingsCount: _count.bookings,
+        vatRateBps,
+        priceHtCents: htOf(row.priceCents, vatRateBps),
+        /** Bookings not cancelled, paid or still to pay. */
+        revenue: { ttcCents, htCents, vatCents: ttcCents - htCents },
+      };
+    });
+  }
+
+  /**
+   * `GET /admin/service-offers/summary`: the batch cookers online (verified, active,
+   * account not deleted) that no client can book, for want of an active offer.
+   */
+  async adminSummary() {
+    const chefs = await this.prisma.chefProfile.findMany({
+      where: {
+        isVerified: true,
+        isActive: true,
+        user: { deletedAt: null },
+        serviceOffers: { none: { isActive: true, name: { not: CUSTOM_OFFER_NAME } } },
+      },
+      orderBy: { displayName: 'asc' },
+      select: { id: true, displayName: true },
+    });
+    return { chefsWithoutActiveOffer: chefs };
+  }
+
+  /** An admin adds an offer to a batch cooker's list; the batch cooker is told. */
+  async adminCreate(
+    adminUserId: string,
+    chefProfileId: string,
+    dto: CreateServiceOfferDto,
+  ) {
+    const chef = await this.prisma.chefProfile.findFirst({
+      where: { id: chefProfileId, user: { deletedAt: null } },
+      select: { id: true, userId: true },
+    });
+    if (!chef) {
+      throw new NotFoundException({
+        code: 'CHEF_NOT_FOUND',
+        message: 'No such batch cooker.',
+      });
+    }
+    const offer = await this.createFor(chef.id, dto);
+    await this.afterAdminChange(
+      adminUserId,
+      chef.userId,
+      'service_offer.admin_created',
+      offer.id,
+      {
+        chefProfileId: chef.id,
+        fields: Object.keys(dto),
+      },
+    );
+    return offer;
+  }
+
+  async adminUpdate(adminUserId: string, id: string, dto: UpdateServiceOfferDto) {
+    const { chefProfileId, chefUserId } = await this.anyOffer(id);
+    const offer = await this.updateFor(chefProfileId, id, dto);
+    await this.afterAdminChange(
+      adminUserId,
+      chefUserId,
+      'service_offer.admin_updated',
+      id,
+      {
+        chefProfileId,
+        fields: Object.keys(dto),
+      },
+    );
+    return offer;
+  }
+
+  async adminRemove(adminUserId: string, id: string): Promise<void> {
+    const { chefProfileId, chefUserId } = await this.anyOffer(id);
+    await this.removeFor(chefProfileId, id);
+    await this.afterAdminChange(
+      adminUserId,
+      chefUserId,
+      'service_offer.admin_deleted',
+      id,
+      {
+        chefProfileId,
+      },
+    );
+  }
+
+  /** Audited, and the batch cooker sees it in their bell: their prices are theirs. */
+  private async afterAdminChange(
+    adminUserId: string,
+    chefUserId: string,
+    action: string,
+    offerId: string,
+    metadata: Record<string, unknown>,
+  ) {
+    await this.audit.record({
+      actorType: 'admin',
+      actorUserId: adminUserId,
+      action,
+      subjectType: 'service_offer',
+      subjectId: offerId,
+      metadata,
+    });
+    try {
+      await this.notifications.notify(chefUserId, 'service_offer.admin_changed', {
+        type: 'service_offer',
+        id: offerId,
+      });
+    } catch (error) {
+      // The change is made; a lost notice must not undo it.
+      this.logger.error({
+        event: 'service_offer.admin_notice_failed',
+        offerId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** Any batch cooker's offer, but never the hidden custom one. */
+  private async anyOffer(id: string) {
+    const row = await this.prisma.serviceOffer.findFirst({
+      where: { id, name: { not: CUSTOM_OFFER_NAME } },
+      select: { chefProfileId: true, chefProfile: { select: { userId: true } } },
+    });
+    if (!row) {
+      throw new NotFoundException({
+        code: 'OFFER_NOT_FOUND',
+        message: 'Offer not found.',
+      });
+    }
+    return { chefProfileId: row.chefProfileId, chefUserId: row.chefProfile.userId };
   }
 
   async create(clerkUserId: string, dto: CreateServiceOfferDto) {
     const chef = await this.users.chefIdentity(clerkUserId);
+    return this.createFor(chef.chefProfileId, dto);
+  }
+
+  private async createFor(chefProfileId: string, dto: CreateServiceOfferDto) {
+    const chef = { chefProfileId };
     this.assertName(dto.name);
     this.assertShopping(dto.shoppingIncluded ?? false, dto.shoppingFeeCents ?? 0);
     this.assertPortions(dto.includedPortions, dto.extraPortionCents);
@@ -146,6 +297,11 @@ export class ServiceOffersService {
 
   async update(clerkUserId: string, id: string, dto: UpdateServiceOfferDto) {
     const chef = await this.users.chefIdentity(clerkUserId);
+    return this.updateFor(chef.chefProfileId, id, dto);
+  }
+
+  private async updateFor(chefProfileId: string, id: string, dto: UpdateServiceOfferDto) {
+    const chef = { chefProfileId };
     const current = await this.owned(chef.chefProfileId, id);
     if (dto.name !== undefined) this.assertName(dto.name);
     this.assertShopping(
@@ -194,6 +350,11 @@ export class ServiceOffersService {
 
   async remove(clerkUserId: string, id: string): Promise<void> {
     const chef = await this.users.chefIdentity(clerkUserId);
+    return this.removeFor(chef.chefProfileId, id);
+  }
+
+  private async removeFor(chefProfileId: string, id: string): Promise<void> {
+    const chef = { chefProfileId };
     await this.owned(chef.chefProfileId, id);
     // A booking keeps its offer for the duration and price it was made with.
     const bookings = await this.prisma.booking.count({ where: { serviceOfferId: id } });

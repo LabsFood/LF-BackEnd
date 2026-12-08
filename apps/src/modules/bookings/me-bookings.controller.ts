@@ -179,8 +179,7 @@ export class MeBookingsController {
   @ApiOperation({
     summary: 'Book a batch cooker',
     description:
-      'Creates a `pending` booking: priced here (the formule’s price when one is ' +
-      'chosen, otherwise the offer’s), ending after the offer’s duration, with the ' +
+      'Creates a `pending` booking: priced here from the offer, ending after the offer’s duration, with the ' +
       'recipes of its dishes pinned. The time must be free (`GET ' +
       '/chefs/{id}/availability`).\n\n' +
       '**With `paymentMethod`** (CGV V1, the model of the booking screen): a request. ' +
@@ -200,7 +199,7 @@ export class MeBookingsController {
   })
   @ApiUnprocessableEntityResponse({
     description:
-      'A past start, `FORMULE_UNAVAILABLE`, `MEAL_UNAVAILABLE`, or ' +
+      'A past start, `MEAL_UNAVAILABLE`, or ' +
       '`CONTRACT_CONSENT_REQUIRED` (from 2026-11-21): `missing` lists the boxes ' +
       'still to tick (`CGV`, `DEBOURS_MANDATE`, `EARLY_EXECUTION`) and `version` the ' +
       'CGV version to read them in.',

@@ -2,6 +2,14 @@ import * as Joi from 'joi';
 
 import { CLERK_SECRET_KEY_PATTERN } from '../auth/clerk-auth.guard';
 
+/** Required when the gateway calls URSSAF's API (`sandbox`, `live`), optional otherwise. */
+const urssafApiVar = (schema: Joi.StringSchema) =>
+  schema.when('URSSAF_GATEWAY', {
+    is: Joi.valid('sandbox', 'live'),
+    then: Joi.required(),
+    otherwise: Joi.optional(),
+  });
+
 export const envValidationSchema = Joi.object({
   ENVIRONMENT: Joi.string()
     // Deployed: develop (`development`) and `production`. Staging was retired on 2026-11-10.
@@ -77,7 +85,19 @@ export const envValidationSchema = Joi.object({
    * debit. Off by default: the SAS invoices instead, through an approved e-invoicing
    * platform (see `modules/einvoicing`). `true` turns the old documents back on.
    */
-  LEGACY_INVOICING_ENABLED: Joi.boolean().default(false),
+  LEGACY_INVOICING_ENABLED: Joi.boolean()
+    .default(false)
+    // A URSSAF API request carries the SAS invoice number: facture A has none to give.
+    .when('URSSAF_GATEWAY', { is: Joi.valid('sandbox', 'live'), then: Joi.valid(false) })
+    // Uploaded invoices replace every generated one, facture A included.
+    .when('INVOICING_MODE', { is: 'upload', then: Joi.valid(false) }),
+  /**
+   * Who makes the client's invoice. `generated` (default): the platform numbers and
+   * draws it at payment. `upload` (08/12/2026, until the invoicing is integrated): an
+   * admin uploads each session's invoice, PDF, number and date, whatever paid it; an
+   * URSSAF API request waits for it (method 050 carries its number and date).
+   */
+  INVOICING_MODE: Joi.string().valid('generated', 'upload').default('generated'),
   /** Debit attempts per facture B before an admin has to step in. */
   PAYMENTS_COMMISSION_DEBIT_MAX_ATTEMPTS: Joi.number().min(1).max(10).default(3),
   /** Numbering prefix of facture B (`LF-COM-<year>-NNNN`). */
@@ -104,14 +124,34 @@ export const envValidationSchema = Joi.object({
    * deployment also runs with `ENVIRONMENT=production`.
    */
   URSSAF_GATEWAY: Joi.string()
-    .valid('disabled', 'simulated', 'manual')
+    .valid('disabled', 'simulated', 'manual', 'sandbox', 'live')
     .default('disabled')
     .when('STRIPE_SECRET_KEY', {
       is: Joi.string()
         .pattern(/^sk_live_/)
         .required(),
-      then: Joi.string().invalid('simulated'),
+      then: Joi.string().invalid('simulated', 'sandbox'),
     }),
+  /**
+   * `sandbox` and `live` call URSSAF's "tiers de prestation" API: same code, the
+   * bac-à-sable credentials or the production ones. All six are required with
+   * either, and the dossier key too (the dossier is read to register the client).
+   * `sandbox` is a test: like `simulated`, it never runs beside live Stripe keys.
+   */
+  URSSAF_API_BASE_URL: urssafApiVar(Joi.string().uri({ scheme: 'https' })),
+  URSSAF_TOKEN_URL: urssafApiVar(Joi.string().uri({ scheme: 'https' })),
+  URSSAF_CLIENT_ID: urssafApiVar(Joi.string().trim().min(1)),
+  URSSAF_CLIENT_SECRET: urssafApiVar(Joi.string().trim().min(1)),
+  URSSAF_APPLICATION_ID: urssafApiVar(Joi.string().trim().min(1)),
+  URSSAF_ID_TIERS_FACTURATION: urssafApiVar(Joi.string().trim().min(1).max(50)),
+  /**
+   * Where the test-book traces (request and response of each call) are written. It
+   * records real client data, so it is refused with `live`.
+   */
+  URSSAF_TRACE_DIR: Joi.string()
+    .trim()
+    .optional()
+    .when('URSSAF_GATEWAY', { is: 'live', then: Joi.forbidden() }),
   /**
    * `manual` is the temporary route while the URSSAF API access is pending: an admin
    * enters each request on the intermediary's online space and records its answer
@@ -119,7 +159,7 @@ export const envValidationSchema = Joi.object({
    */
   /**
    * AES-256 key (32 bytes, base64) sealing the clients' URSSAF dossiers in the KYC
-   * bucket. Required in `manual` mode, where those dossiers are collected.
+   * bucket. Required in `manual`, `sandbox` and `live`, where those dossiers are collected.
    */
   KYC_ENCRYPTION_KEY: Joi.string()
     .base64()
@@ -129,7 +169,7 @@ export const envValidationSchema = Joi.object({
         : helpers.message({ custom: 'KYC_ENCRYPTION_KEY must be 32 bytes of base64' }),
     )
     .when('URSSAF_GATEWAY', {
-      is: 'manual',
+      is: Joi.valid('manual', 'sandbox', 'live'),
       then: Joi.required(),
       otherwise: Joi.optional(),
     }),
@@ -148,7 +188,19 @@ export const envValidationSchema = Joi.object({
   /** The account id the bank consent (requisition) returned. */
   CESU_BANK_ACCOUNT_ID: Joi.string().allow('').optional(),
   /** The SAS's SAP declaration number, for its invoices and fiscal attestations. */
-  SAP_DECLARATION_NUMBER: Joi.string().trim().max(32).allow('').optional(),
+  SAP_DECLARATION_NUMBER: Joi.string()
+    .trim()
+    .max(32)
+    .allow('')
+    .optional()
+    // Sent to URSSAF as the intervenant of every request (`complement2`).
+    .when('URSSAF_GATEWAY', {
+      is: Joi.valid('sandbox', 'live'),
+      then: Joi.string()
+        .disallow('')
+        .pattern(/^SAP\d{9}$/)
+        .required(),
+    }),
   /** The SAS's SIREN and registered address, printed on the autofactures it issues. */
   /** The registered company behind « Lab’s Food »: invoice legal mentions only. */
   SAS_LEGAL_NAME: Joi.string().trim().max(255).allow('').optional(),
@@ -165,7 +217,7 @@ export const envValidationSchema = Joi.object({
 
   BREVO_API_KEY: Joi.string().allow('').optional(),
   BREVO_SENDER_EMAIL: Joi.string().email().default('noreply@labsfood.com'),
-  BREVO_SENDER_NAME: Joi.string().default('Lab’s Food'),
+  BREVO_SENDER_NAME: Joi.string().default('LAB’S FOOD'),
   /** Where the email layout's images live: batchcooking-web `public/email/` of this environment. */
   BREVO_ASSETS_URL: Joi.string()
     .uri({ scheme: ['https'] })

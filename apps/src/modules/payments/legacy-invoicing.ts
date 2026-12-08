@@ -22,3 +22,10 @@ export function legacyInvoicingOff(): ConflictException {
       'and its SEPA debit) are switched off. Set LEGACY_INVOICING_ENABLED=true to use them.',
   });
 }
+
+/**
+ * Admins upload each session's invoice (`INVOICING_MODE=upload`, 08/12/2026): the
+ * platform issues none, whatever the payment method, until the invoicing is integrated.
+ */
+export const invoicesUploaded = (config: Pick<ConfigService, 'get'>): boolean =>
+  config.get<string>('payments.invoicingMode') === 'upload';

@@ -90,6 +90,8 @@ export function renderPaymentInvoicePdf(
 ): Promise<Buffer> {
   const { seller, client, booking } = snapshot;
   const sas = snapshot.issuer === 'sas';
+  // URSSAF debits the client after the invoice (08/12/2026): payable, not paid.
+  const byAdvance = snapshot.methodLabel === 'avance immédiate';
   const doc = watermarked(
     new PDFDocument({
       size: 'A4',
@@ -123,7 +125,9 @@ export function renderPaymentInvoicePdf(
     .fontSize(10)
     .fillColor(COLOR.inkMid)
     .text(
-      `Réglée par ${snapshot.methodLabel ?? 'carte bancaire'} le ${parisDay(snapshot.paidAt)}`,
+      byAdvance
+        ? 'Payable par avance immédiate URSSAF'
+        : `Réglée par ${snapshot.methodLabel ?? 'carte bancaire'} le ${parisDay(snapshot.paidAt)}`,
       TEXT,
     );
 
@@ -178,7 +182,7 @@ export function renderPaymentInvoicePdf(
         ]
       : []),
     {
-      label: sas ? 'Total TTC payé' : 'Total payé',
+      label: sas ? (byAdvance ? 'Total TTC' : 'Total TTC payé') : 'Total payé',
       value: formatMoney(snapshot.amountTtcCents, snapshot.currency),
       strong: true,
     },

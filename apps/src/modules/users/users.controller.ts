@@ -47,6 +47,8 @@ import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
 import {
   SapProfileDto,
   UpdateMeSapProfileDto,
+  UpdateChefPaymentMethodsDto,
+  ChefPaymentMethodsDto,
   UpdateSapExternalStatusDto,
 } from './dto/sap-profile.dto';
 import { UpdateAdminClientDto, UpdateMeProfileDto } from './dto/profile.dto';
@@ -391,6 +393,43 @@ export class UsersController {
   @ApiClerkAuthResponses()
   getMeCesuFee(@CurrentClerkUser() user: ClerkUser) {
     return this.users.getOwnCesuFee(user.userId);
+  }
+
+  @Get('me/chef-profile/payment-methods')
+  @ApiOperation({
+    summary: 'Get the means of payment I take',
+    description:
+      'Besides the card, always taken once the payout account is ready (`cardReady`), ' +
+      'the batch cooker chooses whether they take prefinanced CESU and the immediate ' +
+      'advance. A client only sees the methods taken. On by default.',
+  })
+  @ApiOkResponse({ type: ChefPaymentMethodsDto })
+  @ApiConflictResponse({
+    description: 'No chef profile yet — complete `PATCH /me/chef-profile` first.',
+  })
+  @ApiClerkAuthResponses()
+  getMePaymentMethods(@CurrentClerkUser() user: ClerkUser) {
+    return this.users.getOwnPaymentMethods(user.userId);
+  }
+
+  @Patch('me/chef-profile/payment-methods')
+  @ApiOperation({
+    summary: 'Choose the means of payment I take',
+    description:
+      'Turns prefinanced CESU or the immediate advance on or off. Fields omitted are ' +
+      'left as they are. A method turned off is no longer offered, on bookings ' +
+      'still to pay too. Audited (`chef.payment_methods_changed`).',
+  })
+  @ApiOkResponse({ type: ChefPaymentMethodsDto })
+  @ApiConflictResponse({
+    description: 'No chef profile yet — complete `PATCH /me/chef-profile` first.',
+  })
+  @ApiClerkAuthResponses()
+  patchMePaymentMethods(
+    @CurrentClerkUser() user: ClerkUser,
+    @Body() payload: UpdateChefPaymentMethodsDto,
+  ) {
+    return this.users.updateOwnPaymentMethods(user.userId, payload);
   }
 
   @Get('me/chef-profile/sap')

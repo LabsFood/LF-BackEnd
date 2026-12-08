@@ -39,7 +39,6 @@ import {
   CreateMealDto,
   CreateMenuWeekDto,
   MealResponseDto,
-  UpdateFormuleDto,
   UpdateMealDto,
   UpdateMenuWeekDto,
 } from './dto/catalog-admin.dto';
@@ -116,21 +115,6 @@ const MENU_WEEK = {
   meals: [
     { menuWeekId: 'e4eebc99-9c0b-4ef8-bb6d-6bb9bd380a55', mealId: MEAL.id, meal: MEAL },
   ],
-};
-
-const FORMULE = {
-  id: 'confort',
-  name: 'Confort',
-  priceTtc: 9900,
-  priceAfterTax: 4950,
-  duration: '3 h',
-  mealsCount: 5,
-  persons: '2-6',
-  features: ['5 plats', 'Courses incluses'],
-  popular: true,
-  active: true,
-  createdAt: '2026-05-22T10:00:00.000Z',
-  updatedAt: '2026-09-01T08:00:00.000Z',
 };
 
 const NOT_LABS_FOOD = {
@@ -390,40 +374,5 @@ export class CatalogController {
   @ApiAdminAuthResponses()
   deleteMenuWeek(@Param('id', ParseUUIDPipe) id: string) {
     return this.catalog.deleteMenuWeek(id);
-  }
-
-  @Get('admin/formules')
-  @ApiTags(TAGS.adminCatalog)
-  @ApiBearerAuth()
-  @UseGuards(ClerkAuthGuard, AdminGuard)
-  @ApiOperation({
-    summary: 'List the pricing formules',
-    description:
-      'The packages clients choose from (`essentiel`, `confort`, `premium`, ' +
-      '`sur-mesure`), with prices in cents: `priceTtc` before the tax credit, ' +
-      '`priceAfterTax` what the client really pays after it.',
-  })
-  @ApiOkResponse({ description: 'The formules.', example: [FORMULE] })
-  @ApiAdminAuthResponses()
-  listFormules() {
-    return this.catalog.listFormules();
-  }
-
-  @Patch('admin/formules/:id')
-  @ApiTags(TAGS.adminCatalog)
-  @ApiBearerAuth()
-  @UseGuards(ClerkAuthGuard, AdminGuard)
-  @ApiOperation({
-    summary: 'Change a pricing formule',
-    description:
-      'Changes the name, prices, features or `active` flag. Send only the fields to ' +
-      'change, for example `{ "priceTtc": 10900, "priceAfterTax": 5450 }`. ' +
-      '`{ "active": false }` stops offering it to new clients.',
-  })
-  @ApiParam({ name: 'id', description: 'The formule id.', example: 'confort' })
-  @ApiOkResponse({ description: 'The updated formule.', example: FORMULE })
-  @ApiAdminAuthResponses()
-  updateFormule(@Param('id') id: string, @Body() payload: UpdateFormuleDto) {
-    return this.catalog.updateFormule(id, payload);
   }
 }

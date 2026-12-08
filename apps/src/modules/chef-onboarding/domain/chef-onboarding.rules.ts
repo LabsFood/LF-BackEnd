@@ -158,8 +158,8 @@ export function requiredDocuments(answers: ApplicationAnswers): DocumentRequirem
     types.push(ChefDocumentType.registration);
   }
 
-  // Lab's Food is not a cooperative: the candidate proves their own declaration, or
-  // the cooperative that holds one for them.
+  // The candidate proves their own declaration, or the cooperative that covers them
+  // (08/12/2026: only a proof kept in the dossier, the SAS invoices either way).
   types.push(sapProof(answers));
 
   types.push(ChefDocumentType.rc_pro, ChefDocumentType.haccp, ChefDocumentType.ddpp);
@@ -297,6 +297,8 @@ function proofOf(
       return sapProof(answers);
     case 'sapDeclarationNumber':
       return answers.sapPath === 'type_a' ? ChefDocumentType.sap_declaration : undefined;
+    case 'sapCooperativeName':
+      return answers.sapPath === 'type_b' ? ChefDocumentType.sap_cooperative : undefined;
     default:
       return undefined;
   }

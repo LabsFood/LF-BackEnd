@@ -1,4 +1,6 @@
+import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from '../users/users.service';
 import { ServiceOffersService } from './service-offers.service';
 
@@ -17,6 +19,8 @@ const ROW = {
 describe('ServiceOffersService', () => {
   let prisma: Record<string, Record<string, jest.Mock>>;
   let service: ServiceOffersService;
+  let notifications: { notify: jest.Mock };
+  let audit: { record: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -27,9 +31,18 @@ describe('ServiceOffersService', () => {
         update: jest.fn().mockResolvedValue(ROW),
         delete: jest.fn(),
       },
-      booking: { count: jest.fn().mockResolvedValue(0) },
+      booking: {
+        count: jest.fn().mockResolvedValue(0),
+        groupBy: jest.fn().mockResolvedValue([]),
+      },
+      chefProfile: {
+        findFirst: jest.fn().mockResolvedValue({ id: 'chef-2', userId: 'u2' }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
       platformSetting: { findUnique: jest.fn().mockResolvedValue(null) },
     };
+    notifications = { notify: jest.fn().mockResolvedValue({}) };
+    audit = { record: jest.fn().mockResolvedValue(undefined) };
     const users = {
       chefIdentity: jest
         .fn()
@@ -38,6 +51,8 @@ describe('ServiceOffersService', () => {
     service = new ServiceOffersService(
       prisma as unknown as PrismaService,
       users as unknown as UsersService,
+      notifications as unknown as NotificationsService,
+      audit as unknown as AuditService,
     );
   });
 
@@ -54,6 +69,9 @@ describe('ServiceOffersService', () => {
         chefProfile: { id: 'chef-1', displayName: 'Chef Marie D.' },
         _count: { bookings: 3 },
       },
+    ]);
+    prisma.booking.groupBy.mockResolvedValue([
+      { serviceOfferId: 'offer-1', _sum: { amountTtc: 54000 } },
     ]);
 
     const [offer] = await service.listAll();
@@ -79,6 +97,94 @@ describe('ServiceOffersService', () => {
       },
       chef: { id: 'chef-1', displayName: 'Chef Marie D.' },
       bookingsCount: 3,
+      vatRateBps: 1000,
+      priceHtCents: 16364,
+      revenue: { ttcCents: 54000, htCents: 49091, vatCents: 4909 },
+    });
+    // Cancelled bookings bring no revenue.
+    expect(prisma.booking.groupBy.mock.calls[0][0].where).toEqual({
+      status: { not: 'cancelled' },
+    });
+  });
+
+  describe('admin changes (MajorD, 08/12)', () => {
+    it('adds an offer for a batch cooker, audits it and tells them', async () => {
+      await service.adminCreate('admin-1', 'chef-2', {
+        name: 'Session 3 h',
+        priceCents: 15000,
+        mealsIncluded: 4,
+      });
+
+      expect(prisma.serviceOffer.create.mock.calls[0][0].data).toMatchObject({
+        chefProfileId: 'chef-2',
+        name: 'Session 3 h',
+      });
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorType: 'admin',
+          actorUserId: 'admin-1',
+          action: 'service_offer.admin_created',
+        }),
+      );
+      expect(notifications.notify).toHaveBeenCalledWith(
+        'u2',
+        'service_offer.admin_changed',
+        { type: 'service_offer', id: 'offer-1' },
+      );
+    });
+
+    it('changes any batch cooker’s offer, never the hidden custom one', async () => {
+      prisma.serviceOffer.findFirst
+        .mockResolvedValueOnce({ chefProfileId: 'chef-2', chefProfile: { userId: 'u2' } })
+        .mockResolvedValueOnce(ROW);
+
+      await service.adminUpdate('admin-1', 'offer-1', { priceCents: 16000 });
+
+      expect(prisma.serviceOffer.findFirst.mock.calls[0][0].where).toEqual({
+        id: 'offer-1',
+        name: { not: 'Prestation sur-mesure' },
+      });
+      expect(prisma.serviceOffer.update.mock.calls[0][0].data.priceCents).toBe(16000);
+      expect(notifications.notify).toHaveBeenCalledWith(
+        'u2',
+        'service_offer.admin_changed',
+        {
+          type: 'service_offer',
+          id: 'offer-1',
+        },
+      );
+    });
+
+    it('refuses to delete a booked offer and tells nobody', async () => {
+      prisma.serviceOffer.findFirst
+        .mockResolvedValueOnce({ chefProfileId: 'chef-2', chefProfile: { userId: 'u2' } })
+        .mockResolvedValueOnce(ROW);
+      prisma.booking.count.mockResolvedValue(2);
+
+      await expect(service.adminRemove('admin-1', 'offer-1')).rejects.toMatchObject({
+        status: 409,
+      });
+      expect(notifications.notify).not.toHaveBeenCalled();
+    });
+
+    it('404s an unknown batch cooker', async () => {
+      prisma.chefProfile.findFirst.mockResolvedValue(null);
+      await expect(
+        service.adminCreate('admin-1', 'nope', {
+          name: 'X',
+          priceCents: 1,
+          mealsIncluded: 1,
+        }),
+      ).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('lists online batch cookers without an active offer', async () => {
+      await service.adminSummary();
+      expect(prisma.chefProfile.findMany.mock.calls[0][0].where).toMatchObject({
+        isVerified: true,
+        isActive: true,
+        serviceOffers: { none: { isActive: true } },
+      });
     });
   });
 

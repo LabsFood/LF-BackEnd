@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
 import {
   AdminServiceOffersController,
@@ -10,7 +11,7 @@ import { ServiceOffersService } from './service-offers.service';
 
 /** a batch cooker's own service offers (length and price of a visit). */
 @Module({
-  imports: [UsersModule],
+  imports: [UsersModule, NotificationsModule],
   controllers: [
     ServiceOffersController,
     PublicServiceOffersController,

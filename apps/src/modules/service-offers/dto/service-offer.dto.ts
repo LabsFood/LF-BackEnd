@@ -10,6 +10,7 @@ import {
   MaxLength,
   Min,
   ValidateIf,
+  IsUUID,
 } from 'class-validator';
 
 import { QueryBoolean } from '../../../common/dto/query-boolean';
@@ -155,6 +156,16 @@ export class CreateServiceOfferDto {
   @IsOptional()
   @IsBoolean()
   active?: boolean;
+}
+
+/** An admin adds an offer to a batch cooker's list. */
+export class AdminCreateServiceOfferDto extends CreateServiceOfferDto {
+  @ApiProperty({
+    format: 'uuid',
+    description: 'The batch cooker (`chefProfile.id`) the offer is for.',
+  })
+  @IsUUID()
+  chefProfileId!: string;
 }
 
 export class UpdateServiceOfferDto extends PartialType(CreateServiceOfferDto) {

@@ -31,7 +31,7 @@ import {
   settlePayment,
 } from './payment-settlement';
 import { assertMethodCombinable } from './payment-mix';
-import { legacyInvoicingEnabled } from './legacy-invoicing';
+import { invoicesUploaded, legacyInvoicingEnabled } from './legacy-invoicing';
 
 /** PaymentIntent states that can still be confirmed by the client. */
 const CONFIRMABLE_INTENT_STATUSES = new Set<Stripe.PaymentIntent.Status>([
@@ -488,6 +488,78 @@ export class PaymentsService {
     return { sessionId: session.id, url: session.url };
   }
 
+  /**
+   * Closes the card attempts a client left behind before they switch to the immediate
+   * advance, which never shares a booking with another method (`payment-mix.ts`).
+   *
+   * A card page opened then abandoned leaves a `pending` row: it is not a payment,
+   * but the mix rule cannot tell, and the advance was refused with
+   * `PAYMENT_MIX_NOT_ALLOWED` (07/12/2026). Each such attempt is closed at Stripe
+   * first (Checkout page expired, intent cancelled), so it can no longer be paid
+   * behind URSSAF's back, then retired. One already paid, or being paid, is left
+   * as it is and refused: the advance must not bill the same prestation twice.
+   */
+  async closeOpenCardAttempts(bookingId: string): Promise<void> {
+    const open = await this.prisma.payment.findMany({
+      where: { bookingId, method: 'cb', status: 'pending', purpose: 'service' },
+      select: { id: true, stripePaymentIntentId: true, metadata: true },
+    });
+    if (open.length === 0) return;
+    const stripe = this.stripe.getClient();
+
+    for (const attempt of open) {
+      if (attempt.stripePaymentIntentId) {
+        const intent = await stripe.paymentIntents.retrieve(
+          attempt.stripePaymentIntentId,
+        );
+        if (
+          intent.status === 'succeeded' ||
+          intent.status === 'processing' ||
+          intent.status === 'requires_capture'
+        ) {
+          throw new ConflictException({
+            code: 'CARD_PAYMENT_UNDER_WAY',
+            message: 'A card payment of this booking is already under way.',
+          });
+        }
+        if (intent.status !== 'canceled') {
+          await stripe.paymentIntents.cancel(intent.id);
+        }
+        await this.retireAttempt(
+          attempt.id,
+          'Card attempt closed: the client chose the immediate advance.',
+        );
+        continue;
+      }
+
+      const sessionId = (attempt.metadata as { checkoutSessionId?: string } | null)
+        ?.checkoutSessionId;
+      if (sessionId) {
+        const session = await stripe.checkout.sessions.retrieve(sessionId);
+        if (session.payment_status !== 'unpaid') {
+          throw new ConflictException({
+            code: 'CARD_PAYMENT_UNDER_WAY',
+            message: 'A card payment of this booking is already under way.',
+          });
+        }
+        if (session.status === 'open') {
+          try {
+            await stripe.checkout.sessions.expire(sessionId);
+          } catch (error) {
+            // Paid or expired in the meantime: only the first one stops us.
+            const now = await stripe.checkout.sessions.retrieve(sessionId);
+            if (now.payment_status !== 'unpaid') throw error;
+          }
+        }
+      }
+      // No session and no intent: the page never opened (Stripe refused it).
+      await this.retireAttempt(
+        attempt.id,
+        'Card attempt closed: the client chose the immediate advance.',
+      );
+    }
+  }
+
   private assertOwnUrl(url: string): void {
     assertOwnSiteUrl(
       this.config,
@@ -649,18 +721,20 @@ export class PaymentsService {
       });
       // The client's invoice, numbered in the same transaction: the SAS's own (« prix
       // net ») or facture A in the chef's name (former invoicing). The PDF is drawn once
-      // the transaction is committed.
-      const invoice = await this.invoices.issue(tx, payment.id, paidAt);
+      // the transaction is committed. None while the admins upload them.
+      const invoice = invoicesUploaded(this.config)
+        ? null
+        : await this.invoices.issue(tx, payment.id, paidAt);
       return { ...settled, invoice };
     });
-    await this.invoices.archive(outcome.invoice.id);
+    if (outcome.invoice) await this.invoices.archive(outcome.invoice.id);
     if (!legacyInvoicingEnabled(this.config)) await this.payouts.payCardNow(payment.id);
 
     this.logger.log(
       `Payment ${payment.id} succeeded (booking ${payment.bookingId}); ` +
         `${outcome.coveredAmountCents}/${outcome.bookingAmountTtcCents} covered` +
         `${outcome.bookingConfirmed ? ', booking confirmed' : ''}; ` +
-        `invoice ${outcome.invoice.invoiceNumber}.`,
+        `invoice ${outcome.invoice?.invoiceNumber ?? 'to upload'}.`,
     );
   }
 

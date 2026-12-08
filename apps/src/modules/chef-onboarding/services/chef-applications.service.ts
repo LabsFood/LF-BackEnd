@@ -605,6 +605,15 @@ export class ChefApplicationsService {
     } else if (declaration.length > 0) {
       fail('company.sap.declarationNumber is only accepted on the type-a route.');
     }
+
+    const cooperative = payload.company.sap.cooperativeName?.trim() ?? '';
+    if (payload.company.sap.path === 'type-b') {
+      if (cooperative.length < 2) {
+        fail('company.sap.cooperativeName is required on the type-b route.');
+      }
+    } else if (cooperative.length > 0) {
+      fail('company.sap.cooperativeName is only accepted on the type-b route.');
+    }
   }
 
   /**
@@ -668,6 +677,7 @@ export class ChefApplicationsService {
       companySiret: payload.company.siret ?? null,
       sapPath: fromWire(payload.company.sap.path) as SapPath,
       sapDeclarationNumber: payload.company.sap.declarationNumber ?? null,
+      sapCooperativeName: payload.company.sap.cooperativeName?.trim() || null,
       consentPrivacyPolicy: payload.consent.privacyPolicy,
       consentTerms: payload.consent.terms,
       consentAcceptedAt: new Date(payload.consent.acceptedAt),
@@ -782,6 +792,7 @@ export function toAnswersView(application: ChefApplication): CreateChefApplicati
       sap: {
         path: toWire(application.sapPath),
         declarationNumber: application.sapDeclarationNumber,
+        cooperativeName: application.sapCooperativeName,
       },
     },
     consent: {

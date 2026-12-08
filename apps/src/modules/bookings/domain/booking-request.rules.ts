@@ -31,6 +31,60 @@ export function acceptBy(requestedAt: Date, startsAt: Date): Date {
 export type RequestState =
   'awaiting_card' | 'awaiting_chef' | 'accepted' | 'refused' | 'expired';
 
+export const REQUEST_STATES: readonly RequestState[] = [
+  'awaiting_card',
+  'awaiting_chef',
+  'accepted',
+  'refused',
+  'expired',
+];
+
+/** The columns `requestState` reads, as a Prisma filter shape (no Prisma import here). */
+export interface RequestStateWhere {
+  paymentMethod: { not: null };
+  acceptedAt?: null | { not: null };
+  refusedAt?: null;
+  requestedAt?: null | { not: null };
+  status?: BookingStatus | { not: BookingStatus };
+  OR?: ({ refusedAt: { not: null } } | { status: BookingStatus; requestedAt: null })[];
+}
+
+/**
+ * The rows `requestState` would put in `state`, as a database filter: the same
+ * branches, in the same order, so a list filtered on a state shows exactly the rows
+ * labelled with it.
+ */
+export function requestStateWhere(state: RequestState): RequestStateWhere {
+  const request = { paymentMethod: { not: null } } as const;
+  switch (state) {
+    case 'accepted':
+      return { ...request, acceptedAt: { not: null } };
+    case 'refused':
+      return {
+        ...request,
+        acceptedAt: null,
+        OR: [{ refusedAt: { not: null } }, { status: 'cancelled', requestedAt: null }],
+      };
+    case 'expired':
+      return {
+        ...request,
+        acceptedAt: null,
+        refusedAt: null,
+        status: 'cancelled',
+        requestedAt: { not: null },
+      };
+    case 'awaiting_chef':
+    case 'awaiting_card':
+      return {
+        ...request,
+        acceptedAt: null,
+        refusedAt: null,
+        status: { not: 'cancelled' },
+        requestedAt: state === 'awaiting_chef' ? { not: null } : null,
+      };
+  }
+}
+
 export interface RequestFacts {
   paymentMethod: PaymentMethod | null;
   status: BookingStatus;

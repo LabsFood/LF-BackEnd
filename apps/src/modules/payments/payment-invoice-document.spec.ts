@@ -105,4 +105,19 @@ describe('renderPaymentInvoicePdf', () => {
       expect(text).toContain(fact);
     }
   });
+
+  it('says an immediate advance invoice is payable through URSSAF, not paid', async () => {
+    const text = textOf(
+      await renderPaymentInvoicePdf({
+        ...SNAPSHOT,
+        issuer: 'sas',
+        methodLabel: 'avance immédiate',
+        vat: { rateBps: 1000, htCents: 18_182, vatCents: 1_818 },
+      }),
+    );
+    expect(text).toContain('Payable par avance immédiate URSSAF');
+    expect(text).toContain('TOTAL TTC 200,00 €');
+    expect(text).not.toContain('Réglée');
+    expect(text).not.toContain('PAYÉ');
+  });
 });

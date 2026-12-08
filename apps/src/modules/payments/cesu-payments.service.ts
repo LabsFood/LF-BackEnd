@@ -8,7 +8,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { CARD_ONLY_OUTSIDE_FRANCE, isOutsideFrance } from '../../common/commune.rules';
+import { CARD_ONLY_OUTSIDE_FRANCE } from '../../common/commune.rules';
+import { cardOnlyForClient } from '../users/french-tax-resident';
 import type { CesuSettlementStatus } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { cesuCollector } from './cesu-collector';
@@ -115,8 +116,9 @@ export class CesuPaymentsService {
       throw new NotFoundException('Booking not found.');
     }
     assertPayable(booking);
-    // Monaco (98000): card only (MajorD, 2026-12-02).
-    if (isOutsideFrance(booking.addressPostalCode)) {
+    // Monaco (98000): card only (MajorD, 2026-12-02), unless the client declared
+    // being fiscally attached to France (06/12).
+    if (await cardOnlyForClient(this.prisma, booking.addressPostalCode, user.id)) {
       throw new UnprocessableEntityException(CARD_ONLY_OUTSIDE_FRANCE);
     }
 
@@ -129,14 +131,14 @@ export class CesuPaymentsService {
         'The chef is not verified by an admin, so this booking cannot be paid.',
       );
     }
-    // The commission on a CESU payment is debited from the chef afterwards, so no
-    // mandate means no CESU: the opt-in and the NAN alone are not enough.
-    if (!cesuAccepted(chef.sapProfile, chef.sepaMandate)) {
+    // CESU is paid to the SAS's NAN (`cesuAccepted`); only the former invoicing, which
+    // debits the commission from the chef, also needs their opt-in and a mandate.
+    if (!cesuAccepted(chef.sapProfile, chef.sepaMandate, chef)) {
       throw new ConflictException({
         code: 'CESU_NOT_ACCEPTED',
         message:
-          'This chef does not accept prefinanced CESU (no opt-in, no CRCESU affiliation ' +
-          'number, or no active commission mandate).',
+          'Prefinanced CESU is not available for this booking (no CRCESU affiliation ' +
+          'number configured).',
       });
     }
     // §6 guard: an uncollectable commission stops the chef taking on new work.
@@ -338,7 +340,11 @@ export class CesuPaymentsService {
     const sap = booking.chefProfile.sapProfile;
     return {
       ...coverage,
-      cesuAvailable: cesuAccepted(sap, booking.chefProfile.sepaMandate),
+      cesuAvailable: cesuAccepted(
+        sap,
+        booking.chefProfile.sepaMandate,
+        booking.chefProfile,
+      ),
       payeeNan: cesuCollector()?.nan ?? null,
       payeeName: cesuCollector()?.name ?? null,
     };

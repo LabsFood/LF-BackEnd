@@ -85,7 +85,9 @@ export type ChefOnboardingEmail =
   | 'bankAccountRejected'
   | 'bankAccountToReviewAdmin'
   | 'reviewDecisionChef'
-  | 'reviewDecisionAuthor';
+  | 'reviewDecisionAuthor'
+  // The invoice an admin uploaded for a session (INVOICING_MODE=upload, 08/12/2026).
+  | 'sessionInvoiceClient';
 
 @Injectable()
 export class BrevoService implements OnModuleInit {
@@ -102,7 +104,7 @@ export class BrevoService implements OnModuleInit {
   constructor(config: ConfigService) {
     this.apiKey = config.get<string>('brevo.apiKey');
     this.senderEmail = config.get<string>('brevo.senderEmail', 'noreply@labsfood.com');
-    this.senderName = config.get<string>('brevo.senderName', 'Lab’s Food');
+    this.senderName = config.get<string>('brevo.senderName', 'LAB’S FOOD');
     const assets = config.get<string>('brevo.assetsUrl', 'https://www.labsfood.fr/email');
     this.layoutParams = {
       mascotUrl: `${assets}/mascotte-ambre.png`,

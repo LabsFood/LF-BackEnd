@@ -60,7 +60,11 @@ import type { AppUserRole } from './dto/admin-user.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
 import { cesuFeeBpsFor, cesuFeeRulesInForce } from '../platform-settings/cesu-fee';
-import { UpdateMeSapProfileDto, UpdateSapExternalStatusDto } from './dto/sap-profile.dto';
+import {
+  UpdateChefPaymentMethodsDto,
+  UpdateMeSapProfileDto,
+  UpdateSapExternalStatusDto,
+} from './dto/sap-profile.dto';
 import { UpdateAdminClientDto, UpdateMeProfileDto } from './dto/profile.dto';
 
 export interface UpsertFromClerkInput {
@@ -705,7 +709,15 @@ export class UsersService {
    * `client_profiles`, which has no columns for them.
    */
   async updateProfileByClerkUserId(clerkUserId: string, payload: UpdateMeProfileDto) {
-    const { firstName, lastName, phone, consent, consentVersion, ...fields } = payload;
+    const {
+      firstName,
+      lastName,
+      phone,
+      consent,
+      consentVersion,
+      frenchTaxResident,
+      ...fields
+    } = payload;
 
     const user = await this.ensurePersistedFromClerk(clerkUserId);
     await this.assertNoConflictingProfile(user.id, 'client');
@@ -719,7 +731,21 @@ export class UsersService {
       { consent, consentVersion },
       new Date(),
     );
-    const profileFields = { ...fields, ...consentStamp };
+    // Monaco: the date of the first declaration is kept; `false` withdraws it.
+    const taxResidence =
+      frenchTaxResident === undefined
+        ? {}
+        : {
+            frenchTaxResidentAt: frenchTaxResident
+              ? ((
+                  await this.prisma.clientProfile.findUnique({
+                    where: { userId: user.id },
+                    select: { frenchTaxResidentAt: true },
+                  })
+                )?.frenchTaxResidentAt ?? new Date())
+              : null,
+          };
+    const profileFields = { ...fields, ...consentStamp, ...taxResidence };
     // The town must be a commune of the postcode; the half not sent is the one on file.
     if (
       profileFields.addressCity !== undefined ||
@@ -754,6 +780,7 @@ export class UsersService {
         householdAdults: profileFields.householdAdults,
         householdKids: profileFields.householdKids,
         ...consentStamp,
+        ...taxResidence,
       },
     });
   }
@@ -864,6 +891,63 @@ export class UsersService {
     return { feeBps: cesuFeeBpsFor(rules, chef?.tier ?? 'tier_1') };
   }
 
+  /**
+   * The means of payment the batch cooker takes besides the card
+   * (`GET /me/chef-profile/payment-methods`, MajorD 08/12/2026). A client only sees
+   * those (`cesuAccepted`, `advanceAccepted`). The card is always taken, once the
+   * payout account is ready.
+   */
+  async getOwnPaymentMethods(clerkUserId: string) {
+    const { id } = await this.requireOwnChefProfile(clerkUserId);
+    return this.paymentMethodsView(id);
+  }
+
+  /** `PATCH /me/chef-profile/payment-methods`: omitted fields are left as they are. */
+  async updateOwnPaymentMethods(
+    clerkUserId: string,
+    payload: UpdateChefPaymentMethodsDto,
+  ) {
+    const { id, userId } = await this.requireOwnChefProfile(clerkUserId);
+    const data = {
+      ...(payload.cesuEnabled !== undefined ? { cesuEnabled: payload.cesuEnabled } : {}),
+      ...(payload.immediateAdvanceEnabled !== undefined
+        ? { immediateAdvanceEnabled: payload.immediateAdvanceEnabled }
+        : {}),
+    };
+    if (Object.keys(data).length > 0) {
+      await this.prisma.chefProfile.update({ where: { id }, data });
+      await this.audit.record({
+        actorType: 'chef',
+        actorUserId: userId,
+        action: 'chef.payment_methods_changed',
+        subjectType: 'chef_profile',
+        subjectId: id,
+        metadata: data,
+      });
+    }
+    return this.paymentMethodsView(id);
+  }
+
+  private async paymentMethodsView(chefProfileId: string) {
+    const chef = await this.prisma.chefProfile.findUniqueOrThrow({
+      where: { id: chefProfileId },
+      select: {
+        cesuEnabled: true,
+        immediateAdvanceEnabled: true,
+        stripeAccountId: true,
+        stripeChargesEnabled: true,
+        stripePayoutsEnabled: true,
+      },
+    });
+    return {
+      cardReady: Boolean(
+        chef.stripeAccountId && chef.stripeChargesEnabled && chef.stripePayoutsEnabled,
+      ),
+      cesuEnabled: chef.cesuEnabled,
+      immediateAdvanceEnabled: chef.immediateAdvanceEnabled,
+    };
+  }
+
   async getSapProfileByClerkUserId(clerkUserId: string) {
     const chefProfile = await this.requireOwnChefProfile(clerkUserId);
     return this.prisma.sapProfile.findUnique({
@@ -891,14 +975,33 @@ export class UsersService {
     const chefProfile = await this.requireOwnChefProfile(clerkUserId);
     const isTypeA = payload.declarationType === 'type_a_nova';
 
+    // The cooperative route is opened by the candidature only, with its certificate in
+    // the dossier: a chef can keep it or leave it for their own NOVA, never move into it.
+    const current = isTypeA
+      ? null
+      : await this.prisma.sapProfile.findUnique({
+          where: { chefProfileId: chefProfile.id },
+        });
+    if (!isTypeA && current?.declarationType !== 'type_b_cooperative') {
+      throw new ConflictException({
+        code: 'SAP_COOPERATIVE_NOT_ALLOWED',
+        message:
+          'The cooperative route is declared in the candidature, with its certificate.',
+      });
+    }
+
     const fields = {
       declarationType: payload.declarationType,
       novaCode: isTypeA ? (payload.novaCode ?? null) : null,
-      cooperativeName: isTypeA ? null : (payload.cooperativeName ?? null),
+      cooperativeName: isTypeA
+        ? null
+        : payload.cooperativeName?.trim() || (current?.cooperativeName ?? null),
       cooperativeMembershipProof: isTypeA
         ? null
-        : (payload.cooperativeMembershipProof ?? null),
-      acceptsCesu: payload.acceptsCesu ?? false,
+        : (payload.cooperativeMembershipProof ??
+          current?.cooperativeMembershipProof ??
+          null),
+      ...(payload.acceptsCesu !== undefined ? { acceptsCesu: payload.acceptsCesu } : {}),
     };
 
     return this.prisma.sapProfile.upsert({

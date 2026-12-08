@@ -21,7 +21,8 @@ import {
   type PaymentMethod,
   Prisma,
 } from '../../generated/prisma/client';
-import { CARD_ONLY_OUTSIDE_FRANCE, isOutsideFrance } from '../../common/commune.rules';
+import { CARD_ONLY_OUTSIDE_FRANCE } from '../../common/commune.rules';
+import { cardOnlyForClient } from '../users/french-tax-resident';
 import { GeoService } from '../../integrations/geo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -78,6 +79,9 @@ import {
   CARD_WAIT_MS,
   methodProblem,
   type MethodProblem,
+  REQUEST_STATES,
+  type RequestState,
+  requestStateWhere,
 } from './domain/booking-request.rules';
 import {
   bookingAmounts,
@@ -230,6 +234,11 @@ export class BookingsService {
       ...(query.clientId && { clientId: query.clientId }),
       ...(query.chefId && { chefProfileId: query.chefId }),
       ...this.scope(caller),
+      // Apart, under AND: the request filter has its own `status`, and the search its own OR.
+      AND: [
+        ...(query.request ? [requestStateWhere(query.request)] : []),
+        ...(query.q ? [bookingSearchWhere(query.q)] : []),
+      ],
     };
     // The agenda reads forward; a client and the back office want the latest first.
     const order = role === 'chef' ? 'asc' : 'desc';
@@ -250,13 +259,36 @@ export class BookingsService {
     };
   }
 
+  /**
+   * `GET /admin/bookings/counts`: how many bookings in each status and each request
+   * state, over the whole base, so each choice of the console's filters shows its count.
+   */
+  async adminCounts() {
+    const [total, byStatus, byRequest] = await Promise.all([
+      this.prisma.booking.count(),
+      this.prisma.booking.groupBy({ by: ['status'], _count: { _all: true } }),
+      Promise.all(
+        REQUEST_STATES.map((state) =>
+          this.prisma.booking.count({ where: requestStateWhere(state) }),
+        ),
+      ),
+    ]);
+    const status = Object.fromEntries(
+      Object.values(BookingStatus).map((s) => [s, 0]),
+    ) as Record<BookingStatus, number>;
+    for (const g of byStatus) status[g.status] = g._count._all;
+    const request = Object.fromEntries(
+      REQUEST_STATES.map((state, i) => [state, byRequest[i]]),
+    ) as Record<RequestState, number>;
+    return { total, status, request };
+  }
+
   async detailFor(role: Audience, clerkUserId: string, id: string) {
     return this.view(await this.caller(role, clerkUserId), id);
   }
 
   /**
-   * A `pending` booking, priced here: the formule's price when one is chosen,
-   * otherwise the offer's. A batch cooker books for a client they already know;
+   * A `pending` booking, priced here from the service offer. A batch cooker books for a client they already know;
    * the client accepts by paying.
    */
   async create(
@@ -316,14 +348,6 @@ export class BookingsService {
       offer.chefProfileId,
       this.config.get<number>('payments.commissionDebitMaxAttempts', 3),
     );
-    const formule = dto.formuleId
-      ? await this.prisma.formule.findFirst({
-          where: { id: dto.formuleId, active: true },
-        })
-      : null;
-    if (dto.formuleId && !formule) {
-      throw invalid('This formule is not offered.', 'FORMULE_UNAVAILABLE');
-    }
     assertMealCount(offer.mealsIncluded, dto.meals?.length ?? 0, dto.extraMeals ?? 0);
     const rules = offerRules(offer, await supplementRulesInForce(this.prisma));
     // An offer without the shopping leaves it to the client, whatever the caller sent:
@@ -351,8 +375,12 @@ export class BookingsService {
     // request the batch cooker accepts; nothing is charged before the session.
     const paymentMethod = caller.role === 'client' ? (dto.paymentMethod ?? null) : null;
     if (paymentMethod) {
-      // Monaco (98000): card only (MajorD, 2026-12-02).
-      if (paymentMethod !== 'cb' && isOutsideFrance(address.addressPostalCode)) {
+      // Monaco (98000): card only (MajorD, 2026-12-02), unless the client declared
+      // being fiscally attached to France (06/12).
+      if (
+        paymentMethod !== 'cb' &&
+        (await cardOnlyForClient(this.prisma, address.addressPostalCode, clientId))
+      ) {
         throw new UnprocessableEntityException(CARD_ONLY_OUTSIDE_FRANCE);
       }
       await this.assertPaymentMethod(offer.chefProfileId, clientId, paymentMethod);
@@ -384,20 +412,19 @@ export class BookingsService {
       await this.availability.assertBookable(offer.chefProfileId, dto.startsAt, endsAt);
     }
 
-    // The offer's price (or the formule's), then each supplement on its own line.
+    // The offer's price, then each supplement on its own line.
     const amounts = bookingAmounts(
-      formule?.priceTtc ?? offer.priceCents,
+      offer.priceCents,
       supplementsFor(
         {
           persons: dto.persons,
           portions: (dto.meals ?? []).map((meal) => meal.portions ?? portions),
           extraMeals: dto.extraMeals ?? 0,
           shoppingFeeCents: shoppingFee(offer, shoppingByClient),
-          formule: Boolean(formule),
+          formule: false,
         },
         rules,
       ),
-      formule?.priceAfterTax,
     );
     const { id } = await this.withReference(now, (reference) =>
       this.prisma.$transaction(async (tx) => {
@@ -407,7 +434,6 @@ export class BookingsService {
             clientId,
             chefProfileId: offer.chefProfileId,
             serviceOfferId: offer.id,
-            formuleId: formule?.id ?? null,
             ...schedule(dto.startsAt, endsAt),
             persons: dto.persons ?? null,
             ...address,
@@ -534,7 +560,11 @@ export class BookingsService {
       if (
         booking.paymentMethod &&
         booking.paymentMethod !== 'cb' &&
-        isOutsideFrance(fields.addressPostalCode ?? booking.addressPostalCode)
+        (await cardOnlyForClient(
+          this.prisma,
+          fields.addressPostalCode ?? booking.addressPostalCode,
+          booking.clientId,
+        ))
       ) {
         throw new UnprocessableEntityException(CARD_ONLY_OUTSIDE_FRANCE);
       }
@@ -1406,4 +1436,18 @@ export class BookingsService {
       }
     }
   }
+}
+
+/** The console's search: reference, client name or email, batch cooker's name, town. */
+export function bookingSearchWhere(q: string): Prisma.BookingWhereInput {
+  const contains = { contains: q.trim(), mode: 'insensitive' as const };
+  return {
+    OR: [
+      { reference: contains },
+      { addressCity: contains },
+      { client: { fullName: contains } },
+      { client: { email: contains } },
+      { chefProfile: { displayName: contains } },
+    ],
+  };
 }

@@ -108,12 +108,21 @@ export function chefLegalIdentity(row: ChefLegalRow): ChefLegalIdentity {
   return { ...identity, missing: required.filter((key) => identity[key] === null) };
 }
 
-/** What a client sees: the identity without the list of gaps. */
-export function publicChefLegalIdentity(
-  row: ChefLegalRow,
-): Omit<ChefLegalIdentity, 'missing'> {
-  const { missing: _missing, ...identity } = chefLegalIdentity(row);
-  return identity;
+/**
+ * What a client sees of the batch cooker's legal identity (MajorD, 06/12): nothing
+ * that names their business. Since the SAS prestataire model the client contracts
+ * with Lab's Food, whose identity is in the CGV and on the invoice; the trade name,
+ * status, SIREN or address would only let a client find the batch cooker outside
+ * the platform. The VAT wording stays for the amounts note of the booking page.
+ */
+export interface ClientChefLegalIdentity {
+  vat: string | null;
+  contact: string;
+}
+
+export function publicChefLegalIdentity(row: ChefLegalRow): ClientChefLegalIdentity {
+  const { vat, contact } = chefLegalIdentity(row);
+  return { vat, contact };
 }
 
 /** The identity as lines of text, for the contract email and documents. */

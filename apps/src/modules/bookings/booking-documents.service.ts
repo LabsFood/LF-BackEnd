@@ -8,11 +8,7 @@ import { DAY_MS } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { coveredAmount } from '../payments/payment-settlement';
-import {
-  CHEF_LEGAL_SELECT,
-  legalIdentityLines,
-  publicChefLegalIdentity,
-} from '../users/chef-legal.views';
+import { CHEF_LEGAL_SELECT } from '../users/chef-legal.views';
 import { UsersService } from '../users/users.service';
 import { BookingWithdrawalsService } from './booking-withdrawals.service';
 import { BookingsMailer, type MailFile } from './bookings.mailer';
@@ -48,7 +44,6 @@ const CONTRACT_SELECT = {
   client: { select: { email: true, fullName: true } },
   chefProfile: { select: { displayName: true, ...CHEF_LEGAL_SELECT } },
   serviceOffer: { select: { name: true } },
-  formule: { select: { name: true } },
   quote: {
     select: {
       title: true,
@@ -91,8 +86,11 @@ const addressOf = (b: ContractRow) =>
     .filter(Boolean)
     .join(', ') || null;
 
-const chefNameOf = (b: ContractRow) =>
-  b.chefProfile.legalName ?? b.chefProfile.displayName;
+/**
+ * The name the client knows the batch cooker by, never their business name nor
+ * SIREN (MajorD, 06/12): the client contracts with Lab's Food.
+ */
+const chefNameOf = (b: ContractRow) => b.chefProfile.displayName;
 
 /**
  * The contract on a durable medium (CGV art. 2.4, 5.2): its documents, downloadable
@@ -227,7 +225,7 @@ export class BookingDocumentsService {
         bookingId: booking.id,
         reference: booking.reference,
         client: booking.client,
-        title: booking.quote?.title ?? booking.formule?.name ?? booking.serviceOffer.name,
+        title: booking.quote?.title ?? booking.serviceOffer.name,
         startsAt: booking.startsAt,
         slot: booking.timeSlot,
         address: addressOf(booking),
@@ -235,10 +233,6 @@ export class BookingDocumentsService {
         priceCents: booking.amountTtc ?? booking.priceCents,
         conditions: booking.quote?.offers[0]?.conditions ?? null,
         chefName: chefNameOf(booking),
-        chefIdentity: legalIdentityLines(
-          publicChefLegalIdentity(booking.chefProfile),
-          booking.chefProfile.displayName,
-        ).join('\n'),
         withdrawalUntil: withdrawalDeadline(booking.concludedAt!),
         earlyExecution: booking.earlyExecutionRequestedAt !== null,
         files,
@@ -324,7 +318,6 @@ export class BookingDocumentsService {
       reference: booking.reference ?? booking.id,
       clientName: booking.client.fullName ?? booking.client.email,
       chefName: chefNameOf(booking),
-      chefSiren: booking.chefProfile.siren,
       startsAt: booking.startsAt,
       address: addressOf(booking),
       meals: booking.bookingMeals.map((line) => line.meal.name),

@@ -54,6 +54,7 @@ describe('PaymentInvoicesService', () => {
       findUniqueOrThrow: jest.Mock;
       update: jest.Mock;
     };
+    sessionInvoice: { findMany: jest.Mock; findFirst: jest.Mock };
     payment: { findMany: jest.Mock };
     $transaction: jest.Mock;
   };
@@ -61,9 +62,11 @@ describe('PaymentInvoicesService', () => {
   let supabase: { configured: boolean; getClient: jest.Mock };
   let service: PaymentInvoicesService;
   let legacyOn: boolean;
+  let uploadOn: boolean;
 
   beforeEach(() => {
     legacyOn = true;
+    uploadOn = false;
     tx = {
       paymentInvoice: {
         findUnique: jest.fn().mockResolvedValue(null),
@@ -81,6 +84,10 @@ describe('PaymentInvoicesService', () => {
         findUniqueOrThrow: jest.fn(),
         update: jest.fn(),
       },
+      sessionInvoice: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
       payment: { findMany: jest.fn().mockResolvedValue([]) },
       $transaction: jest.fn((callback: (client: typeof tx) => unknown) => callback(tx)),
     };
@@ -96,7 +103,13 @@ describe('PaymentInvoicesService', () => {
     };
     // The former invoicing (facture A) is what these tests cover: switched on here.
     const get = jest.fn((key: string, fallback?: unknown) =>
-      key === 'payments.legacyInvoicing' ? legacyOn : fallback,
+      key === 'payments.legacyInvoicing'
+        ? legacyOn
+        : key === 'payments.invoicingMode'
+          ? uploadOn
+            ? 'upload'
+            : 'generated'
+          : fallback,
     );
 
     service = new PaymentInvoicesService(
@@ -201,6 +214,15 @@ describe('PaymentInvoicesService', () => {
     });
   });
 
+  describe('issueNow', () => {
+    it('issues nothing while the admins upload the invoices', async () => {
+      legacyOn = false;
+      uploadOn = true;
+      await expect(service.issueNow('payment-1', new Date())).resolves.toBeNull();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+  });
+
   describe('issue, courses', () => {
     it('never invoices a courses payment', async () => {
       tx.payment.findUniqueOrThrow.mockResolvedValue({ ...PAYMENT, purpose: 'courses' });
@@ -228,6 +250,7 @@ describe('PaymentInvoicesService', () => {
         return Promise.resolve({
           id: `invoice-${sequence}`,
           invoiceNumber: `LF-CUS26-0000${sequence}`,
+          issuedAt: new Date('2026-12-08T10:00:00Z'),
         });
       });
       archive = jest.spyOn(service, 'archive').mockResolvedValue();
@@ -359,6 +382,74 @@ describe('PaymentInvoicesService', () => {
         { download: 'facture-LF-CUS26-00007.pdf' },
       );
       expect(link.url).toBe('https://signed');
+    });
+  });
+
+  describe('uploaded session invoices', () => {
+    const UPLOADED = {
+      id: 'session-inv-1',
+      invoiceNumber: 'FA-2026-0042',
+      invoiceDate: new Date('2026-12-08T00:00:00Z'),
+      amountTtcCents: 18_000,
+      currency: 'EUR',
+      bookingId: 'booking-1',
+      storagePath: 'sessions/booking-1/up_1.pdf',
+      booking: { reference: 'LF-2026-0042', chefProfile: { displayName: 'Chef Amina' } },
+    };
+
+    it('lists them with the generated ones, newest first', async () => {
+      prisma.paymentInvoice.findMany.mockResolvedValue([
+        {
+          id: 'invoice-1',
+          invoiceNumber: 'LF-CUS26-00007',
+          issuedAt: new Date('2026-11-02T10:00:00Z'),
+          amountTtcCents: 20_000,
+          currency: 'EUR',
+          bookingId: 'booking-0',
+          storagePath: 'x',
+          booking: { reference: 'LF-2026-0001' },
+          chefProfile: { displayName: 'Chef Amina' },
+        },
+      ]);
+      prisma.sessionInvoice.findMany.mockResolvedValue([UPLOADED]);
+
+      const list = await service.listMine('clerk_1');
+
+      expect(prisma.sessionInvoice.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            booking: {
+              OR: [{ clientId: 'client-1' }, { chefProfile: { userId: 'client-1' } }],
+            },
+          },
+        }),
+      );
+      expect(list.map((i) => i.invoiceNumber)).toEqual([
+        'FA-2026-0042',
+        'LF-CUS26-00007',
+      ]);
+      expect(list[0]).toEqual(
+        expect.objectContaining({
+          id: 'session-inv-1',
+          bookingReference: 'LF-2026-0042',
+          chefDisplayName: 'Chef Amina',
+          pdfReady: true,
+        }),
+      );
+    });
+
+    it('downloads one of the caller’s own', async () => {
+      prisma.paymentInvoice.findFirst.mockResolvedValue(null);
+      prisma.sessionInvoice.findFirst.mockResolvedValue(UPLOADED);
+
+      await expect(service.downloadUrl('clerk_1', 'session-inv-1')).resolves.toEqual(
+        expect.objectContaining({ url: 'https://signed' }),
+      );
+      expect(bucket.createSignedUrl).toHaveBeenCalledWith(
+        'sessions/booking-1/up_1.pdf',
+        300,
+        { download: 'facture-FA-2026-0042.pdf' },
+      );
     });
   });
 

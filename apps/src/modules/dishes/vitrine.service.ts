@@ -71,6 +71,7 @@ const PUBLIC_CHEF_FIELDS = {
   languages: true,
   // The profile photo is the account's; nothing else of the account is read.
   user: { select: { avatarUrl: true } },
+  cesuEnabled: true,
   sapProfile: { select: { acceptsCesu: true } },
   sepaMandate: { select: { status: true } },
 } as const;
@@ -85,6 +86,7 @@ type PublicChef = Pick<
   | 'bio'
   | 'interventionZones'
   | 'languages'
+  | 'cesuEnabled'
 > & {
   user: { avatarUrl: string | null };
   sapProfile: { acceptsCesu: boolean } | null;
@@ -543,7 +545,7 @@ export class VitrineService {
           newcomer: sessionsDone === 0,
           avatarUrl: chef.user.avatarUrl,
           // The NAN itself is on `GET /chefs/{id}/cesu-info`, read before paying.
-          acceptsCesu: cesuAccepted(chef.sapProfile, chef.sepaMandate),
+          acceptsCesu: cesuAccepted(chef.sapProfile, chef.sepaMandate, chef),
           ...reviewFigures(reviews.find((row) => row.chefProfileId === chef.id)),
           languages: chef.languages,
         };

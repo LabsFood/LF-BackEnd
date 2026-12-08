@@ -1,0 +1,400 @@
+import { Injectable, Logger, UnprocessableEntityException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
+import { AuditService } from '../../common/audit/audit.service';
+import { stackOf } from '../../common/logging/app-logger';
+import { parisToday, ymd } from '../../common/paris-time';
+import { PrismaService } from '../../prisma/prisma.service';
+import {
+  closesLink,
+  paymentRequestProblems,
+  requestOutcome,
+  toPaymentRequestBody,
+  transmissionResult,
+  type PaymentRequestInput,
+} from './domain/urssaf-api.rules';
+import { invoicesUploaded } from './legacy-invoicing';
+import { PaymentInvoicesService } from './payment-invoices.service';
+import { htOf, SERVICE_VAT_RATE_BPS } from './payouts/net-price';
+import { sasIdentity } from './sas-identity';
+import {
+  UrssafApiClient,
+  UrssafApiError,
+  type UrssafApiConfig,
+} from './urssaf-api.client';
+import { UrssafDossiersService } from './urssaf-dossiers.service';
+import { UrssafGateway } from './urssaf.gateway';
+import { UrssafRegistrationService } from './urssaf-registration.service';
+
+/** What method 050 checks the client against. */
+export interface UrssafClientIds {
+  idClient: string;
+  /** `YYYY-MM-DD`. */
+  birthDate: string;
+}
+
+export interface UrssafRequestToSend {
+  /** Our user: their links close on a refusal about their URSSAF account. */
+  clientId: string;
+  serviceDate: Date;
+  amountTtcCents: number;
+  ids: UrssafClientIds;
+}
+
+export type SettleUrssafRequest = (
+  paymentId: string,
+  outcome: 'paid' | 'refused',
+  reason?: string,
+) => Promise<unknown>;
+
+/** Requests checked per run. Method 070 takes 10 ids a call. */
+const BATCH = 100;
+const SEARCH_CHUNK = 10;
+
+/**
+ * Method 050 (send a payment request) and 070 (its status), in `sandbox` and `live`.
+ *
+ * The request carries the SAS invoice, so the invoice is issued when the request is
+ * sent, under the SAS SAP declaration (`complement2`, MajorD 26/11/2026). A request
+ * URSSAF could not be reached for stays `pending` without a reference: the job finds
+ * it by invoice number (the answer may have been lost) or sends it again, with the
+ * same invoice. Logs and audits ids only.
+ */
+@Injectable()
+export class UrssafPaymentRequestsService {
+  private readonly logger = new Logger(UrssafPaymentRequestsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly registration: UrssafRegistrationService,
+    private readonly dossiers: UrssafDossiersService,
+    private readonly invoices: PaymentInvoicesService,
+    private readonly client: UrssafApiClient,
+    private readonly urssaf: UrssafGateway,
+    private readonly config: ConfigService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** Read before the payment exists: a failure here leaves nothing behind. */
+  async clientIds(clientId: string): Promise<UrssafClientIds> {
+    const idClient = await this.registration.register(clientId);
+    const { storagePath } = await this.prisma.urssafClientDossier.findUniqueOrThrow({
+      where: { userId: clientId },
+      select: { storagePath: true },
+    });
+    const { birthDate } = await this.dossiers.readForRegistration(clientId, storagePath);
+    return { idClient, birthDate };
+  }
+
+  /**
+   * Issues the invoice (or reads the one an admin uploaded) and sends the request.
+   * URSSAF's id, or `null` when the request is deferred: to the job, or until the
+   * session invoice is uploaded. A refusal answers 422 with URSSAF's reason.
+   */
+  async transmit(
+    paymentId: string,
+    request: UrssafRequestToSend,
+  ): Promise<string | null> {
+    const now = new Date();
+    const uploaded = invoicesUploaded(this.config);
+    const invoice = uploaded
+      ? await this.uploadedInvoice(paymentId)
+      : await this.invoices.issueNow(paymentId, now);
+    if (!invoice) {
+      // The environment refuses the former invoicing beside the API.
+      if (!uploaded) throw new Error('No SAS invoice for an URSSAF API request.');
+      this.logger.log({ event: 'urssaf.payment_awaiting_invoice', paymentId });
+      return null;
+    }
+
+    const input: PaymentRequestInput = {
+      idClient: request.ids.idClient,
+      clientBirthDate: request.ids.birthDate,
+      invoiceNumber: invoice.invoiceNumber,
+      invoiceDate: ymd(parisToday(invoice.issuedAt)),
+      serviceDate: ymd(parisToday(request.serviceDate)),
+      chefNovaCode: sasIdentity().sapDeclarationNumber ?? '',
+      totalTtcCents: request.amountTtcCents,
+      totalHtCents: htOf(request.amountTtcCents, SERVICE_VAT_RATE_BPS),
+      today: ymd(parisToday(now)),
+    };
+    const problems = paymentRequestProblems(input);
+    if (problems.length > 0) {
+      throw new UnprocessableEntityException({
+        code: 'URSSAF_PAYMENT_REQUEST_INVALID',
+        message: 'This request cannot be sent to URSSAF as it is.',
+        errors: problems,
+      });
+    }
+
+    const idTiersFacturation =
+      this.config.get<UrssafApiConfig>('urssaf.api')?.idTiersFacturation ?? '';
+    let answer;
+    try {
+      [answer] = await this.client.transmitPaymentRequests([
+        toPaymentRequestBody(input, idTiersFacturation),
+      ]);
+    } catch (error) {
+      if (!(error instanceof UrssafApiError)) throw error;
+      if (error.retryable) {
+        this.logger.warn({
+          event: 'urssaf.payment_deferred',
+          paymentId,
+          code: error.code,
+        });
+        return null;
+      }
+      throw await this.refused(
+        paymentId,
+        request.clientId,
+        [error.code],
+        `URSSAF ${error.code}: ${error.message}`,
+      );
+    }
+
+    const result = transmissionResult(answer);
+    if (result.kind === 'duplicate') {
+      this.logger.warn({ event: 'urssaf.payment_duplicate', paymentId });
+      return null;
+    }
+    if (result.kind === 'rejected') {
+      throw await this.refused(paymentId, request.clientId, result.codes, result.reason);
+    }
+    await this.audit.record({
+      actorType: 'system',
+      action: 'urssaf.payment_transmitted',
+      subjectType: 'payment',
+      subjectId: paymentId,
+      metadata: { mode: this.urssaf.mode, idDemandePaiement: result.id },
+    });
+    this.logger.log({ event: 'urssaf.payment_transmitted', paymentId, id: result.id });
+    return result.id;
+  }
+
+  /**
+   * One run of the job: sends again what was deferred, then reads the status of what
+   * URSSAF holds and settles it through `settle` (`recordUrssafOutcome`).
+   */
+  async refreshPending(
+    settle: SettleUrssafRequest,
+    bookingId?: string,
+  ): Promise<Record<string, number>> {
+    if (!this.urssaf.callsApi) return { skipped: 1 };
+    const started = Date.now();
+    const counts: Record<string, number> = {};
+    const count = (key: string) => (counts[key] = (counts[key] ?? 0) + 1);
+    try {
+      const pending = await this.prisma.payment.findMany({
+        where: {
+          method: 'avance_immediate',
+          status: 'pending',
+          metadata: { path: ['urssafGateway'], equals: this.urssaf.mode },
+          ...(bookingId ? { bookingId } : {}),
+        },
+        select: {
+          id: true,
+          amountTtc: true,
+          metadata: true,
+          invoice: { select: { invoiceNumber: true } },
+          booking: {
+            select: {
+              clientId: true,
+              startsAt: true,
+              sessionInvoice: { select: { invoiceNumber: true } },
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+        take: BATCH,
+      });
+
+      const sent = new Map<string, { id: string; metadata: Record<string, unknown> }>();
+      for (const p of pending) {
+        const metadata = (p.metadata ?? {}) as Record<string, unknown>;
+        const reference = metadata.urssafReference;
+        if (typeof reference === 'string') {
+          sent.set(reference, { id: p.id, metadata });
+          continue;
+        }
+        const invoiceNumber =
+          p.invoice?.invoiceNumber ?? p.booking.sessionInvoice?.invoiceNumber;
+        if (!invoiceNumber && invoicesUploaded(this.config)) {
+          count('awaiting_invoice');
+          continue;
+        }
+        try {
+          const id = await this.resume(p.id, invoiceNumber, {
+            serviceDate: p.booking.startsAt,
+            amountTtcCents: p.amountTtc,
+            clientId: p.booking.clientId,
+          });
+          if (!id) {
+            count('deferred');
+            continue;
+          }
+          await this.prisma.payment.updateMany({
+            where: { id: p.id, status: 'pending' },
+            data: {
+              metadata: {
+                ...metadata,
+                urssafReference: id,
+                transmittedAt: new Date().toISOString(),
+              },
+            },
+          });
+          count('transmitted');
+        } catch (error) {
+          const refusal = error instanceof UnprocessableEntityException;
+          if (refusal) {
+            await settle(
+              p.id,
+              'refused',
+              (error.getResponse() as { message: string }).message,
+            );
+          }
+          count(refusal ? 'refused' : 'failed');
+          this.logger.warn({
+            event: 'urssaf.payment_resume_failed',
+            paymentId: p.id,
+            refusal,
+          });
+        }
+      }
+
+      const ids = [...sent.keys()];
+      for (let i = 0; i < ids.length; i += SEARCH_CHUNK) {
+        const found = await this.client.searchPaymentRequests({
+          idDemandePaiements: ids.slice(i, i + SEARCH_CHUNK),
+        });
+        for (const info of found.infoDemandePaiements ?? []) {
+          const held = sent.get(info.idDemandePaiement);
+          if (!held) continue;
+          const paymentId = held.id;
+          const outcome = requestOutcome(info);
+          if (outcome.unpaid && !held.metadata.unpaid) {
+            await this.flagUnpaid(paymentId, held.metadata, info.statut?.code ?? '');
+          }
+          if (outcome.settle) {
+            await settle(paymentId, outcome.settle, outcome.reason);
+            count(outcome.settle);
+          } else {
+            count('in_progress');
+          }
+        }
+      }
+
+      this.logger.log({
+        event: 'job.urssaf_payments_refresh',
+        ...counts,
+        ms: Date.now() - started,
+      });
+      return counts;
+    } catch (error) {
+      this.logger.error({ event: 'job.urssaf_payments_refresh_failed' }, stackOf(error));
+      return counts;
+    }
+  }
+
+  /**
+   * The client's debit failed (60, 120, 260): URSSAF pays us anyway, so nothing is
+   * reversed. Flagged once on the payment and in the audit for the admin, who may
+   * settle it by hand (`POST /admin/urssaf-payments/{id}/outcome`).
+   */
+  private async flagUnpaid(
+    paymentId: string,
+    metadata: Record<string, unknown>,
+    code: string,
+  ): Promise<void> {
+    await this.prisma.payment.updateMany({
+      where: { id: paymentId, status: 'pending' },
+      data: {
+        metadata: { ...metadata, unpaid: { code, at: new Date().toISOString() } },
+      },
+    });
+    await this.audit.record({
+      actorType: 'system',
+      action: 'urssaf.payment_unpaid',
+      subjectType: 'payment',
+      subjectId: paymentId,
+      outcome: 'failed',
+      metadata: { mode: this.urssaf.mode, urssafStatus: code },
+    });
+    this.logger.warn({ event: 'urssaf.payment_unpaid', paymentId, code });
+  }
+
+  /** The session invoice an admin uploaded, as the request carries it. */
+  private async uploadedInvoice(
+    paymentId: string,
+  ): Promise<{ invoiceNumber: string; issuedAt: Date } | null> {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+      select: {
+        booking: {
+          select: {
+            sessionInvoice: { select: { invoiceNumber: true, invoiceDate: true } },
+          },
+        },
+      },
+    });
+    const invoice = payment?.booking.sessionInvoice;
+    return invoice
+      ? { invoiceNumber: invoice.invoiceNumber, issuedAt: invoice.invoiceDate }
+      : null;
+  }
+
+  /** A deferred request: found by its invoice number, or sent again. */
+  private async resume(
+    paymentId: string,
+    invoiceNumber: string | undefined,
+    p: { serviceDate: Date; amountTtcCents: number; clientId: string },
+  ): Promise<string | null> {
+    if (invoiceNumber) {
+      const found = await this.client.searchPaymentRequests({
+        numFactureTiers: [invoiceNumber],
+      });
+      const id = found.infoDemandePaiements?.[0]?.idDemandePaiement;
+      if (id) return id;
+    }
+    return this.transmit(paymentId, {
+      clientId: p.clientId,
+      serviceDate: p.serviceDate,
+      amountTtcCents: p.amountTtcCents,
+      ids: await this.clientIds(p.clientId),
+    });
+  }
+
+  private async refused(
+    paymentId: string,
+    clientId: string,
+    urssafCodes: string[],
+    reason: string,
+  ): Promise<UnprocessableEntityException> {
+    if (closesLink(urssafCodes)) {
+      // Their URSSAF account, not the request: no advance until they register again.
+      const { count } = await this.prisma.urssafLink.updateMany({
+        where: { clientId, status: { in: ['pending', 'active'] } },
+        data: { status: 'refused', refusalReason: reason, decidedAt: new Date() },
+      });
+      this.logger.warn({
+        event: 'urssaf.links_closed',
+        userId: clientId,
+        count,
+        urssafCodes,
+      });
+    }
+    await this.audit.record({
+      actorType: 'system',
+      action: 'urssaf.payment_transmitted',
+      subjectType: 'payment',
+      subjectId: paymentId,
+      outcome: 'failed',
+      metadata: { mode: this.urssaf.mode, urssafCodes },
+    });
+    this.logger.warn({ event: 'urssaf.payment_refused', paymentId, urssafCodes });
+    return new UnprocessableEntityException({
+      code: 'URSSAF_PAYMENT_REQUEST_REFUSED',
+      message: reason,
+      urssafCodes,
+    });
+  }
+}
