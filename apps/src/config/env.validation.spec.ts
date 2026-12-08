@@ -175,6 +175,34 @@ describe('envValidationSchema — URSSAF API modes', () => {
   });
 });
 
+describe('envValidationSchema — INVOICING_MODE', () => {
+  const validate = (env: Record<string, string>) =>
+    envValidationSchema.validate(
+      { ...REQUIRED, ...env },
+      { allowUnknown: true, abortEarly: false },
+    );
+
+  it('generates the invoices by default', () => {
+    expect(validate({}).value.INVOICING_MODE).toBe('generated');
+  });
+
+  it('accepts invoices uploaded by the admins', () => {
+    expect(validate({ INVOICING_MODE: 'upload' }).error).toBeUndefined();
+  });
+
+  it('refuses upload beside the former invoicing, which would still issue facture A', () => {
+    const { error } = validate({
+      INVOICING_MODE: 'upload',
+      LEGACY_INVOICING_ENABLED: 'true',
+    });
+    expect(error?.message).toMatch(/LEGACY_INVOICING_ENABLED/);
+  });
+
+  it('refuses any other value', () => {
+    expect(validate({ INVOICING_MODE: 'pdf' }).error?.message).toMatch(/INVOICING_MODE/);
+  });
+});
+
 describe('envValidationSchema — SUPABASE_SECRET_KEY', () => {
   const validate = (env: Record<string, string>) =>
     envValidationSchema.validate(

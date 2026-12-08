@@ -48,6 +48,8 @@ import {
   UrssafDossiersController,
 } from './urssaf-dossiers.controller';
 import { UrssafDossiersService } from './urssaf-dossiers.service';
+import { AdminSessionInvoicesController } from './session-invoices.controller';
+import { SessionInvoicesService } from './session-invoices.service';
 
 /**
  * Everything that touches money: card payments, prefinanced CESU, the URSSAF
@@ -77,6 +79,7 @@ import { UrssafDossiersService } from './urssaf-dossiers.service';
     SepaMandatesController,
     FiscalAttestationsController,
     PaymentInvoicesController,
+    AdminSessionInvoicesController,
     AdminChefPayoutsController,
     ChefPayoutStatementsController,
     ChefOwnPayoutsController,
@@ -98,6 +101,7 @@ import { UrssafDossiersService } from './urssaf-dossiers.service';
     SepaMandatesService,
     FiscalAttestationsService,
     PaymentInvoicesService,
+    SessionInvoicesService,
     ChefPayoutsService,
     AccountingExportService,
     BankReconciliationService,

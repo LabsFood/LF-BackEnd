@@ -300,6 +300,7 @@ model Booking {
   serviceOffer              ServiceOffer            @relation(fields: [serviceOfferId], references: [id], onUpdate: NoAction, map: "fk_bookings_service_offer_id")
   payments                  Payment[]
   paymentInvoices           PaymentInvoice[]
+  sessionInvoice            SessionInvoice?
   groceryRun                GroceryRun?
   photos                    BookingPhoto[]
   mealDateChanges           BookingMealDateChange[]
@@ -1444,6 +1445,30 @@ model PaymentInvoice {
   @@map("payment_invoices")
 }
 
+/// The invoice an admin uploads for a session while the platform does not invoice
+/// itself (`INVOICING_MODE=upload`, 08/12/2026): one per booking, whatever paid it. Its
+/// number and date are what URSSAF receives in the payment request (method 050).
+/// Replacing it keeps the former file in the bucket and its details in the audit.
+model SessionInvoice {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId      String   @unique(map: "uq_session_invoices_booking_id") @map("booking_id") @db.Uuid
+  invoiceNumber  String   @unique(map: "uq_session_invoices_invoice_number") @map("invoice_number") @db.VarChar(32)
+  invoiceDate    DateTime @map("invoice_date") @db.Date
+  /// The session's TTC price when the invoice was uploaded.
+  amountTtcCents Int      @map("amount_ttc_cents")
+  currency       String   @default("EUR") @db.VarChar(3)
+  /// Object key in the invoices bucket.
+  storagePath    String   @map("storage_path") @db.VarChar(512)
+  /// The admin who uploaded the current file (no FK: the audit row is the record).
+  uploadedById   String   @map("uploaded_by_id") @db.Uuid
+  uploadedAt     DateTime @map("uploaded_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  booking        Booking  @relation(fields: [bookingId], references: [id], onDelete: Restrict, map: "fk_session_invoices_booking_id")
+
+  @@map("session_invoices")
+}
+
 /// Platform commission on a payment. Rate and VAT are frozen at creation time so an
 /// audit can replay the amounts even after the configured rate changes.
 /// `chefProfileId` is denormalised (unlike on `Payment`) because "commission generated
@@ -1856,17 +1881,17 @@ enum UrssafLinkStatus {
 /// ponytail: a hard-deleted account cascades this row and leaves the sealed object,
 /// kept like the chef's KYC documents; purge it with the retention job once one exists.
 model UrssafClientDossier {
-  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId      String   @unique(map: "uq_urssaf_client_dossiers_user_id") @map("user_id") @db.Uuid
-  storagePath String   @map("storage_path") @db.VarChar(512)
-  ibanLast4   String   @map("iban_last4") @db.VarChar(4)
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String    @unique(map: "uq_urssaf_client_dossiers_user_id") @map("user_id") @db.Uuid
+  storagePath    String    @map("storage_path") @db.VarChar(512)
+  ibanLast4      String    @map("iban_last4") @db.VarChar(4)
   /// URSSAF's `idClient`, returned by method 010 (API modes). Kept when the dossier
   /// is saved again: a later change of bank details is made with URSSAF directly.
   urssafClientId String?   @unique(map: "uq_urssaf_client_dossiers_urssaf_client_id") @map("urssaf_client_id") @db.VarChar(64)
   registeredAt   DateTime? @map("registered_at") @db.Timestamptz(6)
-  filledAt    DateTime @default(now()) @map("filled_at") @db.Timestamptz(6)
-  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade, map: "fk_urssaf_client_dossiers_user_id")
+  filledAt       DateTime  @default(now()) @map("filled_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade, map: "fk_urssaf_client_dossiers_user_id")
 
   @@map("urssaf_client_dossiers")
 }

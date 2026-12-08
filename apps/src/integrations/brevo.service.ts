@@ -85,7 +85,9 @@ export type ChefOnboardingEmail =
   | 'bankAccountRejected'
   | 'bankAccountToReviewAdmin'
   | 'reviewDecisionChef'
-  | 'reviewDecisionAuthor';
+  | 'reviewDecisionAuthor'
+  // The invoice an admin uploaded for a session (INVOICING_MODE=upload, 08/12/2026).
+  | 'sessionInvoiceClient';
 
 @Injectable()
 export class BrevoService implements OnModuleInit {

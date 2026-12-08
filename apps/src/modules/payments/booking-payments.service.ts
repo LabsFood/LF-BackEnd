@@ -553,6 +553,18 @@ export class BookingPaymentsService {
       this.recordUrssafOutcome(paymentId, outcome, reason),
     );
   }
+  /**
+   * After a session invoice is uploaded: its immediate-advance request, held for it,
+   * goes to URSSAF now rather than at the next run of the job. Never throws.
+   */
+  async sendAwaitingUrssaf(bookingId: string): Promise<void> {
+    if (!this.urssaf.callsApi) return;
+    await this.requests.refreshPending(
+      (paymentId, outcome, reason) =>
+        this.recordUrssafOutcome(paymentId, outcome, reason),
+      bookingId,
+    );
+  }
 
   private async fail(paymentId: string, reason: string): Promise<void> {
     await this.prisma.$transaction(async (tx) => {

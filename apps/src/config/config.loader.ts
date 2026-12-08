@@ -105,6 +105,8 @@ export interface AppConfig {
     commissionDebitTrigger: CommissionDebitTrigger;
     /** The former facture A / facture B + SEPA debit: off unless `LEGACY_INVOICING_ENABLED`. */
     legacyInvoicing: boolean;
+    /** `upload`: admins upload each session's invoice (env.validation.ts). */
+    invoicingMode: 'generated' | 'upload';
     /** Debit attempts allowed per facture B before an admin has to intervene. */
     commissionDebitMaxAttempts: number;
     /** Numbering prefix of facture B: `<prefix>-<year>-NNNN`. */
@@ -176,6 +178,7 @@ export interface AppConfig {
       bankAccountRejected?: number;
       bankAccountToReviewAdmin?: number;
       reviewDecisionChef?: number;
+      sessionInvoiceClient?: number;
       reviewDecisionAuthor?: number;
     };
     webhookToken?: string;
@@ -289,6 +292,7 @@ export const configLoader = (): AppConfig => ({
     commissionDebitTrigger: (process.env.PAYMENTS_COMMISSION_DEBIT_TRIGGER ??
       'on_payment') as CommissionDebitTrigger,
     legacyInvoicing: process.env.LEGACY_INVOICING_ENABLED === 'true',
+    invoicingMode: process.env.INVOICING_MODE === 'upload' ? 'upload' : 'generated',
     commissionDebitMaxAttempts: Number(
       process.env.PAYMENTS_COMMISSION_DEBIT_MAX_ATTEMPTS ?? 3,
     ),
@@ -381,6 +385,7 @@ export const configLoader = (): AppConfig => ({
       reviewReportedAdmin: optionalNumber(process.env.BREVO_TPL_REVIEW_REPORTED_ADMIN),
       bankAccountSaved: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_SAVED),
       bankAccountRejected: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_REJECTED),
+      sessionInvoiceClient: optionalNumber(process.env.BREVO_TPL_SESSION_INVOICE_CLIENT),
       bankAccountToReviewAdmin: optionalNumber(
         process.env.BREVO_TPL_BANK_ACCOUNT_TO_REVIEW_ADMIN,
       ),

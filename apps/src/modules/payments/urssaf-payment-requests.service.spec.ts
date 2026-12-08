@@ -23,13 +23,14 @@ const REQUEST = {
   ids: IDS,
 };
 
-function setup(mode = 'sandbox') {
+function setup(mode = 'sandbox', invoicingMode = 'generated') {
   const prisma = {
     urssafClientDossier: {
       findUniqueOrThrow: jest.fn().mockResolvedValue({ storagePath: 'p1' }),
     },
     payment: {
       findMany: jest.fn().mockResolvedValue([]),
+      findUnique: jest.fn().mockResolvedValue({ booking: { sessionInvoice: null } }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     urssafLink: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -48,7 +49,11 @@ function setup(mode = 'sandbox') {
   const audit = { record: jest.fn() };
   const config = {
     get: (key: string) =>
-      key === 'urssaf.gateway' ? mode : { idTiersFacturation: 'labsfood.fr' },
+      key === 'urssaf.gateway'
+        ? mode
+        : key === 'payments.invoicingMode'
+          ? invoicingMode
+          : { idTiersFacturation: 'labsfood.fr' },
   } as unknown as ConfigService;
   const service = new UrssafPaymentRequestsService(
     prisma as unknown as PrismaService,
@@ -108,6 +113,33 @@ describe('UrssafPaymentRequestsService', () => {
           metadata: expect.objectContaining({ idDemandePaiement: 'dp-1' }),
         }),
       );
+    });
+
+    it('holds the request until an admin uploads the session invoice', async () => {
+      const { service, client, invoices } = setup('sandbox', 'upload');
+      await expect(service.transmit('pay1', REQUEST)).resolves.toBeNull();
+      expect(invoices.issueNow).not.toHaveBeenCalled();
+      expect(client.transmitPaymentRequests).not.toHaveBeenCalled();
+    });
+
+    it('sends the uploaded invoice’s number and date', async () => {
+      const { service, client, prisma } = setup('sandbox', 'upload');
+      prisma.payment.findUnique.mockResolvedValue({
+        booking: {
+          sessionInvoice: {
+            invoiceNumber: 'FA-2026-0042',
+            invoiceDate: new Date('2026-12-08T00:00:00Z'),
+          },
+        },
+      });
+      await expect(service.transmit('pay1', REQUEST)).resolves.toBe('dp-1');
+      const [[bodies]] = client.transmitPaymentRequests.mock.calls as [[unknown[]]];
+      expect(bodies).toEqual([
+        expect.objectContaining({
+          numFactureTiers: 'FA-2026-0042',
+          dateFacture: '2026-12-08T00:00:00.000Z',
+        }),
+      ]);
     });
 
     it('defers when URSSAF cannot be reached: the job sends it again', async () => {
@@ -328,6 +360,24 @@ describe('UrssafPaymentRequestsService', () => {
         expect.objectContaining({
           data: { metadata: expect.objectContaining({ urssafReference: 'dp-1' }) },
         }),
+      );
+    });
+
+    it('leaves a request alone while its session invoice is missing', async () => {
+      const { service, prisma, client } = setup('sandbox', 'upload');
+      prisma.payment.findMany.mockResolvedValue([row('p1', null)]);
+      await expect(service.refreshPending(settle)).resolves.toEqual(
+        expect.objectContaining({ awaiting_invoice: 1 }),
+      );
+      expect(client.searchPaymentRequests).not.toHaveBeenCalled();
+      expect(client.transmitPaymentRequests).not.toHaveBeenCalled();
+    });
+
+    it('reads one booking only when asked, after an upload', async () => {
+      const { service, prisma } = setup();
+      await service.refreshPending(settle, 'b1');
+      expect(prisma.payment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ bookingId: 'b1' }) }),
       );
     });
 

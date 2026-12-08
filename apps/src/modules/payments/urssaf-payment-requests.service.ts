@@ -13,6 +13,7 @@ import {
   transmissionResult,
   type PaymentRequestInput,
 } from './domain/urssaf-api.rules';
+import { invoicesUploaded } from './legacy-invoicing';
 import { PaymentInvoicesService } from './payment-invoices.service';
 import { htOf, SERVICE_VAT_RATE_BPS } from './payouts/net-price';
 import { sasIdentity } from './sas-identity';
@@ -86,17 +87,25 @@ export class UrssafPaymentRequestsService {
   }
 
   /**
-   * Issues the invoice and sends the request. URSSAF's id, or `null` when the request
-   * is deferred to the job. A refusal answers 422 with URSSAF's reason.
+   * Issues the invoice (or reads the one an admin uploaded) and sends the request.
+   * URSSAF's id, or `null` when the request is deferred: to the job, or until the
+   * session invoice is uploaded. A refusal answers 422 with URSSAF's reason.
    */
   async transmit(
     paymentId: string,
     request: UrssafRequestToSend,
   ): Promise<string | null> {
     const now = new Date();
-    const invoice = await this.invoices.issueNow(paymentId, now);
-    // The environment refuses the former invoicing beside the API.
-    if (!invoice) throw new Error('No SAS invoice for an URSSAF API request.');
+    const uploaded = invoicesUploaded(this.config);
+    const invoice = uploaded
+      ? await this.uploadedInvoice(paymentId)
+      : await this.invoices.issueNow(paymentId, now);
+    if (!invoice) {
+      // The environment refuses the former invoicing beside the API.
+      if (!uploaded) throw new Error('No SAS invoice for an URSSAF API request.');
+      this.logger.log({ event: 'urssaf.payment_awaiting_invoice', paymentId });
+      return null;
+    }
 
     const input: PaymentRequestInput = {
       idClient: request.ids.idClient,
@@ -166,7 +175,10 @@ export class UrssafPaymentRequestsService {
    * One run of the job: sends again what was deferred, then reads the status of what
    * URSSAF holds and settles it through `settle` (`recordUrssafOutcome`).
    */
-  async refreshPending(settle: SettleUrssafRequest): Promise<Record<string, number>> {
+  async refreshPending(
+    settle: SettleUrssafRequest,
+    bookingId?: string,
+  ): Promise<Record<string, number>> {
     if (!this.urssaf.callsApi) return { skipped: 1 };
     const started = Date.now();
     const counts: Record<string, number> = {};
@@ -177,13 +189,20 @@ export class UrssafPaymentRequestsService {
           method: 'avance_immediate',
           status: 'pending',
           metadata: { path: ['urssafGateway'], equals: this.urssaf.mode },
+          ...(bookingId ? { bookingId } : {}),
         },
         select: {
           id: true,
           amountTtc: true,
           metadata: true,
           invoice: { select: { invoiceNumber: true } },
-          booking: { select: { clientId: true, startsAt: true } },
+          booking: {
+            select: {
+              clientId: true,
+              startsAt: true,
+              sessionInvoice: { select: { invoiceNumber: true } },
+            },
+          },
         },
         orderBy: { createdAt: 'asc' },
         take: BATCH,
@@ -197,8 +216,14 @@ export class UrssafPaymentRequestsService {
           sent.set(reference, { id: p.id, metadata });
           continue;
         }
+        const invoiceNumber =
+          p.invoice?.invoiceNumber ?? p.booking.sessionInvoice?.invoiceNumber;
+        if (!invoiceNumber && invoicesUploaded(this.config)) {
+          count('awaiting_invoice');
+          continue;
+        }
         try {
-          const id = await this.resume(p.id, p.invoice?.invoiceNumber, {
+          const id = await this.resume(p.id, invoiceNumber, {
             serviceDate: p.booking.startsAt,
             amountTtcCents: p.amountTtc,
             clientId: p.booking.clientId,
@@ -295,6 +320,26 @@ export class UrssafPaymentRequestsService {
       metadata: { mode: this.urssaf.mode, urssafStatus: code },
     });
     this.logger.warn({ event: 'urssaf.payment_unpaid', paymentId, code });
+  }
+
+  /** The session invoice an admin uploaded, as the request carries it. */
+  private async uploadedInvoice(
+    paymentId: string,
+  ): Promise<{ invoiceNumber: string; issuedAt: Date } | null> {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+      select: {
+        booking: {
+          select: {
+            sessionInvoice: { select: { invoiceNumber: true, invoiceDate: true } },
+          },
+        },
+      },
+    });
+    const invoice = payment?.booking.sessionInvoice;
+    return invoice
+      ? { invoiceNumber: invoice.invoiceNumber, issuedAt: invoice.invoiceDate }
+      : null;
   }
 
   /** A deferred request: found by its invoice number, or sent again. */

@@ -88,7 +88,16 @@ export const envValidationSchema = Joi.object({
   LEGACY_INVOICING_ENABLED: Joi.boolean()
     .default(false)
     // A URSSAF API request carries the SAS invoice number: facture A has none to give.
-    .when('URSSAF_GATEWAY', { is: Joi.valid('sandbox', 'live'), then: Joi.valid(false) }),
+    .when('URSSAF_GATEWAY', { is: Joi.valid('sandbox', 'live'), then: Joi.valid(false) })
+    // Uploaded invoices replace every generated one, facture A included.
+    .when('INVOICING_MODE', { is: 'upload', then: Joi.valid(false) }),
+  /**
+   * Who makes the client's invoice. `generated` (default): the platform numbers and
+   * draws it at payment. `upload` (08/12/2026, until the invoicing is integrated): an
+   * admin uploads each session's invoice, PDF, number and date, whatever paid it; an
+   * URSSAF API request waits for it (method 050 carries its number and date).
+   */
+  INVOICING_MODE: Joi.string().valid('generated', 'upload').default('generated'),
   /** Debit attempts per facture B before an admin has to step in. */
   PAYMENTS_COMMISSION_DEBIT_MAX_ATTEMPTS: Joi.number().min(1).max(10).default(3),
   /** Numbering prefix of facture B (`LF-COM-<year>-NNNN`). */

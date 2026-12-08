@@ -5,7 +5,7 @@ MODE OPÉRATOIRE (interne, invisible une fois le fichier rendu). Ce fichier est 
 
 Version à envoyer à URSSAF (traces des appels faits depuis les écrans) :
 1. API en local, apps/.env : URSSAF_GATEWAY=sandbox, les six URSSAF_* du bac-à-sable,
-   SAP_DECLARATION_NUMBER, LEGACY_INVOICING_ENABLED=false, KYC_ENCRYPTION_KEY, des clés
+   SAP_DECLARATION_NUMBER, LEGACY_INVOICING_ENABLED=false, INVOICING_MODE=upload, KYC_ENCRYPTION_KEY, des clés
    Stripe de test (sandbox est refusé à côté de sk_live_), et
    URSSAF_TRACE_DIR=./urssaf-traces/ui-AAAAMMJJ. Le disque de Railway est effacé à chaque
    déploiement : les traces ne se font qu'en local.
@@ -123,13 +123,15 @@ proposée au client.
 
 Écran : espace client → la prestation → « Régler la prestation », option « Avance immédiate
 (crédit d’impôt 50 %) ». Le client confirme que la prestation a eu lieu. Les montants et les
-dates viennent de la prestation et de la facture émise par Lab’s Food.
+dates viennent de la prestation et de la facture Lab’s Food. Avec `INVOICING_MODE=upload`,
+un admin téléverse la facture de la séance (console admin → la réservation → « Facture de la
+séance ») : la demande attend ce dépôt et part aussitôt après.
 
 ![Récapitulatif avec l’avance immédiate](captures/07-recapitulatif.png)
 
 ![Confirmation de la prestation](captures/08-confirmation.png)
 
-![Facture émise au client](captures/09-facture.png)
+![Facture de la séance, téléversée par l’admin](captures/09-facture.png)
 
 | Donnée | Champ de l’API |
 |---|---|
