@@ -34,6 +34,7 @@ import { UrssafPaymentRequestsService } from './urssaf-payment-requests.service'
 import { UrssafRegistrationService } from './urssaf-registration.service';
 import { invoicesUploaded } from './legacy-invoicing';
 import { assertMethodCombinable } from './payment-mix';
+import { PaymentsService } from './payments.service';
 import { withheldCommission } from './payouts/net-price';
 import { sasIdentity } from './sas-identity';
 
@@ -58,7 +59,7 @@ export type UrssafReasonCode =
   | 'URSSAF_DOSSIER_MISSING';
 
 /** Why a method is blocked: the advance's own codes, or a CESU declaration under way. */
-export type MethodReasonCode = UrssafReasonCode | 'CESU_PENDING';
+export type MethodReasonCode = UrssafReasonCode | 'CESU_PENDING' | 'PAYMENT_MIX';
 
 const CESU_PENDING_REASON =
   'Vos titres CESU attendent la confirmation du batch cooker : le solde se règle ensuite.';
@@ -76,6 +77,8 @@ const URSSAF_REASON: Record<UrssafReasonCode, string> = {
 const REASONS: Record<MethodReasonCode, string> = {
   ...URSSAF_REASON,
   CESU_PENDING: CESU_PENDING_REASON,
+  PAYMENT_MIX:
+    'Une partie de cette prestation est déjà réglée par un autre moyen : l’avance immédiate ne couvre qu’une prestation entière. Réglez le solde par carte.',
 };
 
 export interface PaymentMethodOption {
@@ -141,6 +144,7 @@ export class BookingPaymentsService {
     private readonly audit: AuditService,
     private readonly registration: UrssafRegistrationService,
     private readonly requests: UrssafPaymentRequestsService,
+    private readonly payments: PaymentsService,
   ) {}
 
   /**
@@ -191,17 +195,31 @@ export class BookingPaymentsService {
         this.needsDossier &&
         link?.status !== 'active' &&
         !(await this.dossierFilled(client.id));
+      // `payment-mix.ts`: the advance never shares a booking with another method. A
+      // card page left open is not a payment: it is closed when the advance is sent.
+      const otherPaid =
+        (await this.prisma.payment.count({
+          where: {
+            bookingId: booking.id,
+            purpose: 'service',
+            method: { not: 'avance_immediate' },
+            status: { not: 'failed' },
+            NOT: { method: 'cb', status: 'pending' },
+          },
+        })) > 0;
       const reasonCode: MethodReasonCode | null = cesuPending
         ? 'CESU_PENDING'
-        : link?.status === 'active'
-          ? null
-          : dossierMissing
-            ? 'URSSAF_DOSSIER_MISSING'
-            : link?.status === 'pending'
-              ? 'URSSAF_LINK_PENDING'
-              : link?.status === 'refused'
-                ? 'URSSAF_LINK_REFUSED'
-                : 'URSSAF_LINK_NONE';
+        : otherPaid
+          ? 'PAYMENT_MIX'
+          : link?.status === 'active'
+            ? null
+            : dossierMissing
+              ? 'URSSAF_DOSSIER_MISSING'
+              : link?.status === 'pending'
+                ? 'URSSAF_LINK_PENDING'
+                : link?.status === 'refused'
+                  ? 'URSSAF_LINK_REFUSED'
+                  : 'URSSAF_LINK_NONE';
       methods.push({
         id: 'urssaf',
         available: reasonCode === null,
@@ -341,7 +359,6 @@ export class BookingPaymentsService {
     if (await cardOnlyForClient(this.prisma, booking.addressPostalCode, clientId)) {
       throw new UnprocessableEntityException(CARD_ONLY_OUTSIDE_FRANCE);
     }
-    await assertMethodCombinable(this.prisma, booking.id, 'avance_immediate');
 
     const chef = booking.chefProfile;
     if (!advanceAccepted(chef.sapProfile, chef.sepaMandate)) {
@@ -365,6 +382,10 @@ export class BookingPaymentsService {
     }
 
     await assertNoPendingCesu(this.prisma, booking.id);
+    // Last, once every other check passed: a card page opened then left (07/12/2026)
+    // must not block the advance, nor stay payable once URSSAF has the request.
+    await this.payments.closeOpenCardAttempts(booking.id);
+    await assertMethodCombinable(this.prisma, booking.id, 'avance_immediate');
     const coverage = await bookingCoverage(this.prisma, booking);
     const amountTtc = coverage.remainingAmountCents;
     if (amountTtc <= 0) {
