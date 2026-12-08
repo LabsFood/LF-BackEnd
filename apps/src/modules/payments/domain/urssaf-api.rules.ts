@@ -455,3 +455,17 @@ export function requestOutcome(info: {
       return { settle: null, unpaid: false };
   }
 }
+
+/**
+ * Refusals about the client's own URSSAF account rather than the request: their link
+ * closes, so the advance stops being offered until they register again. An admin can
+ * reopen it (`POST /admin/urssaf-links/{id}/decision`).
+ *
+ * ponytail: URSSAF publishes no error catalogue; these two codes are the ones known.
+ * Add codes as the sandbox and production show them; the admin override covers a miss.
+ */
+const LINK_CLOSING_CODES = new Set(['ERR_CMPT_BLOQUE', 'ERR_MANDAT_ECHU']);
+
+export function closesLink(codes: string[]): boolean {
+  return codes.some((code) => LINK_CLOSING_CODES.has(code));
+}

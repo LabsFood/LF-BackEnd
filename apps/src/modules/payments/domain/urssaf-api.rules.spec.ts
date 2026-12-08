@@ -1,5 +1,6 @@
 import type { UrssafDossier } from './urssaf-dossier.rules';
 import {
+  closesLink,
   foldAscii,
   inscriptionProblems,
   linkStateFromTransmission,
@@ -438,5 +439,18 @@ describe('requestOutcome', () => {
       settle: null,
       unpaid: true,
     });
+  });
+});
+
+describe('closesLink', () => {
+  it('closes the client’s link on a refusal about their account or mandate', () => {
+    expect(closesLink(['ERR_CMPT_BLOQUE'])).toBe(true);
+    expect(closesLink(['ERR_DATE', 'ERR_MANDAT_ECHU'])).toBe(true);
+  });
+
+  it('keeps it on a refusal about the request itself', () => {
+    expect(closesLink(['ERR_FACTURE_DOUBLON'])).toBe(false);
+    expect(closesLink(['PARAM_INVALIDE'])).toBe(false);
+    expect(closesLink([])).toBe(false);
   });
 });

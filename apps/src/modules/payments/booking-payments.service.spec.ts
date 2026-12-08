@@ -72,6 +72,14 @@ function setup(
     urssafLink: {
       findUnique: jest.fn().mockResolvedValue(null),
       upsert: jest.fn().mockResolvedValue({ id: 'l1', status: 'pending' }),
+      update: jest.fn().mockResolvedValue({
+        id: 'l1',
+        status: 'active',
+        refusalReason: null,
+        requestedAt: new Date('2026-12-08T10:00:00Z'),
+        decidedAt: new Date('2026-12-08T11:00:00Z'),
+        chefProfile: { id: 'chef1', displayName: 'Chef' },
+      }),
       findUniqueOrThrow: jest.fn().mockResolvedValue({
         id: 'l1',
         status: 'pending',
@@ -236,12 +244,59 @@ describe('BookingPaymentsService — manual URSSAF route', () => {
       expect(result.status).toBe('failed');
     });
 
+    it('lets an admin override an API request in live, without a reference to give', async () => {
+      const { service, commissionDebits, audit } = setup('live', {
+        urssafGateway: 'live',
+        urssafReference: 'dp-1',
+        transmittedAt: '2026-12-08T09:00:00Z',
+      });
+      const result = await service.recordAdminOutcome(
+        'clerk',
+        PAYMENT_ID,
+        'paid',
+        undefined,
+        undefined,
+      );
+      expect(result.status).toBe('succeeded');
+      expect(commissionDebits.onCommissionDue).toHaveBeenCalledWith('c1');
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'urssaf.payment_recorded',
+          metadata: { outcome: 'paid', mode: 'live' },
+        }),
+      );
+    });
+
+    it('still wants the reference for a request left from the manual mode in live', async () => {
+      const { service } = setup('live', { urssafGateway: 'manual' });
+      await expect(
+        service.recordAdminOutcome('clerk', PAYMENT_ID, 'paid', undefined, undefined),
+      ).rejects.toMatchObject({ response: { code: 'URSSAF_REFERENCE_REQUIRED' } });
+    });
+
     it('keeps the automatic commission debit in simulated mode', async () => {
       const { service, commissionDebits, audit } = setup('simulated');
       await service.recordAdminOutcome('clerk', PAYMENT_ID, 'paid', undefined, undefined);
       expect(commissionDebits.onCommissionDue).toHaveBeenCalledWith('c1');
       expect(audit.record).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'urssaf.payment_simulated' }),
+      );
+    });
+  });
+
+  describe('decideLink', () => {
+    it('lets an admin reopen a link URSSAF closed, in live too', async () => {
+      const { service, prisma, audit } = setup('live');
+      prisma.urssafLink.findUnique.mockResolvedValue({ id: 'l1', status: 'refused' });
+      await service.decideLink('clerk', 'l1', 'active', undefined);
+      expect(prisma.urssafLink.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: 'active' }) }),
+      );
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'urssaf.link_recorded',
+          metadata: { from: 'refused', to: 'active', mode: 'live' },
+        }),
       );
     });
   });
@@ -338,6 +393,7 @@ describe('BookingPaymentsService — manual URSSAF route', () => {
         }),
       );
       expect(requests.transmit).toHaveBeenCalledWith('p9', {
+        clientId: 'client1',
         serviceDate: new Date('2026-12-07T19:30:00Z'),
         amountTtcCents: 18000,
         ids: { idClient: 'urssaf-c1', birthDate: '1981-04-12' },

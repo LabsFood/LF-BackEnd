@@ -161,11 +161,13 @@ avant de la transmettre à nouveau.
 |---|---|
 | URSSAF injoignable, quota (429), erreur serveur | Demande conservée et retentée par la tâche de 30 minutes. Pas de nouvelle facture. |
 | Jeton expiré (401) | Nouveau jeton, un seul nouvel essai |
-| Inscription refusée (ex. `ERR_CMPT_BLOQUE`) | Le motif URSSAF est conservé ; le client règle autrement |
+| Inscription refusée | Le motif URSSAF est conservé ; le client règle autrement |
+| Demande refusée pour le compte du client (`ERR_CMPT_BLOQUE`, `ERR_MANDAT_ECHU`) | L’avance n’est plus proposée au client jusqu’à régularisation |
 | Demande de paiement refusée à la transmission | Le motif URSSAF est conservé, la demande n’est pas réglée ; le client règle autrement |
 | `ERR_FACTURE_DOUBLON` | Demande retrouvée par son numéro de facture (070), jamais transmise deux fois |
 | Statut 40, 110, 111 ou 112 (refusée, annulée) | Motif URSSAF conservé ; la prestation est de nouveau à régler, par le moyen de son choix |
-| Statut 60, 120 ou 260 (prélèvement du client en échec) | Alerte dans nos journaux d’exploitation ; la prestation n’est réglée qu’au virement URSSAF |
+| Statut 60, 120 ou 260 (prélèvement du client en échec) | Alerte à l’équipe ; la prestation n’est réglée qu’au virement URSSAF |
+| Toute réponse automatique | Corrigeable par un administrateur, action tracée |
 
 ## 5. Sécurité
 

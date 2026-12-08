@@ -106,6 +106,8 @@ interface UrssafPaymentMetadata {
   debitedCents?: number;
   /** Manual mode: the reference the intermediary gave the request. */
   externalReference?: string;
+  /** The client's debit failed (60, 120, 260), flagged once by the job. */
+  unpaid?: { code: string; at: string };
   /** Recettes lot 6: URSSAF took it back (status 120), why and when. */
   urssafStatus?: number;
   repriseReason?: string;
@@ -417,6 +419,7 @@ export class BookingPaymentsService {
         // `null`: URSSAF was out of reach; the request stays `processing` and the
         // job (`urssaf-payments-refresh`) sends it again with the same invoice.
         const reference = await this.requests.transmit(paymentId, {
+          clientId: client.id,
           serviceDate: booking.startsAt,
           amountTtcCents: amountTtc,
           ids: urssafIds,
@@ -477,9 +480,9 @@ export class BookingPaymentsService {
    * `refused`: the payment fails and the prestation is due again, with the other
    * methods still on offer. The client is never left in a dead end.
    *
-   * Called by an admin while the gateway is simulated or manual; URSSAF's own
-   * notification will call it once the live gateway exists. In manual mode the
-   * commission stays `pending`: the admin starts its debit by hand.
+   * Called by an admin (any mode but disabled) and, with the API, by the
+   * `urssaf-payments-refresh` job. In manual mode the commission stays `pending`: the
+   * admin starts its debit by hand.
    */
   async recordUrssafOutcome(
     paymentId: string,
@@ -686,8 +689,9 @@ export class BookingPaymentsService {
   }
 
   /**
-   * An admin records URSSAF's answer to an enrolment: in its place (simulated), or as
-   * the intermediary's space shows it (manual).
+   * An admin records URSSAF's answer to an enrolment: in its place (simulated), as the
+   * intermediary's space shows it (manual), or over what the API decided (sandbox,
+   * live), for example to reopen a link a refusal closed.
    */
   async decideLink(
     adminClerkUserId: string,
@@ -713,10 +717,10 @@ export class BookingPaymentsService {
     await this.audit.record({
       actorType: 'admin',
       actorUserId: admin.id,
-      action: this.urssaf.manual ? 'urssaf.link_recorded' : 'urssaf.link_simulated',
+      action: this.urssaf.simulated ? 'urssaf.link_simulated' : 'urssaf.link_recorded',
       subjectType: 'urssaf_link',
       subjectId: linkId,
-      metadata: { from: link.status, to: decision },
+      metadata: { from: link.status, to: decision, mode: this.urssaf.mode },
       requestId,
     });
     return this.linkView(updated);
@@ -835,6 +839,8 @@ export class BookingPaymentsService {
         externalReference: meta.externalReference ?? null,
         transmittedAt: meta.transmittedAt ?? null,
         failureReason: payment.failureReason,
+        /** The client's debit failed: URSSAF pays anyway; the admin may settle it. */
+        unpaid: meta.unpaid ?? null,
         createdAt: payment.createdAt,
         paidAt: payment.paidAt,
         /**
@@ -900,10 +906,12 @@ export class BookingPaymentsService {
   }
 
   /**
-   * An admin records URSSAF's answer to a payment request: in its place (simulated),
-   * or as the intermediary's space shows it (manual). In manual mode a `paid` answer
-   * needs the intermediary's reference, given now or at transmission; a refusal does
-   * not, since the intermediary may refuse before giving one.
+   * An admin records URSSAF's answer to a payment request: in its place (simulated), as
+   * the intermediary's space shows it (manual), or over the API (sandbox, live: a
+   * request left from the manual mode, an unpaid one, one the job cannot settle).
+   * A `paid` answer for a request entered by hand, or never acknowledged by the API,
+   * needs a reference, given now or at transmission; a refusal does not, since the
+   * intermediary may refuse before giving one.
    */
   async recordAdminOutcome(
     adminClerkUserId: string,
@@ -916,9 +924,12 @@ export class BookingPaymentsService {
     this.assertAdminAnswers();
     const admin = await this.users.ensurePersistedFromClerk(adminClerkUserId);
 
-    if (this.urssaf.manual) {
+    if (!this.urssaf.simulated) {
       const payment = await this.pendingRequest(paymentId);
       const meta = urssafMetadata(payment.metadata);
+      // The API gave it an id: nothing to give by hand.
+      if (meta.urssafReference)
+        return this.answerAsAdmin(admin.id, paymentId, outcome, reason, requestId);
       const given = externalReference?.trim();
       if (outcome === 'paid' && !meta.externalReference && !given) {
         throw new UnprocessableEntityException({
@@ -940,14 +951,26 @@ export class BookingPaymentsService {
       }
     }
 
+    return this.answerAsAdmin(admin.id, paymentId, outcome, reason, requestId);
+  }
+
+  private async answerAsAdmin(
+    adminId: string,
+    paymentId: string,
+    outcome: 'paid' | 'refused',
+    reason: string | undefined,
+    requestId?: string,
+  ) {
     const result = await this.recordUrssafOutcome(paymentId, outcome, reason);
     await this.audit.record({
       actorType: 'admin',
-      actorUserId: admin.id,
-      action: this.urssaf.manual ? 'urssaf.payment_recorded' : 'urssaf.payment_simulated',
+      actorUserId: adminId,
+      action: this.urssaf.simulated
+        ? 'urssaf.payment_simulated'
+        : 'urssaf.payment_recorded',
       subjectType: 'payment',
       subjectId: paymentId,
-      metadata: { outcome },
+      metadata: { outcome, mode: this.urssaf.mode },
       requestId,
     });
     this.logger.log({ event: 'urssaf.payment_recorded', paymentId, outcome });
@@ -1027,8 +1050,9 @@ export class BookingPaymentsService {
   private assertAdminAnswers(): void {
     if (!this.urssaf.adminAnswers) {
       throw new ForbiddenException({
+        // The code stays for the admin console, which reads it: the advance is off.
         code: 'URSSAF_NOT_MANUAL_OR_SIMULATED',
-        message: 'Only a simulated or manual gateway lets an admin answer for URSSAF.',
+        message: 'The immediate advance is off on this server: nothing to answer.',
       });
     }
   }

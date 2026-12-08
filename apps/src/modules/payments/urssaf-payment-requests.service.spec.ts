@@ -17,6 +17,7 @@ const INVOICE = {
   issuedAt: new Date('2026-12-08T10:00:00Z'),
 };
 const REQUEST = {
+  clientId: 'u1',
   serviceDate: new Date('2026-12-07T19:30:00Z'),
   amountTtcCents: 18000,
   ids: IDS,
@@ -31,6 +32,7 @@ function setup(mode = 'sandbox') {
       findMany: jest.fn().mockResolvedValue([]),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    urssafLink: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
   };
   const registration = { register: jest.fn().mockResolvedValue('urssaf-c1') };
   const dossiers = {
@@ -145,6 +147,31 @@ describe('UrssafPaymentRequestsService', () => {
       );
     });
 
+    it('closes the client’s links when URSSAF refuses their account', async () => {
+      const { service, client, prisma } = setup();
+      client.transmitPaymentRequests.mockResolvedValue([
+        { errors: [{ code: 'ERR_CMPT_BLOQUE', message: 'Compte bloqué' }] },
+      ]);
+      await expect(service.transmit('pay1', REQUEST)).rejects.toBeDefined();
+      expect(prisma.urssafLink.updateMany).toHaveBeenCalledWith({
+        where: { clientId: 'u1', status: { in: ['pending', 'active'] } },
+        data: {
+          status: 'refused',
+          refusalReason: 'URSSAF ERR_CMPT_BLOQUE: Compte bloqué',
+          decidedAt: expect.any(Date),
+        },
+      });
+    });
+
+    it('keeps the links on a refusal about the request itself', async () => {
+      const { service, client, prisma } = setup();
+      client.transmitPaymentRequests.mockRejectedValue(
+        new UrssafApiError(400, 'PARAM_INVALIDE', 'Requete incorrecte'),
+      );
+      await expect(service.transmit('pay1', REQUEST)).rejects.toBeDefined();
+      expect(prisma.urssafLink.updateMany).not.toHaveBeenCalled();
+    });
+
     it('refuses a request URSSAF calls malformed', async () => {
       const { service, client } = setup();
       client.transmitPaymentRequests.mockRejectedValue(
@@ -221,9 +248,9 @@ describe('UrssafPaymentRequestsService', () => {
       expect(settle).toHaveBeenCalledWith('p2', 'refused', 'URSSAF 40: REFUS Contestée');
     });
 
-    it('flags an unpaid request without settling it before the transfer', async () => {
+    it('flags an unpaid request once, without settling it before the transfer', async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
-      const { service, prisma, client } = setup();
+      const { service, prisma, client, audit } = setup();
       prisma.payment.findMany.mockResolvedValue([row('p1', 'dp-1')]);
       client.searchPaymentRequests.mockResolvedValue({
         infoDemandePaiements: [{ idDemandePaiement: 'dp-1', statut: { code: '60' } }],
@@ -235,6 +262,33 @@ describe('UrssafPaymentRequestsService', () => {
       expect(warn).toHaveBeenCalledWith(
         expect.objectContaining({ event: 'urssaf.payment_unpaid', paymentId: 'p1' }),
       );
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'urssaf.payment_unpaid',
+          subjectId: 'p1',
+          metadata: expect.objectContaining({ urssafStatus: '60' }),
+        }),
+      );
+      expect(prisma.payment.updateMany).toHaveBeenCalledWith({
+        where: { id: 'p1', status: 'pending' },
+        data: {
+          metadata: expect.objectContaining({
+            urssafReference: 'dp-1',
+            unpaid: { code: '60', at: expect.any(String) },
+          }),
+        },
+      });
+
+      // Already flagged: the next run says nothing new.
+      audit.record.mockClear();
+      prisma.payment.findMany.mockResolvedValue([
+        {
+          ...row('p1', 'dp-1'),
+          metadata: { ...row('p1', 'dp-1').metadata, unpaid: { code: '60', at: 'x' } },
+        },
+      ]);
+      await service.refreshPending(settle);
+      expect(audit.record).not.toHaveBeenCalled();
       warn.mockRestore();
     });
 

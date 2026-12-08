@@ -64,7 +64,7 @@ export class UrssafGateway {
     return callsUrssaf(this.mode);
   }
 
-  /** An admin records URSSAF's answers (simulated or manual). */
+  /** An admin records or overrides URSSAF's answers: every mode but `disabled`. */
   get adminAnswers(): boolean {
     return adminMayAnswer(this.mode);
   }

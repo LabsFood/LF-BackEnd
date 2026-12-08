@@ -25,7 +25,7 @@ production reçus d’URSSAF. Mêmes écrans et mêmes appels que le
 | P4 | `LEGACY_INVOICING_ENABLED=false`, `KYC_ENCRYPTION_KEY` inchangée (les dossiers déjà scellés restent lisibles) | |
 | P5 | `URSSAF_TRACE_DIR` absente | |
 | P6 | Migrations URSSAF appliquées sur la base de production | |
-| P7 | Plus aucune demande « À saisir manuellement » ni « En attente de l'URSSAF » dans la console : en `live`, l’admin ne peut plus y répondre et la tâche ne lit que les demandes faites par l’API (`metadata.urssafGateway = live`). Les rattachements en attente, eux, passent par l’inscription (010) au premier passage de la tâche | |
+| P7 | Demandes encore « À saisir manuellement » ou « En attente de l'URSSAF » du mode manuel : la tâche ne les lit pas (elle ne lit que `metadata.urssafGateway = live`). L’admin les termine dans la console après la bascule, avec la référence de l’espace en ligne. Les rattachements en attente passent par l’inscription (010) au premier passage de la tâche | |
 | P8 | `URSSAF_GATEWAY=live`, redéploiement, le serveur démarre (la validation de l’environnement refuse toute variable manquante) | |
 
 ## 2. Premier parcours réel
@@ -50,12 +50,21 @@ en cas d’anomalie (outil JIRA du portail API).
 |---|---|---|
 | `urssaf.payment_deferred` | URSSAF injoignable, demande gardée | rien si elle part au passage suivant de la tâche |
 | `urssaf.payment_refused` | demande refusée, codes URSSAF dans le journal | voir le code ; le client règle autrement |
-| `urssaf.payment_unpaid` | prélèvement du client en échec (60, 120, 260) | suivre avec avance-immediate@urssaf.fr |
+| `urssaf.links_closed` | refus sur le compte du client (`ERR_CMPT_BLOQUE`, `ERR_MANDAT_ECHU`) : ses rattachements sont fermés | une fois le compte régularisé, rouvrir le rattachement dans la console |
+| `urssaf.payment_unpaid` (audit, et champ `unpaid` de `GET /admin/urssaf-payments`) | prélèvement du client en échec (60, 120, 260) | suivre avec avance-immediate@urssaf.fr ; l’admin peut régler la demande à la main |
 | `urssaf.payment_duplicate` | facture déjà connue d’URSSAF | rien : la tâche retrouve la demande |
 | `urssaf.registration_unavailable`, `urssaf.link_refresh_failed` | inscription non aboutie | voir le code |
 | `job.urssaf_*_failed` | la tâche a échoué | alerte Sentry, corriger avant le passage suivant |
 
-## 4. Retour arrière
+## 4. Reprise à la main
+
+Toute réponse automatique se corrige dans la console, en `live` comme en manuel
+(audit `urssaf.link_recorded` / `urssaf.payment_recorded`, avec le mode) :
+
+- rattachement : « Rattacher » ou « Refuser », y compris pour rouvrir un rattachement fermé par un refus URSSAF ;
+- demande de paiement en attente : « Marquer payé » ou « Refuser », par exemple une demande impayée réglée par virement URSSAF, ou bloquée. Une demande que l’API n’a jamais reçue demande la référence de l’espace en ligne.
+
+## 5. Retour arrière
 
 `URSSAF_GATEWAY=manual` puis redéploiement : les nouvelles demandes repassent par la
 console. Les demandes déjà transmises par l’API ne sont plus relues par la tâche : les

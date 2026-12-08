@@ -34,7 +34,8 @@ describe('UrssafGateway', () => {
     async (mode) => {
       const api = gateway(mode);
       expect(api.callsApi).toBe(true);
-      expect(api.adminAnswers).toBe(false);
+      // An admin may still override the API (08/12/2026).
+      expect(api.adminAnswers).toBe(true);
       await expect(api.submitPaymentRequest(REQUEST)).rejects.toThrow(
         /UrssafPaymentRequestsService/,
       );

@@ -6,6 +6,7 @@ import { stackOf } from '../../common/logging/app-logger';
 import { parisToday, ymd } from '../../common/paris-time';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  closesLink,
   paymentRequestProblems,
   requestOutcome,
   toPaymentRequestBody,
@@ -32,6 +33,8 @@ export interface UrssafClientIds {
 }
 
 export interface UrssafRequestToSend {
+  /** Our user: their links close on a refusal about their URSSAF account. */
+  clientId: string;
   serviceDate: Date;
   amountTtcCents: number;
   ids: UrssafClientIds;
@@ -134,6 +137,7 @@ export class UrssafPaymentRequestsService {
       }
       throw await this.refused(
         paymentId,
+        request.clientId,
         [error.code],
         `URSSAF ${error.code}: ${error.message}`,
       );
@@ -145,7 +149,7 @@ export class UrssafPaymentRequestsService {
       return null;
     }
     if (result.kind === 'rejected') {
-      throw await this.refused(paymentId, result.codes, result.reason);
+      throw await this.refused(paymentId, request.clientId, result.codes, result.reason);
     }
     await this.audit.record({
       actorType: 'system',
@@ -185,12 +189,12 @@ export class UrssafPaymentRequestsService {
         take: BATCH,
       });
 
-      const sent = new Map<string, string>();
+      const sent = new Map<string, { id: string; metadata: Record<string, unknown> }>();
       for (const p of pending) {
         const metadata = (p.metadata ?? {}) as Record<string, unknown>;
         const reference = metadata.urssafReference;
         if (typeof reference === 'string') {
-          sent.set(reference, p.id);
+          sent.set(reference, { id: p.id, metadata });
           continue;
         }
         try {
@@ -238,15 +242,12 @@ export class UrssafPaymentRequestsService {
           idDemandePaiements: ids.slice(i, i + SEARCH_CHUNK),
         });
         for (const info of found.infoDemandePaiements ?? []) {
-          const paymentId = sent.get(info.idDemandePaiement);
-          if (!paymentId) continue;
+          const held = sent.get(info.idDemandePaiement);
+          if (!held) continue;
+          const paymentId = held.id;
           const outcome = requestOutcome(info);
-          if (outcome.unpaid) {
-            this.logger.warn({
-              event: 'urssaf.payment_unpaid',
-              paymentId,
-              code: info.statut?.code,
-            });
+          if (outcome.unpaid && !held.metadata.unpaid) {
+            await this.flagUnpaid(paymentId, held.metadata, info.statut?.code ?? '');
           }
           if (outcome.settle) {
             await settle(paymentId, outcome.settle, outcome.reason);
@@ -269,6 +270,33 @@ export class UrssafPaymentRequestsService {
     }
   }
 
+  /**
+   * The client's debit failed (60, 120, 260): URSSAF pays us anyway, so nothing is
+   * reversed. Flagged once on the payment and in the audit for the admin, who may
+   * settle it by hand (`POST /admin/urssaf-payments/{id}/outcome`).
+   */
+  private async flagUnpaid(
+    paymentId: string,
+    metadata: Record<string, unknown>,
+    code: string,
+  ): Promise<void> {
+    await this.prisma.payment.updateMany({
+      where: { id: paymentId, status: 'pending' },
+      data: {
+        metadata: { ...metadata, unpaid: { code, at: new Date().toISOString() } },
+      },
+    });
+    await this.audit.record({
+      actorType: 'system',
+      action: 'urssaf.payment_unpaid',
+      subjectType: 'payment',
+      subjectId: paymentId,
+      outcome: 'failed',
+      metadata: { mode: this.urssaf.mode, urssafStatus: code },
+    });
+    this.logger.warn({ event: 'urssaf.payment_unpaid', paymentId, code });
+  }
+
   /** A deferred request: found by its invoice number, or sent again. */
   private async resume(
     paymentId: string,
@@ -283,6 +311,7 @@ export class UrssafPaymentRequestsService {
       if (id) return id;
     }
     return this.transmit(paymentId, {
+      clientId: p.clientId,
       serviceDate: p.serviceDate,
       amountTtcCents: p.amountTtcCents,
       ids: await this.clientIds(p.clientId),
@@ -291,9 +320,23 @@ export class UrssafPaymentRequestsService {
 
   private async refused(
     paymentId: string,
+    clientId: string,
     urssafCodes: string[],
     reason: string,
   ): Promise<UnprocessableEntityException> {
+    if (closesLink(urssafCodes)) {
+      // Their URSSAF account, not the request: no advance until they register again.
+      const { count } = await this.prisma.urssafLink.updateMany({
+        where: { clientId, status: { in: ['pending', 'active'] } },
+        data: { status: 'refused', refusalReason: reason, decidedAt: new Date() },
+      });
+      this.logger.warn({
+        event: 'urssaf.links_closed',
+        userId: clientId,
+        count,
+        urssafCodes,
+      });
+    }
     await this.audit.record({
       actorType: 'system',
       action: 'urssaf.payment_transmitted',

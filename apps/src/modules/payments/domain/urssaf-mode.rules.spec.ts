@@ -5,12 +5,11 @@ import {
 } from './urssaf-mode.rules';
 
 describe('urssaf-mode rules', () => {
-  it('lets an admin answer in simulated and manual modes only', () => {
-    expect(adminMayAnswer('simulated')).toBe(true);
-    expect(adminMayAnswer('manual')).toBe(true);
+  it('lets an admin answer, or override URSSAF, whenever the advance is offered', () => {
+    for (const mode of ['simulated', 'manual', 'sandbox', 'live'] as const) {
+      expect(adminMayAnswer(mode)).toBe(true);
+    }
     expect(adminMayAnswer('disabled')).toBe(false);
-    expect(adminMayAnswer('sandbox')).toBe(false);
-    expect(adminMayAnswer('live')).toBe(false);
   });
 
   it('leaves the commission for the admin to collect in manual mode', () => {
