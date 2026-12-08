@@ -1,3 +1,26 @@
+## [2.11.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.10.0...v2.11.0) (2026-12-08)
+
+### Features
+
+* **invoices:** la console lit la facture d'une séance et les demandes URSSAF qui l'attendent ([383821c](https://github.com/LabsFood/LF-BackEnd/commit/383821cfa1a23bd770343d7a6682cd6b4f68889b))
+* **invoices:** les admins téléversent la facture de chaque séance (INVOICING_MODE=upload) ([1326adf](https://github.com/LabsFood/LF-BackEnd/commit/1326adf9586c68a6462c7dbf4ae69799f12a3122))
+* **monaco:** avance immédiate et CESU pour un client rattaché fiscalement à la France ([ea1509b](https://github.com/LabsFood/LF-BackEnd/commit/ea1509b6a15857589c432fb92ad9564c8c71e95e))
+* **paiements:** le batch cooker choisit s'il accepte le CESU et l'avance immédiate ([45a5624](https://github.com/LabsFood/LF-BackEnd/commit/45a56248e4158d338f5a113825b78b0f6c2284d3))
+* **payments:** admin override of every URSSAF answer, links closed on account refusals, unpaid flagged ([88dcd9c](https://github.com/LabsFood/LF-BackEnd/commit/88dcd9ccf8abdc2bf6403c9f2582e55fe3cc9e60))
+* **payments:** URSSAF API sandbox and live modes, client registration ([8138cf3](https://github.com/LabsFood/LF-BackEnd/commit/8138cf3eb56e52f554aac50d2a9392b4649d7be9))
+* **payments:** URSSAF payment requests (050) and their status job (070) ([2176ef8](https://github.com/LabsFood/LF-BackEnd/commit/2176ef857093f02420739b99969ea6bf9d22c03c))
+* **payments:** URSSAF trace recorder and sandbox test book scenario ([93ada29](https://github.com/LabsFood/LF-BackEnd/commit/93ada293f0f61fd80cdef81fd4285a2219526ad8))
+* **reservations:** filtre par état de demande, recherche et nombres par statut pour la console ([98c805b](https://github.com/LabsFood/LF-BackEnd/commit/98c805b4be52a4b50564ad07cf3d8ba6868a2c77))
+* **sap:** rouvrir l'inscription aux batch cookers membres d'une coopérative ([b788ba1](https://github.com/LabsFood/LF-BackEnd/commit/b788ba1def7d05959c20208b336985a0ec67ddd5))
+
+### Bug Fixes
+
+* **email:** nom d'expéditeur LAB’S FOOD par défaut ([d787241](https://github.com/LabsFood/LF-BackEnd/commit/d787241260eb68cb48b8cfec21e8cea59e2cbf49))
+* **emails:** contrat client sans le bloc du batch cooker, médiateur de la SAS seul ([1513e91](https://github.com/LabsFood/LF-BackEnd/commit/1513e91ab23473dcf5d9c996d710889b18efd908))
+* **identite:** le client ne voit plus que le nom du batch cooker ([134edb0](https://github.com/LabsFood/LF-BackEnd/commit/134edb061c82ca3f2a2d64ac06343f4dbf683c73))
+* **paiements:** CB, avance immédiate et CESU proposés avec tous les batch cookers ([fb4859e](https://github.com/LabsFood/LF-BackEnd/commit/fb4859ec62360cd7433184f2aecc563a8ddd8700))
+* **payments:** une page carte abandonnée ne bloque plus l'avance immédiate ([69ac8c7](https://github.com/LabsFood/LF-BackEnd/commit/69ac8c7809e284b3340b703bc683dcc33cdcfabc))
+
 ## [2.10.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.9.0...v2.10.0) (2026-12-06)
 
 ### Features
