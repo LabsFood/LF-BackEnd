@@ -60,7 +60,11 @@ import type { AppUserRole } from './dto/admin-user.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
 import { cesuFeeBpsFor, cesuFeeRulesInForce } from '../platform-settings/cesu-fee';
-import { UpdateMeSapProfileDto, UpdateSapExternalStatusDto } from './dto/sap-profile.dto';
+import {
+  UpdateChefPaymentMethodsDto,
+  UpdateMeSapProfileDto,
+  UpdateSapExternalStatusDto,
+} from './dto/sap-profile.dto';
 import { UpdateAdminClientDto, UpdateMeProfileDto } from './dto/profile.dto';
 
 export interface UpsertFromClerkInput {
@@ -887,6 +891,63 @@ export class UsersService {
     return { feeBps: cesuFeeBpsFor(rules, chef?.tier ?? 'tier_1') };
   }
 
+  /**
+   * The means of payment the batch cooker takes besides the card
+   * (`GET /me/chef-profile/payment-methods`, MajorD 08/12/2026). A client only sees
+   * those (`cesuAccepted`, `advanceAccepted`). The card is always taken, once the
+   * payout account is ready.
+   */
+  async getOwnPaymentMethods(clerkUserId: string) {
+    const { id } = await this.requireOwnChefProfile(clerkUserId);
+    return this.paymentMethodsView(id);
+  }
+
+  /** `PATCH /me/chef-profile/payment-methods`: omitted fields are left as they are. */
+  async updateOwnPaymentMethods(
+    clerkUserId: string,
+    payload: UpdateChefPaymentMethodsDto,
+  ) {
+    const { id, userId } = await this.requireOwnChefProfile(clerkUserId);
+    const data = {
+      ...(payload.cesuEnabled !== undefined ? { cesuEnabled: payload.cesuEnabled } : {}),
+      ...(payload.immediateAdvanceEnabled !== undefined
+        ? { immediateAdvanceEnabled: payload.immediateAdvanceEnabled }
+        : {}),
+    };
+    if (Object.keys(data).length > 0) {
+      await this.prisma.chefProfile.update({ where: { id }, data });
+      await this.audit.record({
+        actorType: 'chef',
+        actorUserId: userId,
+        action: 'chef.payment_methods_changed',
+        subjectType: 'chef_profile',
+        subjectId: id,
+        metadata: data,
+      });
+    }
+    return this.paymentMethodsView(id);
+  }
+
+  private async paymentMethodsView(chefProfileId: string) {
+    const chef = await this.prisma.chefProfile.findUniqueOrThrow({
+      where: { id: chefProfileId },
+      select: {
+        cesuEnabled: true,
+        immediateAdvanceEnabled: true,
+        stripeAccountId: true,
+        stripeChargesEnabled: true,
+        stripePayoutsEnabled: true,
+      },
+    });
+    return {
+      cardReady: Boolean(
+        chef.stripeAccountId && chef.stripeChargesEnabled && chef.stripePayoutsEnabled,
+      ),
+      cesuEnabled: chef.cesuEnabled,
+      immediateAdvanceEnabled: chef.immediateAdvanceEnabled,
+    };
+  }
+
   async getSapProfileByClerkUserId(clerkUserId: string) {
     const chefProfile = await this.requireOwnChefProfile(clerkUserId);
     return this.prisma.sapProfile.findUnique({
@@ -940,7 +1001,7 @@ export class UsersService {
         : (payload.cooperativeMembershipProof ??
           current?.cooperativeMembershipProof ??
           null),
-      acceptsCesu: payload.acceptsCesu ?? false,
+      ...(payload.acceptsCesu !== undefined ? { acceptsCesu: payload.acceptsCesu } : {}),
     };
 
     return this.prisma.sapProfile.upsert({

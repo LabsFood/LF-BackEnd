@@ -30,6 +30,8 @@ const CESU_READY_CHEF = {
   id: 'chef-1',
   isActive: true,
   isVerified: true,
+  cesuEnabled: true,
+  immediateAdvanceEnabled: true,
   sapProfile: { acceptsCesu: true },
   sepaMandate: { status: 'active' },
 };
@@ -334,6 +336,8 @@ describe('CesuPaymentsService', () => {
         ...PENDING_BOOKING,
         chefProfile: {
           ...CESU_READY_CHEF,
+          cesuEnabled: true,
+          immediateAdvanceEnabled: true,
           sapProfile: { acceptsCesu: false },
         },
       });
@@ -682,6 +686,8 @@ describe('CesuPaymentsService', () => {
         displayName: 'Chef Marie D.',
         isActive: true,
         isVerified: true,
+        cesuEnabled: true,
+        immediateAdvanceEnabled: true,
         sapProfile: { acceptsCesu: true },
         sepaMandate: { status: 'active' },
       });
@@ -704,6 +710,8 @@ describe('CesuPaymentsService', () => {
         displayName: 'Chef Marie D.',
         isActive: true,
         isVerified: true,
+        cesuEnabled: true,
+        immediateAdvanceEnabled: true,
         sapProfile: { acceptsCesu: false },
       });
 
@@ -718,6 +726,8 @@ describe('CesuPaymentsService', () => {
         displayName: 'Chef Marie D.',
         isActive: true,
         isVerified: true,
+        cesuEnabled: true,
+        immediateAdvanceEnabled: true,
         sapProfile: null,
         sepaMandate: null,
       });
@@ -733,6 +743,8 @@ describe('CesuPaymentsService', () => {
         displayName: 'Chef Marie D.',
         isActive: false,
         isVerified: true,
+        cesuEnabled: true,
+        immediateAdvanceEnabled: true,
         sapProfile: null,
       });
 

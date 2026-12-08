@@ -102,6 +102,7 @@ describe('VitrineService', () => {
       ];
       expect(Object.keys(select).sort()).toEqual([
         'bio',
+        'cesuEnabled',
         'city',
         'displayName',
         'id',
@@ -505,6 +506,7 @@ describe('VitrineService', () => {
         mediatorName: null,
         mediatorUrl: null,
         sapDeclarationNumber: null,
+        cesuEnabled: true,
         sapProfile: null,
       },
     });

@@ -182,7 +182,7 @@ export class BookingPaymentsService {
     if (
       !cardOnly &&
       this.urssaf.enabled &&
-      advanceAccepted(chef.sapProfile, chef.sepaMandate)
+      advanceAccepted(chef.sapProfile, chef.sepaMandate, chef)
     ) {
       const link = await this.prisma.urssafLink.findUnique({
         where: {
@@ -239,7 +239,7 @@ export class BookingPaymentsService {
         dueNowCents: remaining,
       });
     }
-    if (!cardOnly && cesuAccepted(chef.sapProfile, chef.sepaMandate)) {
+    if (!cardOnly && cesuAccepted(chef.sapProfile, chef.sepaMandate, chef)) {
       methods.push({
         id: 'cesu',
         available: true,
@@ -361,7 +361,7 @@ export class BookingPaymentsService {
     }
 
     const chef = booking.chefProfile;
-    if (!advanceAccepted(chef.sapProfile, chef.sepaMandate)) {
+    if (!advanceAccepted(chef.sapProfile, chef.sepaMandate, chef)) {
       throw new ConflictException({
         code: 'URSSAF_NOT_ACCEPTED',
         message: 'This batch cooker does not take the immediate advance.',
@@ -626,6 +626,7 @@ export class BookingPaymentsService {
       select: {
         id: true,
         userId: true,
+        immediateAdvanceEnabled: true,
         sapProfile: { select: { urssafTiersPrestationStatus: true } },
       },
     });
@@ -634,7 +635,9 @@ export class BookingPaymentsService {
     if (
       !chef ||
       !sasSapSet() ||
-      (!sasCollects() && chef.sapProfile?.urssafTiersPrestationStatus !== 'active')
+      (sasCollects()
+        ? !chef.immediateAdvanceEnabled
+        : chef.sapProfile?.urssafTiersPrestationStatus !== 'active')
     ) {
       throw new UnprocessableEntityException({
         code: 'URSSAF_NOT_ACCEPTED',

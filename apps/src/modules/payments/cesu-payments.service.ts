@@ -133,7 +133,7 @@ export class CesuPaymentsService {
     }
     // CESU is paid to the SAS's NAN (`cesuAccepted`); only the former invoicing, which
     // debits the commission from the chef, also needs their opt-in and a mandate.
-    if (!cesuAccepted(chef.sapProfile, chef.sepaMandate)) {
+    if (!cesuAccepted(chef.sapProfile, chef.sepaMandate, chef)) {
       throw new ConflictException({
         code: 'CESU_NOT_ACCEPTED',
         message:
@@ -340,7 +340,11 @@ export class CesuPaymentsService {
     const sap = booking.chefProfile.sapProfile;
     return {
       ...coverage,
-      cesuAvailable: cesuAccepted(sap, booking.chefProfile.sepaMandate),
+      cesuAvailable: cesuAccepted(
+        sap,
+        booking.chefProfile.sepaMandate,
+        booking.chefProfile,
+      ),
       payeeNan: cesuCollector()?.nan ?? null,
       payeeName: cesuCollector()?.name ?? null,
     };

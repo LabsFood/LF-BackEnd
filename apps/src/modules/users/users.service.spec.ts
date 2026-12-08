@@ -1579,8 +1579,8 @@ describe('UsersService', () => {
       expect(prisma.sapProfile.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { chefProfileId: 'chef-1' },
+          // The former invoicing's CESU opt-in is left as it is when not sent.
           update: {
-            acceptsCesu: false,
             declarationType: 'type_a_nova',
             novaCode: 'SAP123456789',
             cooperativeName: null,

@@ -179,3 +179,41 @@ export class SapProfileDto {
   })
   acceptsCesu!: boolean;
 }
+
+/**
+ * `PATCH /me/chef-profile/payment-methods` body (MajorD, 08/12/2026): the means of
+ * payment the batch cooker takes besides the card. Each one omitted is left as it is.
+ */
+export class UpdateChefPaymentMethodsDto {
+  @ApiPropertyOptional({
+    description: 'Take prefinanced CESU, paid to Lab’s Food, which pays the cook back.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  cesuEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Take the URSSAF immediate advance, requested under Lab’s Food’s SAP.',
+    example: true,
+  })
+  @IsOptional()
+  @IsBoolean()
+  immediateAdvanceEnabled?: boolean;
+}
+
+/** `GET` / `PATCH /me/chef-profile/payment-methods` response. */
+export class ChefPaymentMethodsDto {
+  @ApiProperty({
+    description:
+      'The card is always taken, once the payout account can be charged and paid out.',
+    example: true,
+  })
+  cardReady!: boolean;
+
+  @ApiProperty({ description: 'Prefinanced CESU taken.', example: true })
+  cesuEnabled!: boolean;
+
+  @ApiProperty({ description: 'URSSAF immediate advance taken.', example: true })
+  immediateAdvanceEnabled!: boolean;
+}

@@ -67,6 +67,7 @@ function setup(
       findFirst: jest.fn().mockResolvedValue({
         id: 'chef1',
         userId: 'chef-user',
+        immediateAdvanceEnabled: true,
         sapProfile: { urssafTiersPrestationStatus: 'active', novaCode: 'SAP123456789' },
       }),
     },
@@ -101,6 +102,8 @@ function setup(
         addressPostalCode: '75011',
         chefProfile: {
           id: 'chef1',
+          cesuEnabled: true,
+          immediateAdvanceEnabled: true,
           sapProfile: { urssafTiersPrestationStatus: 'active' },
           sepaMandate: null,
         },

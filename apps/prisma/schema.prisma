@@ -63,6 +63,11 @@ model ChefProfile {
   bio                    String?
   city                   String?                     @db.VarChar(120)
   serviceRadiusKm        Int                         @default(10) @map("service_radius_km")
+  /// Means of payment the batch cooker takes besides the card (MajorD, 08/12/2026):
+  /// they choose them in « Mode de rémunération », and a client only sees those. On by
+  /// default, so nothing changes for a cook who never touches them. Later gated by tier.
+  cesuEnabled             Boolean                     @default(true) @map("cesu_enabled")
+  immediateAdvanceEnabled Boolean                     @default(true) @map("immediate_advance_enabled")
   /// Languages spoken with clients: codes from `GET /referentials/languages`.
   languages              String[]                    @default([])
   /// What this batch cooker always brings (salt, oil…): names as typed. A computed
