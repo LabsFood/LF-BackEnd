@@ -1,4 +1,4 @@
-import { htOf, isLate, netPrice, SERVICE_VAT_RATE_BPS } from './net-price';
+import { htOf, isLate, netPrice, payoutDueBy, SERVICE_VAT_RATE_BPS } from './net-price';
 
 describe('netPrice', () => {
   it('splits a 100 € CESU payment at 10 % VAT, 15 % part and 10 % CESU fee', () => {
@@ -64,5 +64,28 @@ describe('isLate', () => {
   it('does not count the weekend', () => {
     // Friday -> Tuesday: Monday and Tuesday only.
     expect(isLate(at('2026-11-27T10:00:00Z'), at('2026-12-01T11:00:00Z'))).toBe(false);
+  });
+});
+
+describe('payoutDueBy', () => {
+  const at = (iso: string) => new Date(iso);
+
+  it('is two working days after a Monday receipt', () => {
+    expect(payoutDueBy(at('2026-12-07T10:00:00Z')).toISOString()).toBe(
+      '2026-12-09T10:00:00.000Z',
+    );
+  });
+
+  it('skips the weekend after a Friday receipt', () => {
+    expect(payoutDueBy(at('2026-12-11T10:00:00Z')).toISOString()).toBe(
+      '2026-12-15T10:00:00.000Z',
+    );
+  });
+
+  it('is the last day not yet late', () => {
+    const received = at('2026-12-11T10:00:00Z');
+    const due = payoutDueBy(received);
+    expect(isLate(received, due)).toBe(false);
+    expect(isLate(received, new Date(due.getTime() + 86_400_000))).toBe(true);
   });
 });

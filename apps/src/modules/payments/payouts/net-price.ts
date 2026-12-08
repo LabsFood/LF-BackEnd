@@ -90,6 +90,25 @@ export function isLate(
 }
 
 /**
+ * The day a payout received at `receivedAt` is due: the `days`-th working day
+ * (Mon-Fri) after it, the same count `isLate` uses. Shown to the batch cooker as
+ * « prévu au plus tard le … ».
+ */
+export function payoutDueBy(
+  receivedAt: Date,
+  days = PAYOUT_LATE_AFTER_WORKING_DAYS,
+): Date {
+  let counted = 0;
+  const cursor = new Date(receivedAt);
+  while (counted < days) {
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+    const day = cursor.getUTCDay();
+    if (day !== 0 && day !== 6) counted += 1;
+  }
+  return cursor;
+}
+
+/**
  * The commission row of a payment the SAS collects (CESU, immediate advance): the Labs
  * Food part on the pre-VAT amount, without VAT (it is the SAS margin), kept back from
  * the payout rather than invoiced to the batch cooker.

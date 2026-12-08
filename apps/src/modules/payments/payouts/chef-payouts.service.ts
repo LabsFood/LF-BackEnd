@@ -14,7 +14,13 @@ import { UsersService } from '../../users/users.service';
 import { bankFeedConfig } from '../cesu-reconciliation/bank-feed';
 import { PaymentInvoicesService } from '../payment-invoices.service';
 import { PayoutStatementsService } from './payout-statements.service';
-import { isLate, netPrice, SERVICE_VAT_RATE_BPS, type NetPrice } from './net-price';
+import {
+  isLate,
+  netPrice,
+  payoutDueBy,
+  SERVICE_VAT_RATE_BPS,
+  type NetPrice,
+} from './net-price';
 
 /** Money the SAS collects itself and pays out at the net price. */
 /** Paid into the SAS's bank account: awaited until the bank shows the credit. */
@@ -44,6 +50,27 @@ export interface PayoutLine extends NetPrice {
   /** The autofacture this line was paid under. */
   statementId: string | null;
   late: boolean;
+  /** A payable line: the last day it is due (`payoutDueBy`). Null otherwise. */
+  dueBy: string | null;
+}
+
+/** A Stripe payout of the batch cooker's connected account, to their bank. */
+export interface BankPayout {
+  id: string;
+  amountCents: number;
+  currency: string;
+  /** Stripe's: `pending` and `in_transit` are on the way, `paid` arrived. */
+  status: 'pending' | 'in_transit' | 'paid' | 'failed' | 'canceled';
+  /** The day Stripe expects it on the bank account (the day it arrived once `paid`). */
+  arrivalDate: string;
+  createdAt: string;
+  /** Stripe's failure code when `failed` (`account_closed`, `invalid_account_number`…). */
+  failureCode: string | null;
+}
+
+export interface BankPayoutsView {
+  available: boolean;
+  payouts: BankPayout[];
 }
 
 export interface PayoutsSummary {
@@ -392,6 +419,47 @@ export class ChefPayoutsService {
   }
 
   /**
+   * The transfers Stripe made from the batch cooker's connected account to their
+   * bank, newest first (A23, MajorD 08/12/2026): « en route, arrive le … », « arrivé
+   * le … », « refusé par la banque ». Read live from Stripe, never stored. No Stripe,
+   * no account or Stripe unreachable: `available: false`, the screen says nothing.
+   */
+  async myBankPayouts(clerkUserId: string): Promise<BankPayoutsView> {
+    const { id } = await this.users.requireOwnChefProfile(clerkUserId);
+    const chef = await this.prisma.chefProfile.findUnique({
+      where: { id },
+      select: { stripeAccountId: true },
+    });
+    if (!chef?.stripeAccountId || !this.stripe.configured) {
+      return { available: false, payouts: [] };
+    }
+    try {
+      const list = await this.stripe
+        .getClient()
+        .payouts.list({ limit: 10 }, { stripeAccount: chef.stripeAccountId });
+      return {
+        available: true,
+        payouts: list.data.map((p) => ({
+          id: p.id,
+          amountCents: p.amount,
+          currency: p.currency,
+          status: p.status as BankPayout['status'],
+          arrivalDate: new Date(p.arrival_date * 1000).toISOString(),
+          createdAt: new Date(p.created * 1000).toISOString(),
+          failureCode: p.failure_code ?? null,
+        })),
+      };
+    } catch (error) {
+      this.logger.warn({
+        event: 'payout.bank_payouts_unreadable',
+        chefProfileId: id,
+        reason: error instanceof Error ? error.message : 'unknown error',
+      });
+      return { available: false, payouts: [] };
+    }
+  }
+
+  /**
    * The admin made the transfer: these payouts are paid, and the Lab’s Food part kept
    * back on them is collected. Only payable payouts of this batch cooker move.
    */
@@ -678,6 +746,7 @@ export class ChefPayoutsService {
       paidReference: r.paidReference,
       statementId: r.statementId,
       late: r.status === 'payable' && isLate(r.receivedAt, now),
+      dueBy: r.status === 'payable' ? payoutDueBy(r.receivedAt).toISOString() : null,
     }));
   }
 
@@ -706,6 +775,7 @@ export class ChefPayoutsService {
       paidReference: null,
       statementId: null,
       late: false,
+      dueBy: null,
     }));
   }
 
