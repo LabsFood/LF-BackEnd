@@ -1,3 +1,69 @@
+## [2.10.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.9.0...v2.10.0) (2026-12-06)
+
+### Features
+
+* **clients:** la liste des clients classée par activité ([3f64edd](https://github.com/LabsFood/LF-BackEnd/commit/3f64eddb056451a6974c574c2f05ff4bf2062318))
+* **contenu:** retours du client du 03/12 ([b792ef9](https://github.com/LabsFood/LF-BackEnd/commit/b792ef913b7b90449d49f04852057a2818cb8c69))
+* **prestations:** retours utilisateurs du 06/12 ([56c0e61](https://github.com/LabsFood/LF-BackEnd/commit/56c0e613b5f6316fe9d17b213aeec9e3cacef26a))
+* **prestations:** signalements tranchés par l'équipe, conservation calculée ([089f136](https://github.com/LabsFood/LF-BackEnd/commit/089f136a4694c3106d6c3364a0f20604ad4f7579))
+
+## [2.9.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.8.0...v2.9.0) (2026-12-03)
+
+### Features
+
+* **pdf:** filigrane mascotte sur tous les PDF générés et légaux ([#146](https://github.com/LabsFood/LF-BackEnd/issues/146)) ([64969c0](https://github.com/LabsFood/LF-BackEnd/commit/64969c02cbf6aff4d16e2ec6f62ac23ecd0e54be))
+* **vitrine:** adresse publique des batch cookers et pages villes ([ac515e3](https://github.com/LabsFood/LF-BackEnd/commit/ac515e35d594e3cc882e9fa59f01840f38684cf1))
+
+## [2.8.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.7.0...v2.8.0) (2026-12-02)
+
+### Features
+
+* **allergies:** prévenir le client au lieu de bloquer sa réservation ([dd80e59](https://github.com/LabsFood/LF-BackEnd/commit/dd80e59742b6b42af144bdb095ba2146893138f9))
+* **communes:** Monaco (98000) dans toutes les listes de villes, carte bancaire uniquement ([38465c1](https://github.com/LabsFood/LF-BackEnd/commit/38465c14e0d9222004ea07012f8c4bf3bbd81611))
+* **email:** images du gabarit selon l'environnement ([770a786](https://github.com/LabsFood/LF-BackEnd/commit/770a7863190a53d23cf73bdfbd22946aaee446d4))
+* **email:** refonte des e-mails Brevo à la charte Lab's Food ([e5966af](https://github.com/LabsFood/LF-BackEnd/commit/e5966af9388215d06c875355e645e4d4e8ec8a07))
+* **emails:** slogan « We create what you love! » dans le pied des e-mails ([0d01dee](https://github.com/LabsFood/LF-BackEnd/commit/0d01deedca7eaa09e8bd21938c80f5d30533df9d))
+* **offers:** personnes et portions comprises, prix du supplément par offre ([3c77976](https://github.com/LabsFood/LF-BackEnd/commit/3c779762c138a346f3236070222534c3b11304bf))
+* **paiements:** RIB de l'entreprise du batch cooker ([#144](https://github.com/LabsFood/LF-BackEnd/issues/144)) ([e2c7c6a](https://github.com/LabsFood/LF-BackEnd/commit/e2c7c6ac29966522fd43a8e1c06656401e861af4))
+* **payments:** dire au batch cooker ce qui manque a son dossier Stripe ([ccd8b61](https://github.com/LabsFood/LF-BackEnd/commit/ccd8b61a45d1c48fa4cbfd3d3c77c211a49a31c9))
+* **plats:** archiver et restaurer un plat du batch cooker ([4df79f8](https://github.com/LabsFood/LF-BackEnd/commit/4df79f80c06a989e8b6243a9e8ce26236b422433))
+* **recettes:** les propositions en vedette passent en tête, avec isFeatured ([8d71f89](https://github.com/LabsFood/LF-BackEnd/commit/8d71f894f2b14b3bf8c9f3db2fa29730c62db601))
+* **reviews:** avis clients vérifiés, réponse, signalement et modération ([#134](https://github.com/LabsFood/LF-BackEnd/issues/134)) ([c06421e](https://github.com/LabsFood/LF-BackEnd/commit/c06421e059015197838dd08df5988951db4c98a7))
+* **sap:** fermer la voie coopérative aux nouvelles saisies ([#132](https://github.com/LabsFood/LF-BackEnd/issues/132)) ([861e249](https://github.com/LabsFood/LF-BackEnd/commit/861e249d04def34d030aa33bbfc119504b3b6077))
+* **shopping-list:** personnes côté client, portions par plat, version finale ([#137](https://github.com/LabsFood/LF-BackEnd/issues/137)) ([c3e4c50](https://github.com/LabsFood/LF-BackEnd/commit/c3e4c50c8402bfbaf7c71e89b6541b5fe6b51698))
+* **vitrine:** « à partir de » hors forfait courses, prix de la formule seule par offre ([#139](https://github.com/LabsFood/LF-BackEnd/issues/139)) ([b8be1b9](https://github.com/LabsFood/LF-BackEnd/commit/b8be1b945829a456e8b354b9072fec5dcaeae32a))
+* **vitrine:** la recherche lit les villes des zones, la carte donne le rayon ([1528436](https://github.com/LabsFood/LF-BackEnd/commit/1528436c110dd062182a3a6287e3b32a27237b67))
+
+### Bug Fixes
+
+* **bookings:** une offre sans courses les laisse toujours au client ([b202ab2](https://github.com/LabsFood/LF-BackEnd/commit/b202ab24ce30a246a25c4e7cb9806049f3544ab7))
+* **deps:** bump cross-spawn from 7.0.6 to 7.1.2 in /apps ([#135](https://github.com/LabsFood/LF-BackEnd/issues/135)) ([a068def](https://github.com/LabsFood/LF-BackEnd/commit/a068def917c06257f6ae944fd57af6dd64c7a807))
+* **deps:** bump glob from 14.0.4 to 14.0.7 in /apps ([#140](https://github.com/LabsFood/LF-BackEnd/issues/140)) ([13d18af](https://github.com/LabsFood/LF-BackEnd/commit/13d18af60fb3d542f42d19b54156733d782003fb))
+* **deps:** bump minimatch from 11.0.7 to 11.0.10 in /apps ([#138](https://github.com/LabsFood/LF-BackEnd/issues/138)) ([e7721fd](https://github.com/LabsFood/LF-BackEnd/commit/e7721fd9c966a818c9f9c8c53ed60c4ffb1101ed))
+* **deps:** bump terser from 5.49.2 to 5.51.4 in /apps ([#142](https://github.com/LabsFood/LF-BackEnd/issues/142)) ([fbd1474](https://github.com/LabsFood/LF-BackEnd/commit/fbd14743be3538baeb093893284dea6ea654a3bc))
+* **deps:** bump ws and @nestjs/platform-ws in /apps ([#141](https://github.com/LabsFood/LF-BackEnd/issues/141)) ([7464741](https://github.com/LabsFood/LF-BackEnd/commit/74647410bf05b4147de087a03899d2d1e86088fa))
+* **deps:** realigner @nestjs/common et platform-ws sur NestJS 11 ([#145](https://github.com/LabsFood/LF-BackEnd/issues/145)) ([e393243](https://github.com/LabsFood/LF-BackEnd/commit/e3932431c9db621dfba291b881842ca7be836870))
+* **groceries:** contester un seul article, relevé téléchargeable, mandat 2.1 ([#136](https://github.com/LabsFood/LF-BackEnd/issues/136)) ([eb3030f](https://github.com/LabsFood/LF-BackEnd/commit/eb3030f66abeee04abe7bd88b07d409b489950cc))
+* **payments:** attestation fiscale et avance immédiate sous le SAP de la SAS ([#130](https://github.com/LabsFood/LF-BackEnd/issues/130)) ([0342e26](https://github.com/LabsFood/LF-BackEnd/commit/0342e26f9a8de8fdb4fc24b7be4e8a6923262b20))
+* **payments:** raison sociale par défaut « Lab’s Food Batchcooking SAS » avec l'apostrophe ([d4c3306](https://github.com/LabsFood/LF-BackEnd/commit/d4c3306294a1ac7e770b936797395f5df8c5aac6))
+* **payments:** rendre le justificatif e-CESU facultatif ([e05c2c0](https://github.com/LabsFood/LF-BackEnd/commit/e05c2c074dfc3573a789ecf7e17c3870459ce821))
+* **pdf:** justifier le texte courant de tous les PDF générés ([7d84893](https://github.com/LabsFood/LF-BackEnd/commit/7d84893897322e792ed89a9678a874419c1d42c9))
+* **referentials:** every French commune in memory, searchable by name or postcode ([4dfc574](https://github.com/LabsFood/LF-BackEnd/commit/4dfc574b006f5f64bb4f13023de0402174d07f89))
+* **shopping-list:** le client qui fait ses courses lit sa liste ([5e40847](https://github.com/LabsFood/LF-BackEnd/commit/5e408472407c4cdf92d77871bcda9df9385719a0)), closes [#129](https://github.com/LabsFood/LF-BackEnd/issues/129)
+
+## [2.7.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.6.0...v2.7.0) (2026-11-26)
+
+### Features
+
+* **payments:** prix net flow, Lab’s Food invoices the household and pays batch cookers ([#126](https://github.com/LabsFood/LF-BackEnd/issues/126)) ([08477d8](https://github.com/LabsFood/LF-BackEnd/commit/08477d89778c41fd8802f9e3258a30ebb94e95a1))
+* release develop → main (prix net, factures Lab’s Food, versements aux batch cookers) ([#128](https://github.com/LabsFood/LF-BackEnd/issues/128)) ([97e917c](https://github.com/LabsFood/LF-BackEnd/commit/97e917ce922eca36543a42fe6ee3b2ed1c850d78)), closes [#124](https://github.com/LabsFood/LF-BackEnd/issues/124) [#126](https://github.com/LabsFood/LF-BackEnd/issues/126) [#129](https://github.com/LabsFood/LF-BackEnd/issues/129)
+* **shopping-list:** le client lit la version envoyée, coche au fil de l'eau, le batch cooker répond ([#129](https://github.com/LabsFood/LF-BackEnd/issues/129)) ([2f527b3](https://github.com/LabsFood/LF-BackEnd/commit/2f527b309efea299cb24ea29e60d88489e1ecd8e))
+
+### Bug Fixes
+
+* **recettes:** « Velouté » et « velouté » forment un seul groupe dans la fiche PDF ([db556c0](https://github.com/LabsFood/LF-BackEnd/commit/db556c08752c3996a25f1aa714c08ee7002d3ae9))
+* **recettes:** la fiche PDF titre chaque groupe d'ingrédients et met une puce à chaque ligne ([92493b2](https://github.com/LabsFood/LF-BackEnd/commit/92493b24fe6111b3e6a4a48fe547e302c4fd9ab3))
+
 ## [2.6.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.5.0...v2.6.0) (2026-11-25)
 
 ### Features
