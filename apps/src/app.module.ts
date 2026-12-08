@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { SentryModule } from '@sentry/nestjs/setup';
@@ -40,6 +40,7 @@ import { ReviewsModule } from './modules/reviews/reviews.module';
 import { PlatformSettingsModule } from './modules/platform-settings/platform-settings.module';
 import { AiModule } from './modules/ai/ai.module';
 import { RecipeImportModule } from './modules/recipe-import/recipe-import.module';
+import { InvalidateVitrineInterceptor } from './redis/invalidate-vitrine.interceptor';
 import { RedisModule } from './redis/redis.module';
 
 @Module({
@@ -109,6 +110,9 @@ import { RedisModule } from './redis/redis.module';
     GroceriesModule,
     StripeWebhooksModule,
   ],
-  providers: [{ provide: APP_GUARD, useClass: GlobalThrottlerGuard }],
+  providers: [
+    { provide: APP_GUARD, useClass: GlobalThrottlerGuard },
+    { provide: APP_INTERCEPTOR, useClass: InvalidateVitrineInterceptor },
+  ],
 })
 export class AppModule {}
