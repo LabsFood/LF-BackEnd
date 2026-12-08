@@ -17,6 +17,7 @@ import { SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { shouldVerifyClerkJwt } from './auth/clerk-auth.guard';
 import { registerWebhookRawBodyHook } from './auth/fastify-raw-body';
+import { registerDefaultCacheControl } from './common/http/cache-headers';
 import { AllExceptionsFilter } from './common/logging/all-exceptions.filter';
 import { AppLogger, LOG_BASE } from './common/logging/app-logger';
 import { registerRequestContext } from './common/logging/request-context';
@@ -102,6 +103,7 @@ async function bootstrap(): Promise<void> {
   registerWebhookRawBodyHook(fastify);
 
   registerRequestContext(fastify);
+  registerDefaultCacheControl(fastify);
 
   await app.register(helmet, {
     contentSecurityPolicy: false,
