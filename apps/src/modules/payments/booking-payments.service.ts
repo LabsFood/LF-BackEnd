@@ -32,6 +32,7 @@ import {
 import { UrssafGateway } from './urssaf.gateway';
 import { UrssafPaymentRequestsService } from './urssaf-payment-requests.service';
 import { UrssafRegistrationService } from './urssaf-registration.service';
+import { invoicesUploaded } from './legacy-invoicing';
 import { assertMethodCombinable } from './payment-mix';
 import { withheldCommission } from './payouts/net-price';
 import { sasIdentity } from './sas-identity';
@@ -833,14 +834,17 @@ export class BookingPaymentsService {
                 sapProfile: { select: { novaCode: true } },
               },
             },
+            sessionInvoice: { select: { invoiceNumber: true } },
           },
         },
       },
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
+    const uploaded = invoicesUploaded(this.config);
     return payments.map((payment) => {
       const meta = urssafMetadata(payment.metadata);
+      const gateway = meta.urssafGateway ?? null;
       return {
         paymentId: payment.id,
         status: payment.status,
@@ -853,6 +857,15 @@ export class BookingPaymentsService {
         failureReason: payment.failureReason,
         /** The client's debit failed: URSSAF pays anyway; the admin may settle it. */
         unpaid: meta.unpaid ?? null,
+        /** The mode the request was made under: `sandbox`/`live` ones go by the API. */
+        gateway,
+        /** Held until an admin uploads the session invoice (`INVOICING_MODE=upload`). */
+        awaitingInvoice:
+          uploaded &&
+          payment.status === 'pending' &&
+          (gateway === 'sandbox' || gateway === 'live') &&
+          !meta.urssafReference &&
+          !payment.booking.sessionInvoice,
         createdAt: payment.createdAt,
         paidAt: payment.paidAt,
         /**

@@ -112,6 +112,41 @@ describe('SessionInvoicesService', () => {
     });
   });
 
+  describe('current', () => {
+    it('says the mode and that no invoice is there yet', async () => {
+      const { service } = setup();
+      await expect(service.current(BOOKING_ID)).resolves.toEqual({
+        invoicingMode: 'upload',
+        invoice: null,
+      });
+    });
+
+    it('shows the invoice, locked once URSSAF received it', async () => {
+      const { service, prisma } = setup('generated');
+      prisma.booking.findUnique.mockResolvedValue({
+        ...BOOKING,
+        sessionInvoice: {
+          invoiceNumber: 'FA-2026-0041',
+          invoiceDate: new Date('2026-12-07'),
+          storagePath: 'x',
+          amountTtcCents: 18000,
+          uploadedAt: new Date('2026-12-07T10:00:00Z'),
+        },
+        payments: [{ method: 'avance_immediate', metadata: { urssafReference: 'dp-1' } }],
+      });
+      await expect(service.current(BOOKING_ID)).resolves.toEqual({
+        invoicingMode: 'generated',
+        invoice: {
+          invoiceNumber: 'FA-2026-0041',
+          invoiceDate: '2026-12-07',
+          amountTtcCents: 18000,
+          uploadedAt: new Date('2026-12-07T10:00:00Z'),
+          locked: true,
+        },
+      });
+    });
+  });
+
   describe('save', () => {
     it('records the invoice, tells the client, and sends a waiting URSSAF request', async () => {
       const { service, prisma, audit, brevo, bookingPayments } = setup();

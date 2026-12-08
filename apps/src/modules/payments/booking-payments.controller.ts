@@ -326,6 +326,8 @@ export class AdminUrssafController {
         failureReason: null,
         // With the API: the client's debit failed (60, 120, 260); null otherwise.
         unpaid: null,
+        gateway: 'live',
+        awaitingInvoice: false,
         createdAt: '2026-10-13T09:12:00.000Z',
         paidAt: null,
         booking: {

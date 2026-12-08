@@ -208,6 +208,27 @@ export class SessionInvoicesService {
     };
   }
 
+  /**
+   * `GET /admin/bookings/{id}/session-invoice`: the invoice on file, if any, and whether
+   * this server takes uploads. `locked`: URSSAF received it, it can no longer be replaced.
+   */
+  async current(bookingId: string) {
+    const booking = await this.booking(bookingId);
+    const invoice = booking.sessionInvoice;
+    return {
+      invoicingMode: invoicesUploaded(this.config) ? 'upload' : 'generated',
+      invoice: invoice
+        ? {
+            invoiceNumber: invoice.invoiceNumber,
+            invoiceDate: ymd(invoice.invoiceDate),
+            amountTtcCents: invoice.amountTtcCents,
+            uploadedAt: invoice.uploadedAt,
+            locked: sentToUrssaf(booking.payments),
+          }
+        : null,
+    };
+  }
+
   /** `GET /admin/bookings/{id}/session-invoice/download-url`. */
   async adminDownloadUrl(bookingId: string) {
     const invoice = await this.prisma.sessionInvoice.findFirst({
@@ -301,7 +322,13 @@ export class SessionInvoicesService {
         client: { select: { email: true, fullName: true } },
         payments: { select: { method: true, metadata: true } },
         sessionInvoice: {
-          select: { invoiceNumber: true, invoiceDate: true, storagePath: true },
+          select: {
+            invoiceNumber: true,
+            invoiceDate: true,
+            storagePath: true,
+            amountTtcCents: true,
+            uploadedAt: true,
+          },
         },
       },
     });

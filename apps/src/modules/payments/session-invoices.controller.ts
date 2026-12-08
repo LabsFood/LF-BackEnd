@@ -131,6 +131,33 @@ export class AdminSessionInvoicesController {
     return this.invoices.save(user.userId, id, payload, requestId(req));
   }
 
+  @Get('bookings/:id/session-invoice')
+  @ApiOperation({
+    summary: 'Admin: the session invoice on file',
+    description:
+      '`invoicingMode` says whether this server takes uploads (`upload`) or generates ' +
+      'the invoices (`generated`). `invoice` is null until one is uploaded; `locked` ' +
+      'once URSSAF received it in a payment request (it can no longer be replaced).',
+  })
+  @ApiParam({ name: 'id', description: 'The booking id.', example: BOOKING_ID })
+  @ApiOkResponse({
+    example: {
+      invoicingMode: 'upload',
+      invoice: {
+        invoiceNumber: 'FA-2026-0042',
+        invoiceDate: '2026-12-08',
+        amountTtcCents: 18000,
+        uploadedAt: '2026-12-08T10:00:00.000Z',
+        locked: false,
+      },
+    },
+  })
+  @ApiNotFoundResponse({ description: '`BOOKING_NOT_FOUND`.' })
+  @ApiAdminAuthResponses()
+  current(@Param('id', ParseUUIDPipe) id: string) {
+    return this.invoices.current(id);
+  }
+
   @Get('bookings/:id/session-invoice/download-url')
   @ApiOperation({
     summary: 'Admin: get a download link for the session invoice',

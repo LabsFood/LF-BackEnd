@@ -38,6 +38,7 @@ const UPDATED_AT = new Date('2026-11-16T10:00:00Z');
 function setup(
   mode: 'disabled' | 'simulated' | 'manual' | 'sandbox' | 'live',
   metadata: object = {},
+  invoicingMode: 'generated' | 'upload' = 'generated',
 ) {
   const payment = {
     id: PAYMENT_ID,
@@ -125,7 +126,10 @@ function setup(
   const service = new BookingPaymentsService(
     prisma as unknown as PrismaService,
     users as unknown as UsersService,
-    { get: (_key: string, fallback: unknown) => fallback } as unknown as ConfigService,
+    {
+      get: (key: string, fallback: unknown) =>
+        key === 'payments.invoicingMode' ? invoicingMode : fallback,
+    } as unknown as ConfigService,
     gateway,
     commissionDebits as unknown as CommissionDebitsService,
     audit as unknown as AuditService,
@@ -137,6 +141,54 @@ function setup(
 
 describe('BookingPaymentsService — manual URSSAF route', () => {
   beforeEach(() => jest.mocked(settlePayment).mockReset());
+
+  describe('adminPayments', () => {
+    const row = (metadata: object, sessionInvoice: object | null = null) => ({
+      id: PAYMENT_ID,
+      status: 'pending',
+      amountTtc: 18000,
+      metadata,
+      failureReason: null,
+      createdAt: UPDATED_AT,
+      paidAt: null,
+      booking: {
+        id: 'b1',
+        reference: 'LF-B1',
+        shoppingFeeCents: 0,
+        client: { fullName: 'Marie Dupont', email: 'm@example.com' },
+        chefProfile: { id: 'chef1', displayName: 'Chef', sapProfile: null },
+        sessionInvoice,
+      },
+    });
+
+    it('tells a request held for its uploaded invoice from one to enter by hand', async () => {
+      const { service, prisma } = setup('sandbox', {}, 'upload');
+      Object.assign(prisma.payment, {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            row({ urssafGateway: 'sandbox' }),
+            row({ urssafGateway: 'sandbox' }, { invoiceNumber: 'FA-1' }),
+            row({ urssafGateway: 'manual' }),
+          ]),
+      });
+      const rows = await service.adminPayments();
+      expect(rows.map((r) => [r.gateway, r.awaitingInvoice])).toEqual([
+        ['sandbox', true],
+        ['sandbox', false],
+        ['manual', false],
+      ]);
+    });
+
+    it('never holds a request while the platform generates its invoices', async () => {
+      const { service, prisma } = setup('sandbox');
+      Object.assign(prisma.payment, {
+        findMany: jest.fn().mockResolvedValue([row({ urssafGateway: 'sandbox' })]),
+      });
+      const [only] = await service.adminPayments();
+      expect(only.awaitingInvoice).toBe(false);
+    });
+  });
 
   describe('markTransmitted', () => {
     it('records the intermediary reference once', async () => {
