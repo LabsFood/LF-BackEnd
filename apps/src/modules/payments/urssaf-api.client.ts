@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 
 import type { InscriptionBody, PaymentRequestBody } from './domain/urssaf-api.rules';
+import { traceRecorder } from './urssaf-trace';
 
 /** What a call to the API looked like, for the test book. Never carries a credential. */
 export interface UrssafExchange {
@@ -94,13 +95,16 @@ export class UrssafApiClient {
   private readonly logger = new Logger(UrssafApiClient.name);
   private token: { value: string; expiresAt: number } | null = null;
 
-  /** Test book recorder (sandbox only); receives each final answer. */
+  /** Test book recorder, set by `URSSAF_TRACE_DIR` (never in `live`); receives each final answer. */
   onExchange?: (exchange: UrssafExchange) => void;
   /** Replaced in specs so a 429 does not wait. */
   sleep: (ms: number) => Promise<void> = (ms) =>
     new Promise((resolve) => setTimeout(resolve, ms));
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(private readonly config: ConfigService) {
+    const traceDir = config.get<string>('urssaf.api.traceDir');
+    if (traceDir) this.onExchange = traceRecorder(traceDir);
+  }
 
   /** Method 010. */
   registerClient(body: InscriptionBody): Promise<{ idClient: string }> {
