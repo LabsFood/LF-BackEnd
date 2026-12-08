@@ -1,18 +1,21 @@
 /**
  * The URSSAF bac-à-sable test book scenario, with fictitious data and no database:
  * 010 register a client → 020 its status → 050 a payment request → 070 its status.
- * Each exchange is written to the trace dir (one JSON file per call) and gathered in
- * `traces.md`, ready for the cahier de tests (docs/payments/urssaf-cahier-de-tests-*).
+ * Each exchange is written to the trace dir (one JSON file per call), then poured
+ * into the cahier template (docs/payments/urssaf-cahier-de-tests-sandbox.md), written
+ * as `cahier-de-tests-sandbox.md` beside the traces.
  *
- *   npm run urssaf:sandbox                          # whole scenario, new client
- *   npm run urssaf:sandbox -- --id-client <id>      # 020 → 070 for a client already registered
+ *   npm run urssaf:sandbox -- --email you+sbx1@labsfood.fr   # whole scenario, new client
+ *   npm run urssaf:sandbox -- --id-client <id>                # 020 → 070, client already registered
+ *   npm run urssaf:sandbox -- --render <dir>                  # fill the cahier from traces the
+ *                                                             # API wrote (URSSAF_TRACE_DIR)
  *
  * Reads apps/.env: URSSAF_GATEWAY=sandbox, the URSSAF_* credentials,
  * SAP_DECLARATION_NUMBER. Refuses any other gateway mode.
  */
 import 'dotenv/config';
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { ConfigService } from '@nestjs/config';
@@ -33,12 +36,18 @@ import {
   UrssafApiError,
   type UrssafExchange,
 } from '../src/modules/payments/urssaf-api.client';
-import { traceRecorder } from '../src/modules/payments/urssaf-trace';
+import { fillCahier, traceRecorder } from '../src/modules/payments/urssaf-trace';
 
 const run = new Date();
 const stamp = run.toISOString().replace(/[-:]/g, '').slice(0, 13); // 20261208T1015
 
-/** A fictitious client. Only the email changes per run, so 010 never meets a duplicate. */
+const TEMPLATE = join(__dirname, '../../docs/payments/urssaf-cahier-de-tests-sandbox.md');
+
+/**
+ * A fictitious client, as URSSAF asks. Only the email is real (`--email`): URSSAF
+ * sends it the account activation that ends the test. A new address per run (for
+ * example `you+sbx2@…`) keeps 010 from meeting an already registered client.
+ */
 const DOSSIER: UrssafDossier = {
   civility: 'F',
   birthName: 'Testeur',
@@ -49,7 +58,7 @@ const DOSSIER: UrssafDossier = {
   birthCommuneCode: '92050',
   birthCommuneName: 'Nanterre',
   mobilePhone: '0612345678',
-  email: `sandbox+${stamp.toLowerCase()}@labsfood.fr`,
+  email: '',
   address: {
     line1: '10 avenue de la Republique',
     postalCode: '92000',
@@ -81,32 +90,16 @@ async function step<T>(label: string, call: () => Promise<T>): Promise<T | undef
   }
 }
 
-function markdown(exchanges: UrssafExchange[]): string {
-  const block = (body: unknown) =>
-    body === undefined
-      ? '_(vide)_'
-      : `\`\`\`json\n${JSON.stringify(body, null, 2)}\n\`\`\``;
-  return exchanges
-    .map((e, i) =>
-      [
-        `### ${i + 1}. ${e.method} ${e.path} → HTTP ${e.status}`,
-        '',
-        `- Horodatage : ${e.at} (${e.durationMs} ms)`,
-        `- x-request-id : \`${e.requestId}\``,
-        ...(e.query
-          ? [`- Paramètres : \`${new URLSearchParams(e.query).toString()}\``]
-          : []),
-        '',
-        '**Requête**',
-        '',
-        block(e.requestBody),
-        '',
-        '**Réponse**',
-        '',
-        block(e.responseBody),
-      ].join('\n'),
-    )
-    .join('\n\n');
+/** Fills the cahier template from every trace of `dir`, written beside them. */
+function render(dir: string): string {
+  const exchanges = readdirSync(dir)
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as UrssafExchange);
+  const template = readFileSync(TEMPLATE, 'utf8');
+  const file = join(dir, 'cahier-de-tests-sandbox.md');
+  writeFileSync(file, fillCahier(template, exchanges));
+  console.log(`\n${exchanges.length} échanges versés dans ${file}`);
+  return file;
 }
 
 async function main() {
@@ -116,20 +109,22 @@ async function main() {
     );
   }
   const config = new ConfigService(configLoader());
+  const email = arg('email');
+  if (!arg('id-client') && !email) {
+    throw new Error(
+      'Give --email: URSSAF sends the activation to it, so it must be a real inbox you read.',
+    );
+  }
   const out = arg('out') ?? join(process.env.URSSAF_TRACE_DIR ?? 'urssaf-traces', stamp);
   const client = new UrssafApiClient(config);
-  const exchanges: UrssafExchange[] = [];
-  const record = traceRecorder(out);
-  client.onExchange = (e) => {
-    exchanges.push(e);
-    record(e);
-  };
+  client.onExchange = traceRecorder(out);
 
   let idClient = arg('id-client');
   if (!idClient) {
-    const problems = inscriptionProblems(DOSSIER, COMMUNE);
+    const dossier = { ...DOSSIER, email: email ?? '' };
+    const problems = inscriptionProblems(dossier, COMMUNE);
     if (problems.length) throw new Error(`Fixture refused: ${JSON.stringify(problems)}`);
-    const { body } = toInscriptionBody(DOSSIER, COMMUNE);
+    const { body } = toInscriptionBody(dossier, COMMUNE);
     idClient = (await step('010 inscription', () => client.registerClient(body)))
       ?.idClient;
   }
@@ -170,11 +165,11 @@ async function main() {
   }
 
   mkdirSync(out, { recursive: true });
-  writeFileSync(join(out, 'traces.md'), `${markdown(exchanges)}\n`);
-  console.log(`\n${exchanges.length} échanges tracés dans ${out}`);
+  render(out);
 }
 
-main().catch((error: unknown) => {
+const toRender = arg('render');
+(toRender ? Promise.resolve(render(toRender)) : main()).catch((error: unknown) => {
   console.error((error as Error).message);
   process.exit(1);
 });

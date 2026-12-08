@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 
 import type { UrssafExchange } from './urssaf-api.client';
-import { traceRecorder } from './urssaf-trace';
+import { fillCahier, traceMarkdown, traceRecorder } from './urssaf-trace';
 
 const EXCHANGE: UrssafExchange = {
   at: '2026-12-08T10:15:30.123Z',
@@ -52,5 +52,50 @@ describe('traceRecorder', () => {
       expect.objectContaining({ event: 'urssaf.trace_failed' }),
     );
     warn.mockRestore();
+  });
+});
+
+describe('traceMarkdown', () => {
+  it('shows the request and the answer of a call', () => {
+    const md = traceMarkdown(EXCHANGE);
+    expect(md).toContain('POST /demandePaiement/rechercher → HTTP 200');
+    expect(md).toContain('`abcdef12-3456-7890-abcd-ef1234567890`');
+    expect(md).toContain('"idDemandePaiements": [\n    "dp-1"\n  ]');
+  });
+
+  it('shows the query of a GET and says when a body is empty', () => {
+    const md = traceMarkdown({
+      ...EXCHANGE,
+      method: 'GET',
+      path: '/particulier',
+      query: { idClient: 'c-1' },
+      requestBody: undefined,
+    });
+    expect(md).toContain('`idClient=c-1`');
+    expect(md).toContain('_(vide)_');
+  });
+});
+
+describe('fillCahier', () => {
+  const at = (s: number) => `2026-12-08T10:00:0${s}.000Z`;
+  const search = (s: number) => ({ ...EXCHANGE, at: at(s), requestId: `req-${s}` });
+
+  it('puts each call under its marker, the last three of a kind', () => {
+    const exchanges = [1, 2, 3, 4].map(search);
+    const filled = fillCahier(
+      'avant\n<!-- trace: POST /demandePaiement/rechercher -->\naprès',
+      exchanges,
+    );
+    expect(filled).not.toContain('<!-- trace:');
+    expect(filled).not.toContain('req-1');
+    expect(filled).toContain('req-4');
+    expect(filled).toContain('1 appel plus ancien omis');
+    expect(filled.indexOf('req-2')).toBeLessThan(filled.indexOf('req-4'));
+  });
+
+  it('says so when a call is missing', () => {
+    expect(fillCahier('<!-- trace: POST /particulier -->', [EXCHANGE])).toContain(
+      'Aucune trace pour POST /particulier',
+    );
   });
 });
