@@ -844,6 +844,8 @@ model ChefApplication {
   companySiret         String?          @map("company_siret") @db.VarChar(14)
   sapPath              SapPath          @default(type_b) @map("sap_path")
   sapDeclarationNumber String?          @map("sap_declaration_number") @db.VarChar(16)
+  /// Type-b route: the cooperative that covers the candidate (proof only, 08/12/2026).
+  sapCooperativeName   String?          @map("sap_cooperative_name") @db.VarChar(120)
 
   /// Proof of consent, kept verbatim as sent by the form (FLOW-01 §8, 5 years).
   consentPrivacyPolicy Boolean  @map("consent_privacy_policy")

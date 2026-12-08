@@ -162,15 +162,18 @@ export class WorkAuthorizationDto {
 
 export class CompanySapDto {
   @ApiProperty({
-    enum: ['type-a'],
+    enum: ['type-a', 'type-b'],
     description:
-      'Who holds the "services à la personne" declaration: the batch cooker, always ' +
-      '(27/11/2026: the cooperative route is closed). `type-a`: they give their number ' +
-      'in `declarationNumber` and deposit the `sap-declaration` receipt. Without one, ' +
-      'Lab’s Food onboards no one.',
+      'Who holds the "services à la personne" declaration. `type-a`: the batch cooker, ' +
+      'who gives its number in `declarationNumber` and deposits the `sap-declaration` ' +
+      'receipt. `type-b` (reopened 08/12/2026): an SAP cooperative they are a member of; ' +
+      'they name it in `cooperativeName` and deposit `sap-cooperative`, its certificate. ' +
+      'The cooperative is only the proof of SAP coverage kept in the dossier: Lab’s Food ' +
+      'invoices, self-bills and pays out exactly as for type-a. Without either, Lab’s ' +
+      'Food onboards no one.',
     example: 'type-a',
   })
-  @IsIn(['type-a'])
+  @IsIn(['type-a', 'type-b'])
   path!: string;
 
   @ApiPropertyOptional({
@@ -181,6 +184,17 @@ export class CompanySapDto {
   @IsOptional()
   @IsString()
   declarationNumber?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    maxLength: 120,
+    description: 'Only with `path: type-b`, and then required: the cooperative’s name.',
+    example: 'Unico',
+  })
+  @IsOptional()
+  @IsString()
+  @Length(0, 120)
+  cooperativeName?: string | null;
 }
 
 export class ApplicationCompanyDto {

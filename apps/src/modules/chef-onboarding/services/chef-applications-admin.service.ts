@@ -448,6 +448,9 @@ export class ChefApplicationsAdminService {
           chefProfileId: application.chefProfileId,
           declarationType:
             application.sapPath === 'type_a' ? 'type_a_nova' : 'type_b_cooperative',
+          ...(application.sapPath === 'type_a'
+            ? { novaCode: application.sapDeclarationNumber }
+            : { cooperativeName: application.sapCooperativeName }),
         },
       });
     });

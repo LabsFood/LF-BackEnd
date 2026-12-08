@@ -914,13 +914,32 @@ export class UsersService {
     const chefProfile = await this.requireOwnChefProfile(clerkUserId);
     const isTypeA = payload.declarationType === 'type_a_nova';
 
+    // The cooperative route is opened by the candidature only, with its certificate in
+    // the dossier: a chef can keep it or leave it for their own NOVA, never move into it.
+    const current = isTypeA
+      ? null
+      : await this.prisma.sapProfile.findUnique({
+          where: { chefProfileId: chefProfile.id },
+        });
+    if (!isTypeA && current?.declarationType !== 'type_b_cooperative') {
+      throw new ConflictException({
+        code: 'SAP_COOPERATIVE_NOT_ALLOWED',
+        message:
+          'The cooperative route is declared in the candidature, with its certificate.',
+      });
+    }
+
     const fields = {
       declarationType: payload.declarationType,
       novaCode: isTypeA ? (payload.novaCode ?? null) : null,
-      cooperativeName: isTypeA ? null : (payload.cooperativeName ?? null),
+      cooperativeName: isTypeA
+        ? null
+        : payload.cooperativeName?.trim() || (current?.cooperativeName ?? null),
       cooperativeMembershipProof: isTypeA
         ? null
-        : (payload.cooperativeMembershipProof ?? null),
+        : (payload.cooperativeMembershipProof ??
+          current?.cooperativeMembershipProof ??
+          null),
       acceptsCesu: payload.acceptsCesu ?? false,
     };
 

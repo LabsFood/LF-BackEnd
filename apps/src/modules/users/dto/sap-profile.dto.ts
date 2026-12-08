@@ -23,11 +23,13 @@ export const SAP_DECLARATION_TYPES = [
 ] as const satisfies readonly SapDeclarationType[];
 
 /**
- * What a chef may now declare: their own NOVA only. `type_b_cooperative` stays in the
- * database enum for existing rows, but nobody can set it any more (27/11/2026).
+ * What a chef may send. `type_b_cooperative` is only kept, never chosen: a chef covered
+ * by their cooperative since their candidature (reopened 08/12/2026) can keep it while
+ * editing the rest, or move to their own NOVA; nobody can move into it from here.
  */
 export const SAP_DECLARATION_TYPES_ALLOWED = [
   'type_a_nova',
+  'type_b_cooperative',
 ] as const satisfies readonly SapDeclarationType[];
 
 export const SAP_EXTERNAL_STATUSES = [
@@ -49,8 +51,10 @@ export class UpdateMeSapProfileDto {
   @ApiProperty({
     enum: SAP_DECLARATION_TYPES_ALLOWED,
     description:
-      'Declaration route: the chef own NOVA, which requires `novaCode`. The ' +
-      'cooperative route is closed.',
+      'Declaration route: the chef own NOVA, which requires `novaCode`, or ' +
+      '`type_b_cooperative`, which only a chef already covered by their cooperative ' +
+      '(from the candidature) may keep (`409 SAP_COOPERATIVE_NOT_ALLOWED` otherwise). ' +
+      'Invoicing is the same either way.',
     example: 'type_a_nova',
   })
   @IsIn(SAP_DECLARATION_TYPES_ALLOWED)
@@ -71,31 +75,25 @@ export class UpdateMeSapProfileDto {
   @ApiPropertyOptional({
     maxLength: 255,
     description:
-      'Cooperative the chef declares through. Required when `declarationType` is ' +
-      '`type_b_cooperative`.',
-    example: 'Coop SAP',
+      'Cooperative that covers the chef, with `type_b_cooperative`. Optional: the name ' +
+      'given in the candidature is kept when omitted.',
+    example: 'Unico',
   })
-  @ValidateIf(
-    (dto: UpdateMeSapProfileDto) => dto.declarationType === 'type_b_cooperative',
-  )
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  @Length(1, 255)
+  @Length(0, 255)
   cooperativeName?: string;
 
   @ApiPropertyOptional({
     maxLength: 512,
     description:
-      'URL or storage key of the membership proof. Required when `declarationType` is ' +
-      '`type_b_cooperative`.',
-    example: 'https://files.labsfood.fr/sap/coop-membership-2026.pdf',
+      'Legacy free-text proof. The proof is now the `sap-cooperative` document of the ' +
+      'dossier; optional, kept when omitted.',
+    example: null,
   })
-  @ValidateIf(
-    (dto: UpdateMeSapProfileDto) => dto.declarationType === 'type_b_cooperative',
-  )
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  @Length(1, 512)
+  @Length(0, 512)
   cooperativeMembershipProof?: string;
 
   @ApiPropertyOptional({

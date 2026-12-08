@@ -22,14 +22,10 @@ describe('UpdateMeSapProfileDto', () => {
     expect(validate({ declarationType: 'type_a_nova' })).toContain('novaCode');
   });
 
-  it('rejects a type B declaration: the cooperative route is closed', () => {
+  it('lets a cooperative chef keep the route without resending the name', () => {
     expect(
-      validate({
-        declarationType: 'type_b_cooperative',
-        cooperativeName: 'Coop SAP',
-        cooperativeMembershipProof: 'https://files.test/proof.pdf',
-      }),
-    ).toContain('declarationType');
+      validate({ declarationType: 'type_b_cooperative', acceptsCesu: true }),
+    ).toEqual([]);
   });
 
   it('rejects an unknown declaration type', () => {

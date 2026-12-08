@@ -715,6 +715,28 @@ describe('ChefApplicationsService', () => {
         p.company.sap.path = 'type-b';
       }));
 
+    it('accepts a cooperative member on the type-b route and asks for its certificate', async () => {
+      const result = await submit((p) => {
+        p.company.sap = {
+          path: 'type-b',
+          declarationNumber: null,
+          cooperativeName: ' Unico ',
+        };
+      });
+      expect(result.documents.map((d) => d.type)).toContain('sap-cooperative');
+      expect(result.documents.map((d) => d.type)).not.toContain('sap-declaration');
+    });
+
+    it('refuses the type-b route without the cooperative name', () =>
+      expectRejected((p) => {
+        p.company.sap = { path: 'type-b', declarationNumber: null };
+      }));
+
+    it('refuses a cooperative name on the type-a route', () =>
+      expectRejected((p) => {
+        p.company.sap.cooperativeName = 'Unico';
+      }));
+
     it.each([
       [
         'privacyPolicy',
