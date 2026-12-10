@@ -6,6 +6,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 
+import { CommunesCatalogService } from './communes-catalog.service';
 import { GeoService } from './geo.service';
 
 describe('GeoService', () => {
@@ -15,8 +16,27 @@ describe('GeoService', () => {
     codeDepartement: '93',
     codeRegion: '11',
   };
+  const nice = { nom: 'Nice', code: '06088', codeDepartement: '06', codeRegion: '93' };
+  const catalog = CommunesCatalogService.withRows([
+    {
+      name: 'Montreuil',
+      insee: '93048',
+      department: '93',
+      region: '11',
+      postcodes: ['93100'],
+      population: 111_000,
+    },
+    {
+      name: 'Nice',
+      insee: '06088',
+      department: '06',
+      region: '93',
+      postcodes: ['06000', '06100'],
+      population: 342_000,
+    },
+  ]);
   let fetchMock: jest.SpyInstance;
-  const geo = new GeoService();
+  const geo = new GeoService(catalog);
 
   beforeEach(() => {
     fetchMock = jest.spyOn(global, 'fetch');
@@ -26,22 +46,24 @@ describe('GeoService', () => {
   const answer = (status: number, body: unknown) =>
     fetchMock.mockResolvedValue(new Response(JSON.stringify(body), { status }));
 
-  it('asks geo.api.gouv.fr for the communes a postcode serves', async () => {
-    answer(200, [montreuil]);
+  describe('towns come from the in-memory copy, never live (10/12)', () => {
+    it('answers the communes a postcode serves without calling geo.api.gouv.fr', async () => {
+      await expect(geo.communesByPostcode('93100')).resolves.toEqual([montreuil]);
+      await expect(geo.communesByPostcode('00000')).resolves.toEqual([]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
 
-    await expect(geo.communesByPostcode('93100')).resolves.toEqual([montreuil]);
-    expect(String(fetchMock.mock.calls[0][0])).toBe(
-      'https://geo.api.gouv.fr/communes?codePostal=93100&fields=nom,code,codeDepartement,codeRegion',
-    );
-  });
+    it('answers every commune of a region without calling geo.api.gouv.fr', async () => {
+      await expect(geo.communesByRegion('11')).resolves.toEqual([montreuil]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
 
-  it('asks for every commune of a region', async () => {
-    answer(200, [montreuil]);
-
-    await geo.communesByRegion('11');
-    expect(String(fetchMock.mock.calls[0][0])).toBe(
-      'https://geo.api.gouv.fr/communes?codeRegion=11&fields=nom,code,codeDepartement,codeRegion',
-    );
+    it('still answers while geo.api.gouv.fr is down', async () => {
+      fetchMock.mockRejectedValue(new TypeError('fetch failed'));
+      await expect(
+        geo.assertCommune('93100', 'Montreuil', 'addressCity'),
+      ).resolves.toEqual(montreuil);
+    });
   });
 
   describe('Monaco — 98000 is Monaco, not France, and the official base has none', () => {
@@ -53,18 +75,15 @@ describe('GeoService', () => {
       country: 'MC',
     };
 
-    it('answers 98000 without asking geo.api.gouv.fr', async () => {
+    it('answers 98000', async () => {
       await expect(geo.communesByPostcode('98000')).resolves.toEqual([monaco]);
       await expect(geo.assertCommune('98000', 'monaco', 'addressCity')).resolves.toEqual(
         monaco,
       );
-      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('adds Monaco to Provence-Alpes-Côte d’Azur, and to no other region', async () => {
-      answer(200, [montreuil]);
-      await expect(geo.communesByRegion('93')).resolves.toEqual([montreuil, monaco]);
-      answer(200, [montreuil]);
+      await expect(geo.communesByRegion('93')).resolves.toEqual([monaco, nice]);
       await expect(geo.communesByRegion('11')).resolves.toEqual([montreuil]);
     });
 
@@ -78,8 +97,6 @@ describe('GeoService', () => {
 
   describe('assertCommune — one check for every address the API stores', () => {
     it('refuses a town the postcode does not serve, naming those it does', async () => {
-      answer(200, [montreuil]);
-
       const error = await geo
         .assertCommune('93100', 'Marseille', 'addressCity')
         .catch((e: unknown) => e);
@@ -92,11 +109,9 @@ describe('GeoService', () => {
     });
 
     it('accepts the commune however it is typed, and returns it', async () => {
-      answer(200, [montreuil]);
       await expect(
         geo.assertCommune(' 93100 ', 'montreuil', 'addressCity'),
       ).resolves.toEqual(montreuil);
-      expect(String(fetchMock.mock.calls[0][0])).toContain('codePostal=93100&');
     });
 
     it.each([
@@ -109,90 +124,84 @@ describe('GeoService', () => {
         await expect(
           geo.assertCommune(postcode, city, 'addressCity'),
         ).resolves.toBeUndefined();
-        expect(fetchMock).not.toHaveBeenCalled();
       },
     );
   });
 
-  describe('a failure of geo.api.gouv.fr is reported as one', () => {
+  describe('a failure of the street geocoder is reported as one', () => {
     let logged: jest.SpyInstance;
     beforeEach(() => {
       logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     });
     afterEach(() => logged.mockRestore());
 
-    const failure = (lookup: () => Promise<unknown>): Promise<HttpException> =>
-      lookup().then(
+    const street = () => geo.checkStreet('12 rue de la Paix', '75002', 'addressLine');
+    const failure = (): Promise<HttpException> =>
+      street().then(
         () => {
           throw new Error('expected the lookup to fail');
         },
         (e: unknown) => e as HttpException,
       );
-
-    it.each([
-      [
-        'answers an error',
-        () => answer(500, { message: 'Internal' }),
-        { reason: 'http-error', upstreamStatus: 500 },
-      ],
-      [
-        'cannot be reached',
-        () =>
-          fetchMock.mockRejectedValue(
-            new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } }),
-          ),
-        { reason: 'unreachable' },
-      ],
-      [
-        'sends something that is not a list of communes',
-        () => answer(200, { message: 'maintenance' }),
-        { reason: 'invalid-response', upstreamStatus: 200 },
-      ],
-    ])('502 when the API %s, naming it and why', async (_label, arrange, why) => {
-      arrange();
-
-      const error = await failure(() => geo.communesByPostcode('93100'));
-      expect(error).toBeInstanceOf(BadGatewayException);
-      expect(error.getResponse()).toMatchObject({
-        code: 'GEO_UNAVAILABLE',
-        upstream: 'geo.api.gouv.fr',
-        ...why,
+    const timeout = () =>
+      Object.assign(new Error('The operation was aborted due to timeout'), {
+        name: 'TimeoutError',
       });
-    });
+    const found = () =>
+      new Response(JSON.stringify({ features: [{ properties: { score: 0.9 } }] }), {
+        status: 200,
+      });
 
-    it('504 when the API does not answer in time', async () => {
-      fetchMock.mockRejectedValue(
-        Object.assign(new Error('The operation was aborted due to timeout'), {
-          name: 'TimeoutError',
-        }),
-      );
+    it('504 after two calls that do not answer in time', async () => {
+      fetchMock.mockRejectedValue(timeout());
 
-      const error = await failure(() => geo.communesByRegion('84'));
+      const error = await failure();
       expect(error).toBeInstanceOf(GatewayTimeoutException);
       expect(error.getResponse()).toMatchObject({
         code: 'GEO_UNAVAILABLE',
-        upstream: 'geo.api.gouv.fr',
+        upstream: 'data.geopf.fr',
         reason: 'timeout',
       });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
-    it('logs the upstream, the lookup, the cause and the time taken — never the postcode', async () => {
+    it('tries once more when the first call times out, and uses the second answer', async () => {
+      fetchMock.mockRejectedValueOnce(timeout()).mockResolvedValueOnce(found());
+      await expect(street()).resolves.toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('tries once more on an overloaded answer (503), never on a plain error (500)', async () => {
+      fetchMock
+        .mockResolvedValueOnce(new Response('', { status: 503 }))
+        .mockResolvedValueOnce(found());
+      await expect(street()).resolves.toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      fetchMock.mockClear();
+      answer(500, { message: 'Internal' });
+      const error = await failure();
+      expect(error).toBeInstanceOf(BadGatewayException);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('logs the upstream, the lookup, the cause and the time taken — never the address', async () => {
       fetchMock.mockRejectedValue(
         new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }),
       );
 
-      await failure(() => geo.communesByPostcode('93100'));
+      await failure();
       expect(logged).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'geo.lookup_failed',
-          upstream: 'geo.api.gouv.fr',
-          lookup: 'postcode',
+          upstream: 'data.geopf.fr',
+          lookup: 'street',
           reason: 'unreachable',
           detail: 'fetch failed (ECONNRESET)',
           durationMs: expect.any(Number),
         }),
       );
-      expect(JSON.stringify(logged.mock.calls)).not.toContain('93100');
+      expect(JSON.stringify(logged.mock.calls)).not.toMatch(/Paix|75002/);
     });
   });
 

@@ -453,3 +453,19 @@ export function zoneCitiesProblem(
 export function buildApplicationReference(year: number, sequence: number): string {
   return `APP-${year}-${String(sequence).padStart(4, '0')}`;
 }
+
+/**
+ * The sequence after the highest one used this year. Not a count: a candidature
+ * removed by hand leaves a gap, and count + 1 then lands on a reference that
+ * still exists (prod, 10/12: every submission refused with a 500).
+ */
+export function nextApplicationSequence(references: string[], year: number): number {
+  const prefix = `APP-${year}-`;
+  let highest = 0;
+  for (const reference of references) {
+    if (!reference.startsWith(prefix)) continue;
+    const sequence = Number(reference.slice(prefix.length));
+    if (Number.isInteger(sequence) && sequence > highest) highest = sequence;
+  }
+  return highest + 1;
+}

@@ -2,6 +2,7 @@ import { ConflictException } from '@nestjs/common';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { GeoService } from '../../integrations/geo.service';
+import { CommunesCatalogService } from '../../integrations/communes-catalog.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AvailabilityService } from '../calendar/availability.service';
 import { UsersService } from '../users/users.service';
@@ -60,7 +61,7 @@ function setup() {
   };
   const availability = { assertOpenOn: jest.fn().mockResolvedValue(undefined) };
   // The real address check, over a stubbed geo.api.gouv.fr.
-  const geo = Object.assign(new GeoService(), {
+  const geo = Object.assign(new GeoService(CommunesCatalogService.withRows([])), {
     communesByPostcode: jest.fn(async (code: string) =>
       code === '06000'
         ? [{ nom: 'Nice', code: '06088', codeDepartement: '06', codeRegion: '93' }]

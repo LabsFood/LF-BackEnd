@@ -2,6 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 
 import { MealStatus } from '../../generated/prisma/client';
 import { GeoService } from '../../integrations/geo.service';
+import { CommunesCatalogService } from '../../integrations/communes-catalog.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AvailabilityService } from '../calendar/availability.service';
 import { dishRow, menuRow } from './dishes.test-helpers';
@@ -69,7 +70,7 @@ function vitrine(data: {
     slotsLeftFor: jest.fn(async () => new Map(Object.entries(data.slotsLeft ?? {}))),
   };
   // The real commune check, over a stubbed geo.api.gouv.fr: 06000 serves Nice only.
-  const geo = Object.assign(new GeoService(), {
+  const geo = Object.assign(new GeoService(CommunesCatalogService.withRows([])), {
     communesByPostcode: jest.fn(async (code: string) =>
       code === '06000'
         ? [{ nom: 'Nice', code: '06088', codeDepartement: '06', codeRegion: '93' }]

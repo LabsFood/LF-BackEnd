@@ -14,6 +14,7 @@ import { ChefDocumentsService } from './services/chef-documents.service';
 import { ChefDossierCron } from './services/chef-dossier.cron';
 import { ChefOnboardingMailer } from './services/chef-onboarding.mailer';
 import { KycStorageService } from './services/kyc-storage.service';
+import { SubmissionLimit } from './services/submission-limit';
 
 /** FLOW-01 — candidature, KYC documents, admin validation, living dossier. */
 @Module({
@@ -32,6 +33,7 @@ import { KycStorageService } from './services/kyc-storage.service';
     ChefDossierCron,
     ChefOnboardingMailer,
     KycStorageService,
+    SubmissionLimit,
   ],
   // KycStorageService: the private bucket, also where e-CESU proofs are kept.
   exports: [ChefDocumentsService, KycStorageService],
