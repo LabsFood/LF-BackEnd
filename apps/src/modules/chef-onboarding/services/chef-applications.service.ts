@@ -30,6 +30,7 @@ import {
 import { UpdateChefApplicationDto } from '../dto/update-chef-application.dto';
 import {
   buildApplicationReference,
+  nextApplicationSequence,
   fromWire,
   isDisabledByAdmin,
   interventionZonesProblem,
@@ -161,33 +162,35 @@ export class ChefApplicationsService {
     let created: { userId: string; application: ChefApplication };
     try {
       link = await this.signInLink(clerkUserId);
-      created = await this.prisma.$transaction(async (tx) => {
-        // Upsert: Clerk's `user.created` webhook may land first and create the row
-        // as a client.
-        const user = await tx.user.upsert({
-          where: { clerkUserId },
-          create: {
-            clerkUserId,
-            email,
-            fullName,
-            phone: answers.phone,
-            role: UserRole.chef,
-          },
-          update: { fullName, phone: answers.phone, role: UserRole.chef },
-        });
-        // `isVerified` and `isActive` keep their `false` defaults until approval.
-        const profile = await tx.chefProfile.create({
-          data: { userId: user.id, displayName: fullName, city: answers.addressCity },
-        });
-        const application = await tx.chefApplication.create({
-          data: {
-            ...answers,
-            reference: await this.nextReference(tx),
-            chefProfileId: profile.id,
-          },
-        });
-        return { userId: user.id, application };
-      });
+      created = await retryOnReferenceClash(() =>
+        this.prisma.$transaction(async (tx) => {
+          // Upsert: Clerk's `user.created` webhook may land first and create the row
+          // as a client.
+          const user = await tx.user.upsert({
+            where: { clerkUserId },
+            create: {
+              clerkUserId,
+              email,
+              fullName,
+              phone: answers.phone,
+              role: UserRole.chef,
+            },
+            update: { fullName, phone: answers.phone, role: UserRole.chef },
+          });
+          // `isVerified` and `isActive` keep their `false` defaults until approval.
+          const profile = await tx.chefProfile.create({
+            data: { userId: user.id, displayName: fullName, city: answers.addressCity },
+          });
+          const application = await tx.chefApplication.create({
+            data: {
+              ...answers,
+              reference: await this.nextReference(tx),
+              chefProfileId: profile.id,
+            },
+          });
+          return { userId: user.id, application };
+        }),
+      );
     } catch (error) {
       const compensated = await this.deleteClerkUser(clerkUserId);
       await this.audit.failed(
@@ -746,18 +749,44 @@ export class ChefApplicationsService {
   }
 
   /**
-   * `APP-2026-0042`, sequential within the calendar year.
+   * `APP-2026-0042`: the highest of the calendar year, plus one.
    *
-   * ponytail: count + 1, so two submissions in the same instant compute the same
-   * reference; the unique index fails the second, which is compensated and can be
-   * resubmitted. Switch to a per-year Postgres sequence if submissions ever collide.
+   * Two submissions in the same instant still compute the same reference; the
+   * unique index fails the second, which `createWithReference` runs again.
    */
   private async nextReference(tx: Prisma.TransactionClient): Promise<string> {
     const year = new Date().getUTCFullYear();
-    const countThisYear = await tx.chefApplication.count({
+    const rows = await tx.chefApplication.findMany({
       where: { reference: { startsWith: `APP-${year}-` } },
+      select: { reference: true },
     });
-    return buildApplicationReference(year, countThisYear + 1);
+    return buildApplicationReference(
+      year,
+      nextApplicationSequence(
+        rows.map((r) => r.reference),
+        year,
+      ),
+    );
+  }
+}
+
+/** Prisma's unique violation on the candidature reference (P2002). */
+const isReferenceClash = (error: unknown): boolean =>
+  error instanceof Prisma.PrismaClientKnownRequestError &&
+  error.code === 'P2002' &&
+  `${error.message} ${JSON.stringify(error.meta ?? {})}`.includes('reference');
+
+/**
+ * Runs the submission transaction again when another submission took the same
+ * reference in the same instant: the next run reads the higher one. Three tries.
+ */
+async function retryOnReferenceClash<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt >= 3 || !isReferenceClash(error)) throw error;
+    }
   }
 }
 

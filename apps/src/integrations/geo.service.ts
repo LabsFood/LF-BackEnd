@@ -6,16 +6,9 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 
-import {
-  Commune,
-  matchCommune,
-  outsideFranceByPostcode,
-  outsideFranceByRegion,
-} from '../common/commune.rules';
+import { Commune, matchCommune, outsideFranceByPostcode } from '../common/commune.rules';
+import { CatalogCommune, CommunesCatalogService } from './communes-catalog.service';
 
-/** Official commune base (INSEE COG + La Poste postcodes), public, no key. */
-const UPSTREAM = 'geo.api.gouv.fr';
-const GEO_API = `https://${UPSTREAM}`;
 /** Official address base (Géoplateforme geocoder, the BAN's successor), public, no key. */
 const GEOCODER = 'data.geopf.fr';
 const GEOCODER_API = `https://${GEOCODER}/geocodage`;
@@ -27,13 +20,14 @@ const GEOCODER_API = `https://${GEOCODER}/geocodage`;
  */
 const MIN_STREET_SCORE = 0.3;
 const TIMEOUT_MS = 5000;
-const FIELDS = 'fields=nom,code,codeDepartement,codeRegion';
+/** Answers worth a second try: the upstream is overloaded, not refusing. */
+const RETRY_STATUSES = new Set([429, 502, 503, 504]);
 
-/** How geo.api.gouv.fr failed, as the response and the log line say it. */
+/** How the geocoder failed, as the response and the log line say it. */
 type GeoFailure = 'timeout' | 'unreachable' | 'http-error' | 'invalid-response';
 
 const FAILED: Record<GeoFailure, string> = {
-  timeout: `did not answer within ${TIMEOUT_MS / 1000} s`,
+  timeout: `did not answer within ${TIMEOUT_MS / 1000} s, twice`,
   unreachable: 'could not be reached',
   'http-error': 'answered with an error',
   'invalid-response': 'sent an answer that could not be read',
@@ -50,25 +44,45 @@ const detailOf = (error: unknown): string => {
   return typeof code === 'string' ? `${message} (${code})` : message;
 };
 
-const isCommuneList = (body: unknown): body is Commune[] =>
-  Array.isArray(body) &&
-  body.every(
-    (c: Partial<Record<keyof Commune, unknown>> | null) =>
-      typeof c?.nom === 'string' &&
-      typeof c.code === 'string' &&
-      typeof c.codeDepartement === 'string',
-  );
+/**
+ * One more try when the geocoder does not answer, or answers that it is
+ * overloaded: public services' slow moments last seconds. Each try has its own
+ * timeout; an answer that is not an overload is returned as is.
+ */
+async function fetchOnceMore(url: string): Promise<Response> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (!RETRY_STATUSES.has(response.status)) return response;
+  } catch {
+    // Timed out or unreachable: the second try decides.
+  }
+  return fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+}
+
+/** A catalogue row in the shape the commune rules read. */
+const toCommune = (c: CatalogCommune): Commune => ({
+  nom: c.name,
+  code: c.insee,
+  codeDepartement: c.department,
+  codeRegion: c.region,
+  ...(c.country && { country: c.country }),
+});
 
 /**
- * Checks addresses and towns against the official base. A town or street it cannot
- * find is only logged (see `assertCommune`). Fails closed when the API itself
- * fails: the request is refused rather than stored unchecked — 504 if it was too
- * slow, 502 otherwise, `GEO_UNAVAILABLE` with `upstream` and `reason` either way, so
- * a failure of geo.api.gouv.fr never reads as one of ours.
+ * Checks addresses and towns against the official bases.
+ *
+ * Towns and postcodes are read from the in-memory copy of the commune base
+ * (`CommunesCatalogService`: shipped with the release, refreshed every Monday from
+ * geo.api.gouv.fr), never live: a slow geo.api.gouv.fr refused candidatures on
+ * 10/12. Only the street (`checkStreet`) asks the Géoplateforme geocoder live; it
+ * fails closed — 504 if too slow, 502 otherwise, `GEO_UNAVAILABLE` with `upstream`
+ * and `reason` — so a failure of the geocoder never reads as one of ours.
  */
 @Injectable()
 export class GeoService {
   private readonly logger = new Logger(GeoService.name);
+
+  constructor(private readonly catalog: CommunesCatalogService) {}
 
   /**
    * Refuses a town the postcode does not serve (`ADDRESS_CITY_MISMATCH`, naming
@@ -124,9 +138,7 @@ export class GeoService {
     const query = new URLSearchParams({ q: line, postcode, limit: '1' });
     let response: Response;
     try {
-      response = await fetch(`${GEOCODER_API}/search?${query}`, {
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
+      response = await fetchOnceMore(`${GEOCODER_API}/search?${query}`);
     } catch (error) {
       throw this.failure(
         'street',
@@ -163,62 +175,21 @@ export class GeoService {
   }
 
   /**
-   * The communes a postcode serves; none for a postcode that does not exist. 98000
-   * is Monaco, which the official base does not hold: answered without it.
+   * The communes a postcode serves; none for a postcode that does not exist. From
+   * the in-memory copy, Monaco (98000) included.
    */
   communesByPostcode(postcode: string): Promise<Commune[]> {
     const outside = outsideFranceByPostcode(postcode);
     if (outside.length > 0) return Promise.resolve(outside);
-    return this.get('postcode', `codePostal=${encodeURIComponent(postcode)}`);
+    return Promise.resolve(this.catalog.byPostcode(postcode).map(toCommune));
   }
 
   /**
-   * Every commune of a region: about 250 KB for the largest, one call per region.
-   * Monaco comes with Provence-Alpes-Côte d'Azur.
+   * Every commune of a region, from the in-memory copy. Monaco comes with
+   * Provence-Alpes-Côte d'Azur.
    */
-  async communesByRegion(regionCode: string): Promise<Commune[]> {
-    const communes = await this.get(
-      'region',
-      `codeRegion=${encodeURIComponent(regionCode)}`,
-    );
-    return [...communes, ...outsideFranceByRegion(regionCode)];
-  }
-
-  private async get(lookup: 'postcode' | 'region', filter: string): Promise<Commune[]> {
-    const started = Date.now();
-    let response: Response;
-    try {
-      response = await fetch(`${GEO_API}/communes?${filter}&${FIELDS}`, {
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-    } catch (error) {
-      throw this.failure(lookup, isTimeout(error) ? 'timeout' : 'unreachable', started, {
-        detail: detailOf(error),
-      });
-    }
-    const upstreamStatus = response.status;
-    if (!response.ok) {
-      throw this.failure(lookup, 'http-error', started, { upstreamStatus });
-    }
-
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch (error) {
-      throw this.failure(
-        lookup,
-        isTimeout(error) ? 'timeout' : 'invalid-response',
-        started,
-        {
-          upstreamStatus,
-          detail: detailOf(error),
-        },
-      );
-    }
-    if (!isCommuneList(body)) {
-      throw this.failure(lookup, 'invalid-response', started, { upstreamStatus });
-    }
-    return body;
+  communesByRegion(regionCode: string): Promise<Commune[]> {
+    return Promise.resolve(this.catalog.byRegion(regionCode).map(toCommune));
   }
 
   /**
@@ -226,13 +197,13 @@ export class GeoService {
    * never its value: a postcode belongs to someone's address.
    */
   private failure(
-    lookup: 'postcode' | 'region' | 'street',
+    lookup: 'street',
     reason: GeoFailure,
     started: number,
     extra: { upstreamStatus?: number; detail?: string },
   ) {
-    const upstream = lookup === 'street' ? GEOCODER : UPSTREAM;
-    const base = lookup === 'street' ? 'address base' : 'commune base';
+    const upstream = GEOCODER;
+    const base = 'address base';
     this.logger.error({
       event: 'geo.lookup_failed',
       upstream,

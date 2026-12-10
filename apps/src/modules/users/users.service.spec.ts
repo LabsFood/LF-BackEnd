@@ -13,6 +13,7 @@ import {
 import { AuditService } from '../../common/audit/audit.service';
 import { ClerkService } from '../../integrations/clerk.service';
 import { GeoService } from '../../integrations/geo.service';
+import { CommunesCatalogService } from '../../integrations/communes-catalog.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from './users.service';
 
@@ -88,7 +89,7 @@ describe('UsersService', () => {
     config = { get: jest.fn((_key: string, fallback?: unknown) => fallback) };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     // The real address check, over a stubbed geo.api.gouv.fr.
-    geo = Object.assign(new GeoService(), {
+    geo = Object.assign(new GeoService(CommunesCatalogService.withRows([])), {
       communesByPostcode: jest.fn(
         async (code: string) =>
           ({
