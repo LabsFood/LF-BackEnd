@@ -1,3 +1,15 @@
+## [2.12.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.11.0...v2.12.0) (2026-12-10)
+
+### Features
+
+* **cache:** no-store by default, public reads cached 60 s in Redis ([#155](https://github.com/LabsFood/LF-BackEnd/issues/155)) ([882dad1](https://github.com/LabsFood/LF-BackEnd/commit/882dad1e66d8772816978627b85bd5ac9ed5e96b))
+* **payments:** détail HT/TVA avant paiement, versements datés et virements vers la banque ([#156](https://github.com/LabsFood/LF-BackEnd/issues/156)) ([0cf47ed](https://github.com/LabsFood/LF-BackEnd/commit/0cf47edb37472f6167dae1768d8b105ce381bdcc))
+
+### Bug Fixes
+
+* **candidature:** numéro unique, communes lues dans la copie locale, limite sur les envois réussis ([cad6ffb](https://github.com/LabsFood/LF-BackEnd/commit/cad6ffbae1478cbe84bb83485b188462980e904d))
+* **comptes:** supprimer un compte l'archive jusqu'à la fin de la conservation légale ([2ce67e2](https://github.com/LabsFood/LF-BackEnd/commit/2ce67e26df976c618db11a7cdb3328bb704f3513))
+
 ## [2.11.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.10.0...v2.11.0) (2026-12-08)
 
 ### Features
