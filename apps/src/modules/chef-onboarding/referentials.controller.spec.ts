@@ -113,6 +113,8 @@ describe('ReferentialsController: lists a dropdown shows', () => {
         department: '06',
         region: '93',
         country: 'FR',
+        postcode: '06250',
+        departmentName: 'Alpes-Maritimes',
       });
     });
 
@@ -123,6 +125,8 @@ describe('ReferentialsController: lists a dropdown shows', () => {
         department: 'MC',
         region: '93',
         country: 'MC',
+        postcode: '98000',
+        departmentName: null,
       };
       expect(controller.findCommunes('monaco').communes).toContainEqual(monaco);
       expect(controller.findCommunes(undefined, '98000').communes).toEqual([monaco]);
@@ -142,6 +146,21 @@ describe('ReferentialsController: lists a dropdown shows', () => {
 
     it('searches metropolitan France only', () => {
       expect(controller.findCommunes('saint-denis').communes).toEqual([]);
+    });
+
+    it('searches overseas France too with scope=france, for a birthplace', () => {
+      const [found] = controller.findCommunes(
+        'saint-denis',
+        undefined,
+        'france',
+      ).communes;
+      expect(found).toMatchObject({
+        name: 'Saint-Denis',
+        insee: '97411',
+        department: '974',
+        postcode: '97400',
+        departmentName: 'La Réunion',
+      });
     });
 
     it('lists the communes of a postcode, overseas included', () => {
