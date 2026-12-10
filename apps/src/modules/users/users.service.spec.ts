@@ -126,6 +126,54 @@ describe('UsersService', () => {
     );
   });
 
+  describe('currentUser', () => {
+    it('reads the Clerk account once, for the profile and hasPassword', async () => {
+      clerk.configured = true;
+      const getUser = jest.fn().mockResolvedValue({
+        id: 'user_admin',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        emailAddresses: [{ id: 'em_1', emailAddress: 'ada@example.com' }],
+        primaryEmailAddressId: 'em_1',
+        passwordEnabled: false,
+      });
+      clerk.getClient.mockReturnValue({ users: { getUser } });
+      prisma.user.findUnique.mockResolvedValue({
+        id: 'uuid-1',
+        clerkUserId: 'user_admin',
+        email: 'ada@example.com',
+        fullName: 'Ada Lovelace',
+        role: UserRole.admin,
+      });
+
+      const me = await service.currentUser('user_admin');
+
+      expect(getUser).toHaveBeenCalledTimes(1);
+      expect(me).toMatchObject({
+        role: UserRole.admin,
+        hasPassword: false,
+        chefProfile: null,
+      });
+    });
+
+    it('says hasPassword true when Clerk cannot be read', async () => {
+      clerk.configured = true;
+      clerk.getClient.mockReturnValue({
+        users: { getUser: jest.fn().mockRejectedValue(new Error('down')) },
+      });
+      prisma.user.findUnique.mockResolvedValue({
+        id: 'uuid-1',
+        clerkUserId: 'user_admin',
+        email: 'ada@example.com',
+        role: UserRole.admin,
+      });
+
+      await expect(service.currentUser('user_admin')).resolves.toMatchObject({
+        hasPassword: true,
+      });
+    });
+  });
+
   describe('ensurePersistedFromClerk', () => {
     it('fetches Clerk profile via BAPI and upserts when Clerk is configured', async () => {
       clerk.configured = true;
