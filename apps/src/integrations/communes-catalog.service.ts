@@ -121,6 +121,25 @@ function loadPackaged(): CatalogCommune[] {
   return fromPackage(JSON.parse(readFileSync(path, 'utf8')) as PackagedCommune[]);
 }
 
+let departmentNames: Map<string, string> | null = null;
+
+/**
+ * « Seine-et-Marne » for `77`, from the same shipped base; `null` for a code it
+ * does not hold (Monaco). Two communes of one name are told apart by it.
+ */
+export function departmentName(code: string): string | null {
+  if (!departmentNames) {
+    const path =
+      require.resolve('@etalab/decoupage-administratif/data/departements.json');
+    const rows = JSON.parse(readFileSync(path, 'utf8')) as {
+      code: string;
+      nom: string;
+    }[];
+    departmentNames = new Map(rows.map((d) => [d.code, d.nom]));
+  }
+  return departmentNames.get(code) ?? null;
+}
+
 @Injectable()
 export class CommunesCatalogService {
   private readonly logger = new Logger(CommunesCatalogService.name);
