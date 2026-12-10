@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../../common/audit/audit.service';
 import { Prisma } from '../../generated/prisma/client';
 import { GeoService } from '../../integrations/geo.service';
+import { CommunesCatalogService } from '../../integrations/communes-catalog.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AvailabilityService } from '../calendar/availability.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -118,7 +119,7 @@ describe('BookingsService', () => {
   let alerts: { alert: jest.Mock };
   let mailer: { holdReminder: jest.Mock };
   /** The real address check, over a stubbed geo.api.gouv.fr. */
-  const geo = Object.assign(new GeoService(), {
+  const geo = Object.assign(new GeoService(CommunesCatalogService.withRows([])), {
     communesByPostcode: jest.fn(async (code: string) =>
       code === '93100'
         ? [{ nom: 'Montreuil', code: '93048', codeDepartement: '93' }]

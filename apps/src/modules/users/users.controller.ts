@@ -690,7 +690,8 @@ export class UsersController {
     summary: 'Get one client',
     description:
       'The client profile with its account. `{id}` is the client profile id, as listed ' +
-      'by `GET /admin/clients`, not the account id.',
+      'by `GET /admin/clients`, or the account id a booking gives (`client.id`). Opening an archived (deleted) ' +
+      'account is audited.',
   })
   @ApiParam({
     name: 'id',
@@ -702,8 +703,8 @@ export class UsersController {
     description: '`CLIENT_NOT_FOUND`: no client profile with this id.',
   })
   @ApiAdminAuthResponses()
-  getClient(@Param('id', ParseUUIDPipe) id: string) {
-    return this.users.getClientById(id);
+  getClient(@Param('id', ParseUUIDPipe) id: string, @CurrentClerkUser() user: ClerkUser) {
+    return this.users.getClientById(id, user.userId);
   }
 
   @Patch('admin/clients/:id')
@@ -728,6 +729,9 @@ export class UsersController {
   })
   @ApiNotFoundResponse({
     description: '`CLIENT_NOT_FOUND`: no client profile with this id.',
+  })
+  @ApiConflictResponse({
+    description: '`ACCOUNT_ARCHIVED`: the account was deleted; its archive is read-only.',
   })
   @ApiAdminAuthResponses()
   updateClient(

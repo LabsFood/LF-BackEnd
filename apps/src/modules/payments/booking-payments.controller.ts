@@ -110,6 +110,9 @@ export class BookingPaymentsController {
         paidCents: 0,
         remainingCents: 18000,
         taxCreditCents: 9000,
+        htCents: 16364,
+        vatCents: 1636,
+        vatRateBps: 1000,
         currency: 'eur',
       },
       methods: [

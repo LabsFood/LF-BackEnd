@@ -13,6 +13,7 @@ import {
 import { AuditService } from '../../common/audit/audit.service';
 import { ClerkService } from '../../integrations/clerk.service';
 import { GeoService } from '../../integrations/geo.service';
+import { CommunesCatalogService } from '../../integrations/communes-catalog.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from './users.service';
 
@@ -28,12 +29,20 @@ describe('UsersService', () => {
     };
     clientProfile: {
       findUnique: jest.Mock;
+      findFirst: jest.Mock;
       upsert: jest.Mock;
       update: jest.Mock;
       findMany: jest.Mock;
       count: jest.Mock;
       deleteMany: jest.Mock;
+      updateMany: jest.Mock;
     };
+    booking: { findFirst: jest.Mock };
+    conversation: { deleteMany: jest.Mock };
+    conversationParticipant: { deleteMany: jest.Mock };
+    review: { deleteMany: jest.Mock };
+    urssafClientDossier: { deleteMany: jest.Mock };
+    notification: { deleteMany: jest.Mock };
     chefProfile: {
       findUnique: jest.Mock;
       upsert: jest.Mock;
@@ -65,12 +74,20 @@ describe('UsersService', () => {
       },
       clientProfile: {
         findUnique: jest.fn(),
+        findFirst: jest.fn(),
         upsert: jest.fn(),
         update: jest.fn(),
         findMany: jest.fn(),
         count: jest.fn(),
         deleteMany: jest.fn(),
+        updateMany: jest.fn(),
       },
+      booking: { findFirst: jest.fn().mockResolvedValue(null) },
+      conversation: { deleteMany: jest.fn() },
+      conversationParticipant: { deleteMany: jest.fn() },
+      review: { deleteMany: jest.fn() },
+      urssafClientDossier: { deleteMany: jest.fn() },
+      notification: { deleteMany: jest.fn() },
       chefProfile: {
         findUnique: jest.fn(),
         upsert: jest.fn(),
@@ -88,7 +105,7 @@ describe('UsersService', () => {
     config = { get: jest.fn((_key: string, fallback?: unknown) => fallback) };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     // The real address check, over a stubbed geo.api.gouv.fr.
-    geo = Object.assign(new GeoService(), {
+    geo = Object.assign(new GeoService(CommunesCatalogService.withRows([])), {
       communesByPostcode: jest.fn(
         async (code: string) =>
           ({
@@ -1140,7 +1157,7 @@ describe('UsersService', () => {
 
   describe('admin client by id', () => {
     it('answers 404 CLIENT_NOT_FOUND for an unknown id, not an empty 200', async () => {
-      prisma.clientProfile.findUnique.mockResolvedValue(null);
+      prisma.clientProfile.findFirst.mockResolvedValue(null);
 
       await expect(service.getClientById('nope')).rejects.toMatchObject({
         response: { code: 'CLIENT_NOT_FOUND' },
@@ -1149,11 +1166,12 @@ describe('UsersService', () => {
 
     it('gives one client the same activity as the list', async () => {
       const startsAt = new Date('2026-08-03T09:00:00.000Z');
-      prisma.clientProfile.findUnique.mockResolvedValue({
+      prisma.clientProfile.findFirst.mockResolvedValue({
         id: 'cp-1',
         user: {
           id: 'u-1',
           email: 'marie@example.com',
+          deletedAt: null,
           _count: { bookingsAsClient: 12 },
           bookingsAsClient: [{ startsAt }],
         },
@@ -1161,9 +1179,49 @@ describe('UsersService', () => {
 
       await expect(service.getClientById('cp-1')).resolves.toEqual({
         id: 'cp-1',
-        user: { id: 'u-1', email: 'marie@example.com' },
+        user: { id: 'u-1', email: 'marie@example.com', deletedAt: null },
         activity: { sessionsCount: 12, lastSessionAt: startsAt },
       });
+      // The profile id, or the account id a booking links to.
+      expect(prisma.clientProfile.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { OR: [{ id: 'cp-1' }, { userId: 'cp-1' }] } }),
+      );
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('journals each opening of an archived account', async () => {
+      prisma.clientProfile.findFirst.mockResolvedValue({
+        id: 'cp-1',
+        user: {
+          id: 'u-1',
+          deletedAt: new Date('2026-12-08T10:00:00.000Z'),
+          _count: { bookingsAsClient: 0 },
+          bookingsAsClient: [],
+        },
+      });
+      prisma.user.findUnique.mockResolvedValue({ id: 'admin-1' });
+
+      await service.getClientById('cp-1', 'admin_clerk');
+
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          actorUserId: 'admin-1',
+          action: 'client.archive_read',
+          subjectId: 'u-1',
+        }),
+      );
+    });
+
+    it('refuses to change an archived account', async () => {
+      prisma.clientProfile.findUnique.mockResolvedValue({ id: 'cp-1', userId: 'u-1' });
+      prisma.user.findUnique.mockImplementation(({ where }) =>
+        Promise.resolve(where.id ? { deletedAt: new Date() } : { id: 'admin-1' }),
+      );
+
+      await expect(
+        service.updateClientById('cp-1', { status: 'vip' }, 'admin_clerk'),
+      ).rejects.toMatchObject({ response: { code: 'ACCOUNT_ARCHIVED' } });
+      expect(prisma.clientProfile.update).not.toHaveBeenCalled();
     });
 
     it('answers 404 CLIENT_NOT_FOUND when updating an unknown id, not a 500', async () => {
@@ -1292,7 +1350,7 @@ describe('UsersService', () => {
       const result = await service.listClients();
 
       expect(prisma.user.findMany).toHaveBeenCalledWith({
-        where: { role: UserRole.client },
+        where: { role: UserRole.client, deletedAt: null },
         include: INCLUDE,
         // `id` is the tiebreaker that keeps paging stable across equal timestamps.
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -1307,7 +1365,7 @@ describe('UsersService', () => {
             activity: { sessionsCount: 4, lastSessionAt: lastSession },
           },
         ],
-        counts: { all: 41, booked: 41, never: 0, dormant: 41 },
+        counts: { all: 41, booked: 41, never: 0, dormant: 41, archived: 41 },
         meta: {
           page: 1,
           limit: 20,
@@ -1364,6 +1422,7 @@ describe('UsersService', () => {
 
       const where = {
         role: UserRole.client,
+        deletedAt: null,
         clientProfile: { status: ClientProfileStatus.vip },
       };
       expect(prisma.user.findMany).toHaveBeenCalledWith(
@@ -1381,7 +1440,9 @@ describe('UsersService', () => {
         OR: [
           { fullName: { contains: 'Dupont', mode: 'insensitive' } },
           { email: { contains: 'Dupont', mode: 'insensitive' } },
+          { archivedEmail: { contains: 'Dupont', mode: 'insensitive' } },
         ],
+        deletedAt: null,
       };
       expect(prisma.user.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ where: base }),
@@ -1396,6 +1457,7 @@ describe('UsersService', () => {
         expect.objectContaining({
           where: {
             role: UserRole.client,
+            deletedAt: null,
             AND: [{ bookingsAsClient: { some: SESSION } }],
           },
         }),
@@ -1406,8 +1468,18 @@ describe('UsersService', () => {
         expect.objectContaining({
           where: {
             role: UserRole.client,
+            deletedAt: null,
             AND: [{ bookingsAsClient: { none: SESSION } }],
           },
+        }),
+      );
+    });
+
+    it('shows archived accounts under their own filter only', async () => {
+      await service.listClients({ activity: 'archived' });
+      expect(prisma.user.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          where: { role: UserRole.client, deletedAt: { not: null } },
         }),
       );
     });
@@ -1425,6 +1497,7 @@ describe('UsersService', () => {
         expect.objectContaining({
           where: {
             role: UserRole.client,
+            deletedAt: null,
             AND: [
               {
                 AND: [
@@ -1445,11 +1518,18 @@ describe('UsersService', () => {
         .mockResolvedValueOnce(17) // the rows matching the filter
         .mockResolvedValueOnce(134) // every client
         .mockResolvedValueOnce(81) // with a session
-        .mockResolvedValueOnce(17); // dormant
+        .mockResolvedValueOnce(17) // dormant
+        .mockResolvedValueOnce(2); // archived
 
       const result = await service.listClients({ activity: 'dormant', page: 2 });
 
-      expect(result.counts).toEqual({ all: 134, booked: 81, never: 53, dormant: 17 });
+      expect(result.counts).toEqual({
+        all: 134,
+        booked: 81,
+        never: 53,
+        dormant: 17,
+        archived: 2,
+      });
       expect(result.meta).toMatchObject({ total: 17 });
     });
 
@@ -1457,8 +1537,8 @@ describe('UsersService', () => {
       await service.listClients();
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-      // Rows, their total, then the three counts the tabs show.
-      expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(5);
+      // Rows, their total, then the four counts the tabs show.
+      expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(6);
     });
 
     it('clamps an oversized limit from a direct (non-HTTP) caller', async () => {
@@ -1776,67 +1856,105 @@ describe('UsersService', () => {
     });
   });
 
-  describe('deleteByClerkId', () => {
-    it('deletes by clerk_user_id', async () => {
-      prisma.user.deleteMany.mockResolvedValue({ count: 1 });
-      await expect(service.deleteByClerkId('user_gone')).resolves.toBe('deleted');
-      expect(prisma.user.deleteMany).toHaveBeenCalledWith({
-        where: { clerkUserId: 'user_gone' },
-      });
-    });
+  describe('archiveByClerkId', () => {
+    const account = {
+      id: 'uuid-1',
+      clerkUserId: 'user_gone',
+      email: 'marie@example.com',
+      deletedAt: null,
+    };
 
-    it('anonymises, in one transaction, a user their bookings still reference', async () => {
-      prisma.user.deleteMany.mockRejectedValue(
-        new Prisma.PrismaClientKnownRequestError('fk', {
-          code: 'P2003',
-          clientVersion: 't',
-        }),
-      );
-      prisma.user.findUnique.mockResolvedValue({
-        id: 'uuid-1',
-        clerkUserId: 'user_gone',
+    it('archives, in one transaction, without deleting anything', async () => {
+      prisma.user.findUnique.mockResolvedValue(account);
+      prisma.booking.findFirst.mockResolvedValue({
+        startsAt: new Date('2026-12-02T09:00:00.000Z'),
       });
       prisma.user.update.mockReturnValue('user-write');
-      prisma.clientProfile.deleteMany.mockReturnValue('client-write');
+      prisma.clientProfile.updateMany.mockReturnValue('client-write');
       prisma.chefProfile.updateMany.mockReturnValue('chef-write');
 
-      await expect(service.deleteByClerkId('user_gone')).resolves.toBe('anonymised');
+      await expect(service.archiveByClerkId('user_gone')).resolves.toBe(true);
 
       expect(prisma.user.update).toHaveBeenCalledWith({
         where: { id: 'uuid-1' },
         data: {
-          email: 'deleted-uuid-1@deleted.invalid',
-          fullName: null,
-          phone: null,
           deletedAt: expect.any(Date),
+          // Ten years after the last booking (contracts and invoices).
+          retentionUntil: new Date('2036-12-02T09:00:00.000Z'),
+          archivedEmail: 'marie@example.com',
+          email: 'archived-uuid-1@deleted.invalid',
         },
       });
-      expect(prisma.clientProfile.deleteMany).toHaveBeenCalledWith({
+      // Health data and home access notes go at once; the profile row stays.
+      expect(prisma.clientProfile.updateMany).toHaveBeenCalledWith({
         where: { userId: 'uuid-1' },
+        data: expect.objectContaining({ allergies: [], kitchenNotes: null }),
       });
       expect(prisma.chefProfile.updateMany).toHaveBeenCalledWith({
         where: { userId: 'uuid-1' },
-        data: {
-          displayName: 'Compte supprimé',
-          bio: null,
-          city: null,
-          isActive: false,
-          isVerified: false,
-        },
+        data: { isActive: false, isVerified: false },
       });
       expect(prisma.$transaction).toHaveBeenCalledWith([
         'user-write',
         'client-write',
         'chef-write',
       ]);
+      expect(prisma.user.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.clientProfile.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('lets any other failure through, writing nothing', async () => {
-      const outage = new Error('connection lost');
-      prisma.user.deleteMany.mockRejectedValue(outage);
+    it('leaves an account already archived as it is', async () => {
+      prisma.user.findUnique.mockResolvedValue({ ...account, deletedAt: new Date() });
 
-      await expect(service.deleteByClerkId('user_gone')).rejects.toBe(outage);
+      await expect(service.archiveByClerkId('user_gone')).resolves.toBe(false);
       expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('anonymiseArchived', () => {
+    const now = new Date('2036-12-03T04:00:00.000Z');
+    const archived = {
+      id: 'uuid-1',
+      deletedAt: new Date('2026-12-08T10:00:00.000Z'),
+      retentionUntil: new Date('2036-12-02T09:00:00.000Z'),
+      anonymisedAt: null,
+    };
+
+    it('erases identity and messages once the retention period is over', async () => {
+      prisma.user.findUnique.mockResolvedValue(archived);
+
+      await expect(service.anonymiseArchived('uuid-1', now)).resolves.toBe(true);
+
+      expect(prisma.conversation.deleteMany).toHaveBeenCalledWith({
+        where: { OR: [{ clientId: 'uuid-1' }, { supportUserId: 'uuid-1' }] },
+      });
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'uuid-1' },
+        data: {
+          fullName: null,
+          phone: null,
+          avatarUrl: null,
+          archivedEmail: null,
+          email: 'archived-uuid-1@deleted.invalid',
+          anonymisedAt: now,
+        },
+      });
+    });
+
+    it('waits until the retention period is over', async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        ...archived,
+        retentionUntil: new Date('2037-01-01T00:00:00.000Z'),
+      });
+
+      await expect(service.anonymiseArchived('uuid-1', now)).resolves.toBe(false);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('never touches a live account', async () => {
+      prisma.user.findUnique.mockResolvedValue({ ...archived, deletedAt: null });
+
+      await expect(service.anonymiseArchived('uuid-1', now)).resolves.toBe(false);
     });
   });
 });

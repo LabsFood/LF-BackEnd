@@ -31,7 +31,7 @@ describe('AccountDeletionService', () => {
   };
   let deleteUser: jest.Mock;
   let clerk: { configured: boolean; getClient: jest.Mock };
-  let users: { findByClerkId: jest.Mock; deleteByClerkId: jest.Mock };
+  let users: { findByClerkId: jest.Mock; archiveByClerkId: jest.Mock };
   let audit: { record: jest.Mock; failed: jest.Mock };
   let service: AccountDeletionService;
 
@@ -44,7 +44,7 @@ describe('AccountDeletionService', () => {
     clerk = { configured: true, getClient: jest.fn(() => ({ users: { deleteUser } })) };
     users = {
       findByClerkId: jest.fn().mockResolvedValue(admin),
-      deleteByClerkId: jest.fn().mockResolvedValue('anonymised'),
+      archiveByClerkId: jest.fn().mockResolvedValue(true),
     };
     audit = { record: jest.fn(), failed: jest.fn() };
     service = new AccountDeletionService(
@@ -55,13 +55,13 @@ describe('AccountDeletionService', () => {
     );
   });
 
-  it('deletes Clerk first, then the row, and journals it', async () => {
+  it('deletes Clerk first, then archives the row, and journals it', async () => {
     await expect(service.deleteByAdmin(chef.id, 'user_admin')).resolves.toEqual({
       id: chef.id,
-      outcome: 'anonymised',
+      outcome: 'archived',
     });
     expect(deleteUser).toHaveBeenCalledWith('user_chef');
-    expect(users.deleteByClerkId).toHaveBeenCalledWith('user_chef');
+    expect(users.archiveByClerkId).toHaveBeenCalledWith('user_chef');
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actorType: 'admin',
@@ -72,16 +72,15 @@ describe('AccountDeletionService', () => {
     );
   });
 
-  it('journals a self-deletion without the actor id once the row is gone', async () => {
+  it('journals a self-deletion with its actor: the row stays, archived', async () => {
     users.findByClerkId.mockResolvedValue(chef);
-    users.deleteByClerkId.mockResolvedValue('deleted');
 
     await service.deleteOwn('user_chef');
 
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({
         actorType: 'chef',
-        actorUserId: null,
+        actorUserId: chef.id,
         subjectId: chef.id,
       }),
     );
@@ -118,7 +117,7 @@ describe('AccountDeletionService', () => {
       }),
     );
     expect(deleteUser).not.toHaveBeenCalled();
-    expect(users.deleteByClerkId).not.toHaveBeenCalled();
+    expect(users.archiveByClerkId).not.toHaveBeenCalled();
   });
 
   it('refuses to delete the last admin', async () => {
@@ -133,9 +132,9 @@ describe('AccountDeletionService', () => {
   it('carries on when Clerk already lost the account', async () => {
     deleteUser.mockRejectedValue({ status: 404 });
     await expect(service.deleteByAdmin(chef.id, 'user_admin')).resolves.toMatchObject({
-      outcome: 'anonymised',
+      outcome: 'archived',
     });
-    expect(users.deleteByClerkId).toHaveBeenCalledWith('user_chef');
+    expect(users.archiveByClerkId).toHaveBeenCalledWith('user_chef');
   });
 
   it('changes nothing when Clerk fails', async () => {
@@ -145,7 +144,7 @@ describe('AccountDeletionService', () => {
 
     expect(refusal).toBeInstanceOf(ServiceUnavailableException);
     expect(refusal.getResponse()).toMatchObject({ code: 'CLERK_DELETE_FAILED' });
-    expect(users.deleteByClerkId).not.toHaveBeenCalled();
+    expect(users.archiveByClerkId).not.toHaveBeenCalled();
     expect(audit.failed).toHaveBeenCalled();
   });
 

@@ -7,10 +7,15 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 
-import { ChefApplicationStatus, UserRole } from '../../../generated/prisma/client';
+import {
+  ChefApplicationStatus,
+  Prisma,
+  UserRole,
+} from '../../../generated/prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { ClerkService } from '../../../integrations/clerk.service';
 import { GeoService } from '../../../integrations/geo.service';
+import { CommunesCatalogService } from '../../../integrations/communes-catalog.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
   CreateChefApplicationByAdminDto,
@@ -121,7 +126,7 @@ describe('ChefApplicationsService', () => {
   let service: ChefApplicationsService;
   let prisma: {
     chefApplication: {
-      count: jest.Mock;
+      findMany: jest.Mock;
       create: jest.Mock;
       update: jest.Mock;
       updateMany: jest.Mock;
@@ -151,7 +156,7 @@ describe('ChefApplicationsService', () => {
   beforeEach(() => {
     prisma = {
       chefApplication: {
-        count: jest.fn().mockResolvedValue(41),
+        findMany: jest.fn().mockResolvedValue([{ reference: 'APP-2026-0041' }]),
         create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
           id: 'app-1',
           submittedAt: new Date('2026-09-20T09:12:03.412Z'),
@@ -218,7 +223,7 @@ describe('ChefApplicationsService', () => {
       latestPerType: jest.fn().mockResolvedValue(new Map()),
     };
     // The real checks, over a stubbed base.
-    geo = Object.assign(new GeoService(), {
+    geo = Object.assign(new GeoService(CommunesCatalogService.withRows([])), {
       communesByPostcode: jest.fn(
         async (code: string) => COMMUNES_BY_POSTCODE[code] ?? [],
       ),
@@ -610,6 +615,31 @@ describe('ChefApplicationsService', () => {
         status: 422,
         response: { code: 'VALIDATION_FAILED' },
       });
+    });
+  });
+
+  describe('the reference — APP-year-sequence', () => {
+    it('follows the highest of the year, so a gap left by a removed candidature does not collide', async () => {
+      prisma.chefApplication.findMany.mockResolvedValue([
+        { reference: 'APP-2026-0001' },
+        { reference: 'APP-2026-0007' },
+      ]);
+      const result = await submit();
+      expect(result.reference).toBe('APP-2026-0008');
+    });
+
+    it('runs the transaction again when another submission took the same reference', async () => {
+      const clash = new Prisma.PrismaClientKnownRequestError(
+        'Unique constraint failed on the constraint: `uq_chef_applications_reference`',
+        { code: 'P2002', clientVersion: 'test' },
+      );
+      const run = prisma.$transaction.getMockImplementation()!;
+      prisma.$transaction.mockRejectedValueOnce(clash).mockImplementation(run);
+
+      const result = await submit();
+      expect(result.reference).toBe('APP-2026-0042');
+      expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+      expect(clerkUsers.deleteUser).not.toHaveBeenCalled();
     });
   });
 

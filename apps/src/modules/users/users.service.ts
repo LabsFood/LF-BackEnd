@@ -49,6 +49,10 @@ import { chefTierLabels } from '../platform-settings/chef-tiers';
 import { ensureChefSlugs } from '../dishes/chef-slugs';
 import { homeCityPage, type PageZone } from '../dishes/domain/city-pages.rules';
 import { parisToday } from '../../common/paris-time';
+import {
+  archivedPlaceholderEmail,
+  retentionUntil,
+} from './domain/account-retention.rules';
 import { clientOnboarding } from './domain/client-onboarding.rules';
 import { chefOnboarding } from './domain/chef-onboarding-steps.rules';
 import {
@@ -123,6 +127,7 @@ export type ClientCounts = {
   booked: number;
   never: number;
   dormant: number;
+  archived: number;
 };
 
 /** A booking that counts as a session: paid, not cancelled nor in dispute. */
@@ -290,10 +295,8 @@ export class UsersService {
       return existing;
     }
 
-    // ponytail: only an anonymised account is protected. A hard-deleted one leaves
-    // no row, so a late user.updated re-creates it with the personal data. Upgrade:
-    // anonymise every deleted account instead of deleting it; the row is then the
-    // tombstone.
+    // A deleted account is archived, never removed, so its row (found above) is the
+    // tombstone that keeps a late user.updated from bringing it back.
     return this.prisma.user.create({
       data: {
         clerkUserId: input.clerkUserId,
@@ -427,55 +430,104 @@ export class UsersService {
   }
 
   /**
-   * Clerk deleted the account. The row goes, unless bookings still reference it
-   * (directly, or through the chef profile and its dishes) and the database refuses
-   * to lose that history. The row then stays, emptied of what identifies the person.
+   * The account was deleted (by its owner, an admin, or in Clerk). Deleting only
+   * archives it (MajorD 08/12, privacy policy « Durée de conservation »): the row
+   * and everything attached to it (bookings, conversations, requests, reviews,
+   * URSSAF records, audit trail) stay until `retentionUntil`, read-only, and
+   * `AccountRetentionCron` anonymises it the day after.
    *
-   * The delete is tried on its own first: in Postgres, a failed statement aborts
-   * the transaction it runs in.
+   * Erased now, as the policy says for a closed account: allergies, food
+   * preferences and the home access notes. The address moves to `archivedEmail`
+   * so it is free for a new account. A batch cooker page goes offline.
+   *
+   * Idempotent: an account already archived is left as it is (`false`).
    */
-  async deleteByClerkId(clerkUserId: string): Promise<'deleted' | 'anonymised'> {
-    try {
-      await this.prisma.user.deleteMany({ where: { clerkUserId } });
-      return 'deleted';
-    } catch (error) {
-      if (!isForeignKeyViolation(error)) throw error;
-    }
-
+  async archiveByClerkId(clerkUserId: string): Promise<boolean> {
     const user = await this.findByClerkId(clerkUserId);
-    if (!user) return 'deleted';
-    // ponytail: bookings keep address_line and notes (GDPR art. 17(3)(b), legal
-    // retention): services-à-la-personne billing (the tax certificate, URSSAF avance
-    // immédiate) needs the client's identity and address for years. No invoicing
-    // module yet, so nothing breaks today. When one arrives, copy the client's name
-    // onto the booking rather than read it from users.
+    if (!user || user.deletedAt) return false;
+
+    const deletedAt = new Date();
+    const lastBooking = await this.prisma.booking.findFirst({
+      where: { OR: [{ clientId: user.id }, { chefProfile: { userId: user.id } }] },
+      orderBy: { startsAt: 'desc' },
+      select: { startsAt: true },
+    });
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: user.id },
         data: {
-          email: `deleted-${user.id}@deleted.invalid`,
-          fullName: null,
-          phone: null,
-          deletedAt: new Date(),
+          deletedAt,
+          retentionUntil: retentionUntil(deletedAt, lastBooking?.startsAt ?? null),
+          archivedEmail: user.email.endsWith('.invalid') ? null : user.email,
+          email: archivedPlaceholderEmail(user.id),
         },
       }),
-      this.prisma.clientProfile.deleteMany({ where: { userId: user.id } }),
-      // ponytail: the chef's candidature (name, email, phone, address) and identity
-      // documents are left as they are. FLOW-01 §8 keeps the documents until the end
-      // of the contract plus 5 years, and no end of contract is modelled. Upgrade:
-      // take deleted_at as that end and let the dossier job purge them after it.
-      this.prisma.chefProfile.updateMany({
+      this.prisma.clientProfile.updateMany({
         where: { userId: user.id },
         data: {
-          displayName: 'Compte supprimé',
-          bio: null,
-          city: null,
-          isActive: false,
-          isVerified: false,
+          dietaryPreferences: [],
+          allergies: [],
+          customAllergies: [],
+          allergiesNone: false,
+          allergiesDeclaredAt: null,
+          healthConsentAt: null,
+          healthConsentVersion: null,
+          dislikes: [],
+          favorites: [],
+          spiceLevel: null,
+          kitchenNotes: null,
+        },
+      }),
+      this.prisma.chefProfile.updateMany({
+        where: { userId: user.id },
+        data: { isActive: false, isVerified: false },
+      }),
+    ]);
+    return true;
+  }
+
+  /**
+   * The end of an archive (`retentionUntil` passed): what identifies the person is
+   * erased, and so are their conversations (messages go with them), reviews, URSSAF
+   * dossier, profiles' personal fields and notifications. Bookings, invoices and
+   * the audit trail keep pointing at the emptied row.
+   *
+   * ponytail: bookings keep `address_line` and notes, and invoices the name printed
+   * on them, for the 10 years the law asks; `retentionUntil` already covers them.
+   */
+  async anonymiseArchived(userId: string, now = new Date()): Promise<boolean> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user?.deletedAt || user.anonymisedAt) return false;
+    if (!user.retentionUntil || user.retentionUntil > now) return false;
+
+    const conversations = { OR: [{ clientId: user.id }, { supportUserId: user.id }] };
+    await this.prisma.$transaction([
+      this.prisma.conversation.deleteMany({ where: conversations }),
+      this.prisma.conversationParticipant.deleteMany({ where: { userId: user.id } }),
+      this.prisma.review.deleteMany({ where: { authorId: user.id } }),
+      this.prisma.urssafClientDossier.deleteMany({ where: { userId: user.id } }),
+      this.prisma.notification.deleteMany({ where: { userId: user.id } }),
+      this.prisma.clientProfile.updateMany({
+        where: { userId: user.id },
+        data: { addressStreet: null, addressCity: null, addressPostalCode: null },
+      }),
+      this.prisma.chefProfile.updateMany({
+        where: { userId: user.id },
+        data: { displayName: 'Compte supprimé', bio: null, city: null },
+      }),
+      this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          fullName: null,
+          phone: null,
+          avatarUrl: null,
+          archivedEmail: null,
+          email: archivedPlaceholderEmail(user.id),
+          anonymisedAt: now,
         },
       }),
     ]);
-    return 'anonymised';
+    return true;
   }
 
   /** LF-0221: the client's "getting started" checklist, derived from what is stored. */
@@ -1282,19 +1334,26 @@ export class UsersService {
   ): Promise<Paginated<AdminClientListItem> & { counts: ClientCounts }> {
     const bounds = resolvePageBounds(query);
     const search = query.search?.trim();
-    const base: Prisma.UserWhereInput = {
+    const searched: Prisma.UserWhereInput = {
       role: UserRole.client,
       ...(search
         ? {
             OR: [
               { fullName: { contains: search, mode: 'insensitive' } },
               { email: { contains: search, mode: 'insensitive' } },
+              { archivedEmail: { contains: search, mode: 'insensitive' } },
             ],
           }
         : {}),
     };
+    // Archived accounts only under their own filter (MajorD 08/12).
+    const base: Prisma.UserWhereInput = { ...searched, deletedAt: null };
+    const archived: Prisma.UserWhereInput = { ...searched, deletedAt: { not: null } };
     const cutoff = new Date(Date.now() - DORMANT_AFTER_DAYS * 24 * 60 * 60 * 1000);
-    const activityWhere: Record<ClientActivity, Prisma.UserWhereInput> = {
+    const activityWhere: Record<
+      Exclude<ClientActivity, 'archived'>,
+      Prisma.UserWhereInput
+    > = {
       booked: { bookingsAsClient: { some: IS_SESSION } },
       never: { bookingsAsClient: { none: IS_SESSION } },
       dormant: {
@@ -1305,33 +1364,37 @@ export class UsersService {
       },
     };
     const where: Prisma.UserWhereInput = {
-      ...base,
+      ...(query.activity === 'archived' ? archived : base),
       ...(query.status ? { clientProfile: { status: query.status } } : {}),
-      ...(query.activity ? { AND: [activityWhere[query.activity]] } : {}),
+      ...(query.activity && query.activity !== 'archived'
+        ? { AND: [activityWhere[query.activity]] }
+        : {}),
     };
 
-    const [rows, total, all, booked, dormant] = await this.prisma.$transaction([
-      this.prisma.user.findMany({
-        where,
-        include: {
-          clientProfile: { omit: LIST_OMIT },
-          _count: { select: { bookingsAsClient: { where: IS_SESSION } } },
-          bookingsAsClient: {
-            where: IS_SESSION,
-            orderBy: { startsAt: 'desc' },
-            take: 1,
-            select: { startsAt: true },
+    const [rows, total, all, booked, dormant, archivedCount] =
+      await this.prisma.$transaction([
+        this.prisma.user.findMany({
+          where,
+          include: {
+            clientProfile: { omit: LIST_OMIT },
+            _count: { select: { bookingsAsClient: { where: IS_SESSION } } },
+            bookingsAsClient: {
+              where: IS_SESSION,
+              orderBy: { startsAt: 'desc' },
+              take: 1,
+              select: { startsAt: true },
+            },
           },
-        },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        skip: bounds.skip,
-        take: bounds.take,
-      }),
-      this.prisma.user.count({ where }),
-      this.prisma.user.count({ where: base }),
-      this.prisma.user.count({ where: { AND: [base, activityWhere.booked] } }),
-      this.prisma.user.count({ where: { AND: [base, activityWhere.dormant] } }),
-    ]);
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          skip: bounds.skip,
+          take: bounds.take,
+        }),
+        this.prisma.user.count({ where }),
+        this.prisma.user.count({ where: base }),
+        this.prisma.user.count({ where: { AND: [base, activityWhere.booked] } }),
+        this.prisma.user.count({ where: { AND: [base, activityWhere.dormant] } }),
+        this.prisma.user.count({ where: archived }),
+      ]);
 
     return {
       data: rows.map(({ clientProfile, _count, bookingsAsClient, ...user }) => ({
@@ -1343,7 +1406,7 @@ export class UsersService {
         },
       })),
       meta: buildPaginationMeta(bounds, total),
-      counts: { all, booked, never: all - booked, dormant },
+      counts: { all, booked, never: all - booked, dormant, archived: archivedCount },
     };
   }
 
@@ -1389,10 +1452,14 @@ export class UsersService {
     };
   }
 
-  /** One client, with the same `activity` as in the list. */
-  async getClientById(id: string) {
-    const client = await this.prisma.clientProfile.findUnique({
-      where: { id },
+  /**
+   * One client, with the same `activity` as in the list. Opening an archived
+   * account is audited (`client.archive_read`): the archive is restricted access.
+   */
+  async getClientById(id: string, adminClerkUserId?: string) {
+    // The profile id, or the account id a booking gives (`booking.client.id`).
+    const client = await this.prisma.clientProfile.findFirst({
+      where: { OR: [{ id }, { userId: id }] },
       include: {
         user: {
           include: {
@@ -1408,6 +1475,19 @@ export class UsersService {
       },
     });
     if (!client) throw clientNotFound();
+    if (client.user.deletedAt && adminClerkUserId) {
+      const admin = await this.prisma.user.findUnique({
+        where: { clerkUserId: adminClerkUserId },
+        select: { id: true },
+      });
+      await this.audit.record({
+        actorType: 'admin',
+        actorUserId: admin?.id ?? null,
+        action: 'client.archive_read',
+        subjectType: 'user',
+        subjectId: client.user.id,
+      });
+    }
     const { _count, bookingsAsClient, ...user } = client.user;
     return {
       ...client,
@@ -1417,6 +1497,20 @@ export class UsersService {
         lastSessionAt: bookingsAsClient[0]?.startsAt ?? null,
       },
     };
+  }
+
+  /** An archived account is read-only, for admins too. */
+  private async assertNotArchived(userId: string): Promise<void> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { deletedAt: true },
+    });
+    if (user?.deletedAt) {
+      throw new ConflictException({
+        code: 'ACCOUNT_ARCHIVED',
+        message: 'This account was deleted and is archived: it can no longer be changed.',
+      });
+    }
   }
 
   /**
@@ -1441,6 +1535,7 @@ export class UsersService {
         }),
       ]);
       if (!before) throw clientNotFound();
+      await this.assertNotArchived(before.userId);
 
       const updated = await this.prisma.clientProfile.update({
         where: { id },
@@ -1583,9 +1678,4 @@ export class UsersService {
       return true;
     }
   }
-}
-
-/** Prisma's "a foreign key refused this write" (P2003): here, a RESTRICT from bookings. */
-function isForeignKeyViolation(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003';
 }

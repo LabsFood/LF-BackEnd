@@ -118,6 +118,7 @@ Architecture: [`docs/auth/clerk-supabase-sync.md`](docs/auth/clerk-supabase-sync
 
 > ⚠️ **Env precedence:** `loadRepoEnv()` lets repo-root `.env.local` **override shell-exported variables**. Exporting `SUPABASE_DB_URL` or `CLERK_SECRET_KEY` on a command line does **not** redirect these scripts — they will use `.env` / `.env.local` and can reach hosted Postgres when you believe you are on localhost. Check the `Database :` line the script prints before writing.
 
+- **Deleting an account archives it** (`DELETE /me`, `DELETE /admin/users/:id`, Clerk `user.deleted`; MajorD 08/12): sign-in is gone, the `users` row and everything attached (bookings, conversations, requests, reviews, URSSAF records) stay read-only until `users.retention_until` (5 years after deletion, or 10 after the last booking), then `AccountRetentionCron` (daily, 04:00 UTC) anonymises it. Allergies, preferences and home access notes are erased at once; the address moves to `archived_email`. No FK from `users` cascades any more. Admins see archives under `GET /admin/clients?activity=archived`; opening one is audited, editing it is `409 ACCOUNT_ARCHIVED`.
 - Admin user provisioning (real key only): `POST /admin/users`, `PATCH /admin/users/:id/role` — see integration contract. Returns `503` with `sk_test_placeholder`.
 - First admin: promote via SQL/Prisma Studio (`UPDATE users SET role = 'admin' WHERE email = '…'`); no self-serve promotion endpoint.
 

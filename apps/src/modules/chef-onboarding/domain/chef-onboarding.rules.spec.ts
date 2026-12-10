@@ -8,6 +8,7 @@ import {
   ApplicationAnswers,
   expiryNoticeThreshold,
   buildApplicationReference,
+  nextApplicationSequence,
   canApprove,
   deriveDossierStatus,
   DossierDocument,
@@ -533,5 +534,22 @@ describe('expiryNoticeThreshold (FLOW-01 §7)', () => {
   ])('with %i days left sends the %p notice', (daysLeft, expected) => {
     // Always the tightest threshold crossed, never the widest.
     expect(expiryNoticeThreshold(daysLeft)).toBe(expected);
+  });
+});
+
+describe('nextApplicationSequence', () => {
+  it('starts the year at 1', () => {
+    expect(nextApplicationSequence([], 2026)).toBe(1);
+  });
+
+  it('follows the highest of the year, not the count: a removed candidature leaves a gap', () => {
+    // Count + 1 would give 3, which exists.
+    expect(nextApplicationSequence(['APP-2026-0001', 'APP-2026-0003'], 2026)).toBe(4);
+  });
+
+  it('ignores other years and reads past four digits', () => {
+    expect(
+      nextApplicationSequence(['APP-2025-0900', 'APP-2026-9999', 'APP-2026-10000'], 2026),
+    ).toBe(10001);
   });
 });

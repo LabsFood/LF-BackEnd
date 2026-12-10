@@ -454,13 +454,52 @@ export class ClientActivityDto {
   lastSessionAt!: string | null;
 }
 
+/**
+ * A client account as admins read it: `CurrentUserDto` plus the archive state. A
+ * deleted account is archived, read-only, until `retentionUntil`, then anonymised.
+ */
+export class AdminClientUserDto extends CurrentUserDto {
+  @ApiProperty({
+    nullable: true,
+    format: 'date-time',
+    description: 'When the account was deleted (archived). `null`: a live account.',
+    example: null,
+  })
+  deletedAt!: Date | null;
+
+  @ApiProperty({
+    nullable: true,
+    description:
+      'The address of an archived account. `email` then holds an `@deleted.invalid` ' +
+      'placeholder, never to be shown. `null` once anonymised.',
+    example: null,
+  })
+  archivedEmail!: string | null;
+
+  @ApiProperty({
+    nullable: true,
+    format: 'date-time',
+    description: 'End of the legal retention period of an archived account.',
+    example: null,
+  })
+  retentionUntil!: Date | null;
+
+  @ApiProperty({
+    nullable: true,
+    format: 'date-time',
+    description: 'When the archive was anonymised: name and contact details erased.',
+    example: null,
+  })
+  anonymisedAt!: Date | null;
+}
+
 /** Admin client detail item — profile with nested user. */
 export class AdminClientDto extends ClientProfileDto {
   @ApiProperty({
-    type: CurrentUserDto,
+    type: AdminClientUserDto,
     description: 'The client account, with its photo in `avatarUrl`.',
   })
-  user!: CurrentUserDto;
+  user!: AdminClientUserDto;
 
   @ApiProperty({
     type: () => ClientActivityDto,
@@ -483,12 +522,18 @@ export class ClientCountsDto {
 
   @ApiProperty({ example: 17, description: 'Clients with sessions, none lately.' })
   dormant!: number;
+
+  @ApiProperty({
+    example: 2,
+    description: 'Archived (deleted) accounts, counted in none of the others.',
+  })
+  archived!: number;
 }
 
 /** `GET /admin/clients` row — a client account and its profile, if any. */
 export class AdminClientListItemDto {
-  @ApiProperty({ type: CurrentUserDto, description: 'The client account.' })
-  user!: CurrentUserDto;
+  @ApiProperty({ type: AdminClientUserDto, description: 'The client account.' })
+  user!: AdminClientUserDto;
 
   @ApiProperty({
     type: ClientProfileDto,

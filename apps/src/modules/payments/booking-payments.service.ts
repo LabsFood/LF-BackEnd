@@ -35,7 +35,7 @@ import { UrssafRegistrationService } from './urssaf-registration.service';
 import { invoicesUploaded } from './legacy-invoicing';
 import { assertMethodCombinable } from './payment-mix';
 import { PaymentsService } from './payments.service';
-import { withheldCommission } from './payouts/net-price';
+import { htOf, SERVICE_VAT_RATE_BPS, withheldCommission } from './payouts/net-price';
 import { sasIdentity } from './sas-identity';
 
 const BPS = 10_000;
@@ -267,6 +267,13 @@ export class BookingPaymentsService {
         taxCreditCents: cardOnly
           ? 0
           : coverage.amountTtcCents - afterTaxCredit(coverage.amountTtcCents),
+        // The HT / VAT split of the total, made as the invoice will make it (`htOf`,
+        // rate in force): the screen shows it before payment and never computes it.
+        htCents: htOf(coverage.amountTtcCents, SERVICE_VAT_RATE_BPS),
+        vatCents:
+          Math.max(0, coverage.amountTtcCents) -
+          htOf(coverage.amountTtcCents, SERVICE_VAT_RATE_BPS),
+        vatRateBps: SERVICE_VAT_RATE_BPS,
         currency: booking.currency.toLowerCase(),
       },
       methods,

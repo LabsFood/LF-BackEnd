@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Patch, Post, Req, UseGuards } from '@nestjs/common';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -22,6 +22,7 @@ import { TAGS } from '../../common/swagger/tags';
 import { CreateChefApplicationDto } from './dto/create-chef-application.dto';
 import { UpdateChefApplicationDto } from './dto/update-chef-application.dto';
 import { ChefApplicationsService } from './services/chef-applications.service';
+import { SubmissionLimit } from './services/submission-limit';
 import {
   DOCUMENT_STATUS_HELP,
   DOSSIER_STATUS_HELP,
@@ -49,6 +50,9 @@ const VALIDATION_FAILED = {
 const reqId = (req: { id?: unknown }): string | undefined =>
   typeof req.id === 'string' ? req.id : undefined;
 
+/** Submissions answered per IP per hour, refused ones included (see SubmissionLimit). */
+const SUBMISSION_ATTEMPTS_PER_HOUR = 30;
+
 /**
  * The one unauthenticated candidature route. Kept apart from
  * {@link MyChefApplicationController}, whose class-level `ClerkAuthGuard` must not
@@ -57,10 +61,15 @@ const reqId = (req: { id?: unknown }): string | undefined =>
 @ApiTags(TAGS.candidature)
 @Controller('chef-applications')
 export class ChefApplicationsController {
-  constructor(private readonly applications: ChefApplicationsService) {}
+  constructor(
+    private readonly applications: ChefApplicationsService,
+    private readonly limit: SubmissionLimit,
+  ) {}
 
   @Post()
   @UseGuards(ThrottlerGuard)
+  // Attempts, failed ones included; accepted candidatures are capped by SubmissionLimit.
+  @Throttle({ register: { limit: SUBMISSION_ATTEMPTS_PER_HOUR, ttl: 3_600_000 } })
   @ApiOperation({
     summary: 'Apply to become a batch cooker',
     description:
@@ -80,7 +89,8 @@ export class ChefApplicationsController {
       'answers: a candidate with no company is not asked for `registration`, for ' +
       'example. None is needed to submit.\n\n' +
       'An email that already has an account is refused: its owner should sign in ' +
-      'instead. Limited to 5 candidatures per hour per IP address.',
+      'instead. Limited to 5 accepted candidatures per hour per IP address; a refused ' +
+      `submission does not count, but at most ${SUBMISSION_ATTEMPTS_PER_HOUR} attempts an hour are answered.`,
   })
   @ApiCreatedResponse({
     description: 'The candidature, and the documents to provide.',
@@ -98,14 +108,23 @@ export class ChefApplicationsController {
   })
   @ApiUnprocessableEntityResponse(VALIDATION_FAILED)
   @ApiTooManyRequestsResponse({
-    description: 'More than 5 candidatures in an hour from this IP.',
+    description:
+      '`TOO_MANY_APPLICATIONS`: 5 candidatures already accepted from this IP in the ' +
+      `hour; or more than ${SUBMISSION_ATTEMPTS_PER_HOUR} attempts in the hour.`,
   })
   @ApiServiceUnavailableResponse({
     description: 'The server has no Clerk key, so it cannot create accounts.',
   })
   @ApiGeoResponses()
-  submit(@Body() payload: CreateChefApplicationDto, @Req() req: { id?: unknown }) {
-    return this.applications.submit(payload, reqId(req));
+  async submit(
+    @Body() payload: CreateChefApplicationDto,
+    @Req() req: { id?: unknown; ip?: string },
+  ) {
+    const ip = req.ip ?? 'unknown';
+    this.limit.assertAllowed(ip);
+    const created = await this.applications.submit(payload, reqId(req));
+    this.limit.record(ip);
+    return created;
   }
 }
 

@@ -1,4 +1,12 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Header,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import {
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -10,8 +18,11 @@ import {
 
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
 
+import { PUBLIC_SHORT_CACHE } from '../../common/http/cache-headers';
 import { ApiGeoResponses } from '../../common/swagger/geo-responses';
 import { TAGS } from '../../common/swagger/tags';
+import { CacheService, stableKey } from '../../redis/cache.service';
+import { VITRINE_CACHE_PREFIX } from '../../redis/invalidate-vitrine.interceptor';
 import {
   ChefShowcaseQueryDto,
   CoveringChefsQueryDto,
@@ -19,6 +30,9 @@ import {
 } from './dto/vitrine.dto';
 import { MENU_ID, PUBLIC_DISH_EXAMPLE } from './swagger-examples';
 import { VitrineService } from './vitrine.service';
+
+/** How long a public read stays in Redis. */
+const VITRINE_TTL_SECONDS = 60;
 
 const CHEF_ID = 'c2eebc99-9c0b-4ef8-bb6d-6bb9bd380a33';
 
@@ -112,9 +126,23 @@ const ApiChefIdParam = () =>
 @UseGuards(ThrottlerGuard)
 @Throttle({ register: { limit: 60, ttl: 60_000 } })
 export class PublicVitrineController {
-  constructor(private readonly vitrine: VitrineService) {}
+  constructor(
+    private readonly vitrine: VitrineService,
+    private readonly cache: CacheService,
+  ) {}
+
+  /**
+   * The same answer for every visitor, so cached a minute in Redis (and in the
+   * browser): see docs/caching.md. A write by a batch cooker or an admin drops it
+   * (`InvalidateVitrineInterceptor`); a booking is caught by the TTL, and the
+   * booking itself always checks the slot again in Postgres.
+   */
+  private cached<T>(key: string, load: () => Promise<T>): Promise<T> {
+    return this.cache.wrap(VITRINE_CACHE_PREFIX + key, VITRINE_TTL_SECONDS, load);
+  }
 
   @Get('menus/week')
+  @Header('Cache-Control', PUBLIC_SHORT_CACHE)
   @ApiTags(TAGS.catalog)
   @ApiOperation({
     summary: 'List the week’s cooks and their menus',
@@ -144,7 +172,7 @@ export class PublicVitrineController {
   })
   @ApiOkResponse({ description: 'The week and its cards.', example: WEEK_EXAMPLE })
   getWeek(@Query() query: WeekMenusQueryDto) {
-    return this.vitrine.week(query);
+    return this.cached(`week:${stableKey(query)}`, () => this.vitrine.week(query));
   }
 
   @Get('chefs')
@@ -176,6 +204,7 @@ export class PublicVitrineController {
   }
 
   @Get('chefs/by-slug/:slug')
+  @Header('Cache-Control', PUBLIC_SHORT_CACHE)
   @ApiTags(TAGS.catalog)
   @ApiOperation({
     summary: 'Get a batch cooker’s showcase by its public address',
@@ -201,10 +230,11 @@ export class PublicVitrineController {
     description: 'No approved, online batch cooker has this address.',
   })
   getBySlug(@Param('slug') slug: string) {
-    return this.vitrine.bySlug(slug);
+    return this.cached(`slug:${slug}`, () => this.vitrine.bySlug(slug));
   }
 
   @Get('city-pages')
+  @Header('Cache-Control', PUBLIC_SHORT_CACHE)
   @ApiTags(TAGS.catalog)
   @ApiOperation({
     summary: 'List the city pages',
@@ -231,10 +261,11 @@ export class PublicVitrineController {
     },
   })
   listCityPages() {
-    return this.vitrine.cityPages();
+    return this.cached('city-pages', () => this.vitrine.cityPages());
   }
 
   @Get('chefs/:id')
+  @Header('Cache-Control', PUBLIC_SHORT_CACHE)
   @ApiTags(TAGS.catalog)
   @ApiOperation({
     summary: 'Get a batch cooker’s public page',
@@ -281,7 +312,7 @@ export class PublicVitrineController {
   })
   @ApiNotFoundResponse({ description: 'No approved, online batch cooker with this id.' })
   getChef(@Param('id', ParseUUIDPipe) id: string) {
-    return this.vitrine.chef(id);
+    return this.cached(`chef:${id}`, () => this.vitrine.chef(id));
   }
 
   @Get('chefs/:id/showcase')
