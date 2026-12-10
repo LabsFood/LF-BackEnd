@@ -1573,17 +1573,25 @@ export class UsersService {
     clerkUserId: string,
     jwtHints: ClerkJwtHints,
   ): Promise<UpsertFromClerkInput> {
-    if (this.clerk.configured) {
-      try {
-        const clerkUser = await this.clerk.getClient().users.getUser(clerkUserId);
-        const profile = clerkProfileFromBapiUser(clerkUser);
-        return this.mergeUpsertInput(clerkUserId, profile, jwtHints);
-      } catch {
-        // Fall back to JWT hints when BAPI lookup fails (deleted user, network, etc.).
-      }
-    }
+    const clerkUser = await this.fetchClerkUser(clerkUserId);
+    return this.mergeUpsertInput(
+      clerkUserId,
+      clerkUser ? clerkProfileFromBapiUser(clerkUser) : {},
+      jwtHints,
+    );
+  }
 
-    return this.mergeUpsertInput(clerkUserId, {}, jwtHints);
+  /**
+   * The Clerk account, or `null` when Clerk is unconfigured or the lookup fails
+   * (deleted user, network…): callers fall back to the JWT hints.
+   */
+  private async fetchClerkUser(clerkUserId: string) {
+    if (!this.clerk.configured) return null;
+    try {
+      return await this.clerk.getClient().users.getUser(clerkUserId);
+    } catch {
+      return null;
+    }
   }
 
   private mergeUpsertInput(
@@ -1636,17 +1644,29 @@ export class UsersService {
    * with a single join, and nothing else.
    */
   async currentUser(clerkUserId: string, email?: string) {
-    const persisted = await this.ensurePersistedFromClerk(clerkUserId, { email });
+    // One Clerk read serves both the profile sync and `hasPassword`: there were
+    // two in a row, about half of the 500 ms /me took (console sign-in, 10/12).
+    const clerkUser = await this.fetchClerkUser(clerkUserId);
+    const persisted = await this.upsertFromClerk(
+      this.mergeUpsertInput(
+        clerkUserId,
+        clerkUser ? clerkProfileFromBapiUser(clerkUser) : {},
+        { email },
+      ),
+    );
 
-    const [chefProfile, hasPassword] = await Promise.all([
+    const chefProfile =
       persisted.role === UserRole.chef
-        ? this.prisma.chefProfile.findUnique({
+        ? await this.prisma.chefProfile.findUnique({
             where: { userId: persisted.id },
             select: { id: true, isVerified: true, isActive: true },
           })
-        : Promise.resolve(null),
-      this.hasClerkPassword(persisted.clerkUserId),
-    ]);
+        : null;
+    // Whether the account has a password yet (FLOW-01 §6: a batch cooker who came
+    // through the first-login link has none). `true` when Clerk cannot be read: the
+    // flag only shows a "choose a password" screen, and forcing it on everyone
+    // during a Clerk outage is worse than skipping it.
+    const hasPassword = clerkUser ? Boolean(clerkUser.passwordEnabled) : true;
 
     return {
       id: persisted.id,
@@ -1659,23 +1679,5 @@ export class UsersService {
       hasPassword,
       chefProfile,
     };
-  }
-
-  /**
-   * Whether the Clerk account has a password yet (FLOW-01 §6: a batch cooker who
-   * arrived through the first-login link has not set one).
-   *
-   * Reports `true` when Clerk is unreachable or unconfigured: the flag only decides
-   * whether to show a "choose a password" screen, and wrongly forcing that screen on
-   * every user during a Clerk outage is worse than skipping it.
-   */
-  private async hasClerkPassword(clerkUserId: string): Promise<boolean> {
-    if (!this.clerk.configured) return true;
-    try {
-      const clerkUser = await this.clerk.getClient().users.getUser(clerkUserId);
-      return Boolean(clerkUser.passwordEnabled);
-    } catch {
-      return true;
-    }
   }
 }

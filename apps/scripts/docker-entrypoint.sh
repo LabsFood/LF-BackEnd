@@ -13,7 +13,8 @@ if [ -z "${SUPABASE_DB_MIGRATION_URL:-}" ]; then
 fi
 
 echo "Running Prisma migrations (migrate deploy)..."
-npx prisma migrate deploy
+# Prisma writes its progress on stderr, which Railway shows as errors.
+npx prisma migrate deploy 2>&1
 
 # The Brevo templates of the repo (brevo/templates/): create the missing ones, then
 # report how each compares with Brevo. Never blocks the start: Brevo down, or a
