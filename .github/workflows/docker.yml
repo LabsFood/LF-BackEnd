@@ -81,6 +81,7 @@ jobs:
         with:
           context: .
           file: apps/Dockerfile
+          build-args: GIT_SHA=${{ github.sha }}
           load: true
           tags: ${{ env.TEST_IMAGE }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -178,6 +179,7 @@ jobs:
         with:
           context: .
           file: apps/Dockerfile
+          build-args: GIT_SHA=${{ github.sha }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

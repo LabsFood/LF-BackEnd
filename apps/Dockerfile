@@ -42,8 +42,13 @@ if (fs.existsSync(file)) {
 }
 EOF
 
+# The commit the image is built from, written on every log line as `version` and
+# given to Sentry as the release (docker.yml passes it; empty when built by hand).
+ARG GIT_SHA=
 ENV NODE_ENV=production \
-    NPM_CONFIG_LOGLEVEL=warn
+    NPM_CONFIG_LOGLEVEL=warn \
+    NPM_CONFIG_UPDATE_NOTIFIER=false \
+    APP_VERSION=$GIT_SHA
 
 RUN addgroup -S nodeapp && adduser -S nodeapp -G nodeapp
 
