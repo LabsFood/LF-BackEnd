@@ -601,6 +601,8 @@ and the admin inbox they feed. Module `modules/contact/`. Senders have no accoun
 
 ### Logging and debugging
 
+Who does what between PostHog, Sentry, Railway logs and `audit_log`, the KPIs to follow and how to read each tool: [`docs/suivi-technique.md`](docs/suivi-technique.md).
+
 - `LOG_JSON=true` (default in production) makes both the Nest app logs and the
   Fastify access logs JSON lines, which Railway's log explorer can filter by
   field. `LOG_LEVEL` sets verbosity.
