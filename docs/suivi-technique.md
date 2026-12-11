@@ -1,6 +1,6 @@
 # Suivi technique : PostHog, Sentry et journaux
 
-Mis à jour le 11/12/2026. Version vivante : le doc « Suivi technique » du projet ; cette copie fait foi dans le dépôt.
+Mis à jour le 11/12/2026, copie du doc « Suivi technique » du projet. À tenir à jour ici quand le branchement change.
 
 ## Qui fait quoi
 
