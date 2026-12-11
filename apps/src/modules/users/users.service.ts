@@ -247,10 +247,28 @@ export class UsersService {
 
   /**
    * Get-or-create a `users` row keyed by Clerk subject.
-   * When Clerk BAPI is configured, enriches email, fullName, and phone from Clerk
-   * before persisting (JWT hints used as fallback in stub mode or on BAPI miss).
+   *
+   * Read first: Clerk is asked only when the row does not exist yet. Some sixty
+   * routes go through here, and each used to read the Clerk account (about
+   * 250 ms) before doing anything: a batch cooker's dashboard paid it three or
+   * four times on load (11/12). The row stays fresh without it: `GET /me`
+   * refreshes it from Clerk once per visit, the webhook on every Clerk change.
+   *
+   * On creation, enriches email, fullName and phone from Clerk (JWT hints as
+   * fallback in stub mode or on BAPI miss).
    */
   async ensurePersistedFromClerk(
+    clerkUserId: string,
+    jwtHints: ClerkJwtHints = {},
+  ): Promise<User> {
+    return (
+      (await this.findByClerkId(clerkUserId)) ??
+      this.refreshFromClerk(clerkUserId, jwtHints)
+    );
+  }
+
+  /** Get-or-create the row, always re-reading the Clerk account first. */
+  private async refreshFromClerk(
     clerkUserId: string,
     jwtHints: ClerkJwtHints = {},
   ): Promise<User> {
@@ -324,7 +342,7 @@ export class UsersService {
       throw new NotFoundException(`User ${userId} not found.`);
     }
 
-    const synced = await this.ensurePersistedFromClerk(user.clerkUserId);
+    const synced = await this.refreshFromClerk(user.clerkUserId);
 
     const updated = await this.prisma.user.update({
       where: { id: synced.id },
