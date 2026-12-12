@@ -106,15 +106,44 @@ export class ChefApplicationsAdminController {
     return this.applications.submitByAdmin(body, await this.adminId(user), reqId(req));
   }
 
+  @Get('chef-applications/counts')
+  @ApiOperation({
+    summary: 'Count the candidatures of each filter',
+    description:
+      'One number per choice of the queue filter. `all` is the queue: every ' +
+      'candidature not approved. `pendingDocuments` counts the queue only; ' +
+      '`approvedWithPendingDocuments` counts approved batch cookers who sent a ' +
+      'document since (a renewal), reviewed from their batch cooker page.',
+  })
+  @ApiOkResponse({
+    description: 'The counts.',
+    example: {
+      all: 4,
+      submitted: 2,
+      changesRequested: 1,
+      rejected: 1,
+      pendingDocuments: 1,
+      approvedWithPendingDocuments: 1,
+    },
+  })
+  @ApiAdminAuthResponses()
+  counts() {
+    return this.admin.counts();
+  }
+
   @Get('chef-applications')
   @ApiOperation({
     summary: 'List candidatures to review',
     description:
-      'The review queue, one page at a time. Batch cookers taken offline by an expired ' +
+      'The review queue, one page at a time. An approved candidature leaves the ' +
+      'queue: the person is followed in `GET /admin/chefs`; ask `status=approved` ' +
+      'to list them anyway. Batch cookers taken offline by an expired ' +
       'document come first; `reactivatedPendingReview: true` marks those already back ' +
       'online on a replacement nobody has checked. `isActive` says whether clients can book ' +
-      'the batch cooker right now. Then the longest wait first: ' +
-      '`waitingSinceHours` helps keep the promise of an answer within 48 working hours.\n\n' +
+      'the batch cooker right now. Then the oldest submission first. ' +
+      '`lastSeenAt` is when the person last used their account (Clerk); `null` means ' +
+      'never signed in, and the field is absent when Clerk could not be asked. ' +
+      '`waitingSinceHours` is deprecated: it counts from submission whatever the status.\n\n' +
       'Two different counts: `pendingDocuments` are uploaded documents waiting for your ' +
       'decision; `missingDocuments` are blocking documents the candidate has not uploaded ' +
       'yet, i.e. the dossiers to chase. A dossier with only missing documents has ' +

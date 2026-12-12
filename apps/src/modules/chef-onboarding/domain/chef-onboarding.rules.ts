@@ -192,6 +192,21 @@ const AWAITING_DECISION: ReadonlySet<ChefDocumentStatus> = new Set([
   ChefDocumentStatus.reviewing,
 ]);
 
+/**
+ * How many document types wait for an admin's decision: the latest version of each
+ * type is uploaded and nobody has looked at it yet. Older versions are history.
+ * One definition for the candidature queue and the batch cooker cards.
+ */
+export function countAwaitingDecision(
+  documents: { type: string; status: ChefDocumentStatus; version: number }[],
+): number {
+  const latest = new Map<string, ChefDocumentStatus>();
+  for (const doc of [...documents].sort((a, b) => b.version - a.version)) {
+    if (!latest.has(doc.type)) latest.set(doc.type, doc.status);
+  }
+  return [...latest.values()].filter((s) => AWAITING_DECISION.has(s)).length;
+}
+
 /** `expiring` still counts as valid — the document has not lapsed yet. */
 const COUNTS_AS_VALID: ReadonlySet<ChefDocumentStatus> = new Set([
   ChefDocumentStatus.valid,

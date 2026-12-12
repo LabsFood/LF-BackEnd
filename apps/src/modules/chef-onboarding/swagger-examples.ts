@@ -203,6 +203,7 @@ export const QUEUE_EXAMPLE = {
       pendingDocuments: 2,
       missingDocuments: 1,
       submittedAt: '2026-09-20T09:12:03.412Z',
+      lastSeenAt: '2026-12-12T18:40:00.000Z',
       waitingSinceHours: 26,
     },
   ],

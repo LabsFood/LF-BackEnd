@@ -46,6 +46,7 @@ const row = (overrides: Record<string, unknown> = {}) => ({
     submittedAt: new Date('2026-09-21T08:30:00.000Z'),
     decidedAt: null,
   },
+  documents: [],
   _count: { dishes: 12, menus: 3 },
   tier: 'tier_1',
   ...overrides,

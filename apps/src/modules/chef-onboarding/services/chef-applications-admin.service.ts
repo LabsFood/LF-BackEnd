@@ -1,6 +1,7 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -11,12 +12,14 @@ import {
   Prisma,
 } from '../../../generated/prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
+import { ClerkService } from '../../../integrations/clerk.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
   buildPaginationMeta,
   resolvePageBounds,
 } from '../../../common/dto/pagination.dto';
 import {
+  countAwaitingDecision,
   DOCUMENT_LABEL,
   fromWire,
   requiredDocuments,
@@ -45,14 +48,32 @@ const APPLICATION_DECIDED = {
   message: 'This candidature has already been decided.',
 };
 
+/**
+ * Decided in favour: the person is a batch cooker now, and is followed in the batch
+ * cooker list (`GET /admin/chefs`), not in the review queue (MajorD, 12/12).
+ */
+const IN_QUEUE: Prisma.ChefApplicationWhereInput = {
+  status: { not: ChefApplicationStatus.approved },
+};
+
+const HAS_PENDING_DOCUMENTS: Prisma.ChefApplicationWhereInput = {
+  chefProfile: { documents: { some: { status: { in: AWAITING_DECISION } } } },
+};
+
+/** Clerk's `getUserList` takes at most this many ids in one call. */
+const CLERK_PAGE = 100;
+
 @Injectable()
 export class ChefApplicationsAdminService {
+  private readonly logger = new Logger(ChefApplicationsAdminService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly documents: ChefDocumentsService,
     private readonly audit: AuditService,
     private readonly mailer: ChefOnboardingMailer,
     private readonly dossier: ChefDossierCron,
+    private readonly clerk: ClerkService,
   ) {}
 
   /**
@@ -66,25 +87,33 @@ export class ChefApplicationsAdminService {
     return { ...application, chefProfileId: application.chefProfileId };
   }
 
-  /** FLOW-01 §5.1 — the review queue, oldest wait first. */
+  /**
+   * FLOW-01 §5.1 — the review queue, oldest wait first. An approved candidature
+   * leaves it unless asked for by `status=approved`.
+   */
   async list(query: ListChefApplicationsQueryDto) {
     const bounds = resolvePageBounds(query);
-    const where: Prisma.ChefApplicationWhereInput = { chefProfileId: { not: null } };
+    const and: Prisma.ChefApplicationWhereInput[] = [{ chefProfileId: { not: null } }];
 
-    if (query.status) where.status = fromWire(query.status) as ChefApplicationStatus;
-    if (query.hasPendingDocuments) {
-      where.chefProfile = { documents: { some: { status: { in: AWAITING_DECISION } } } };
-    }
+    and.push(
+      query.status
+        ? { status: fromWire(query.status) as ChefApplicationStatus }
+        : IN_QUEUE,
+    );
+    if (query.hasPendingDocuments) and.push(HAS_PENDING_DOCUMENTS);
     if (query.q) {
       const q = query.q.trim();
-      where.OR = [
-        { firstName: { contains: q, mode: 'insensitive' } },
-        { lastName: { contains: q, mode: 'insensitive' } },
-        { email: { contains: q, mode: 'insensitive' } },
-        { addressCity: { contains: q, mode: 'insensitive' } },
-        { reference: { contains: q, mode: 'insensitive' } },
-      ];
+      and.push({
+        OR: [
+          { firstName: { contains: q, mode: 'insensitive' } },
+          { lastName: { contains: q, mode: 'insensitive' } },
+          { email: { contains: q, mode: 'insensitive' } },
+          { addressCity: { contains: q, mode: 'insensitive' } },
+          { reference: { contains: q, mode: 'insensitive' } },
+        ],
+      });
     }
+    const where: Prisma.ChefApplicationWhereInput = { AND: and };
 
     const [rows, total] = await Promise.all([
       this.prisma.chefApplication.findMany({
@@ -107,6 +136,7 @@ export class ChefApplicationsAdminService {
               userId: true,
               isActive: true,
               autoSuspendedAt: true,
+              user: { select: { clerkUserId: true } },
               documents: { select: { type: true, status: true, version: true } },
             },
           },
@@ -115,20 +145,22 @@ export class ChefApplicationsAdminService {
       this.prisma.chefApplication.count({ where }),
     ]);
 
+    const seen = await this.lastSeen(
+      rows.flatMap((r) => (r.chefProfile?.user ? [r.chefProfile.user.clerkUserId] : [])),
+    );
+
     const now = Date.now();
     return {
       data: rows.map((row) => {
-        const latest = new Map<string, ChefDocumentStatus>();
         const documents = row.chefProfile?.documents ?? [];
-        for (const doc of [...documents].sort((a, b) => b.version - a.version)) {
-          if (!latest.has(doc.type)) latest.set(doc.type, doc.status);
-        }
+        const latest = new Set(documents.map((d) => d.type));
         // Live right now on a document nobody has looked at yet. These jump the
         // queue: the storefront is already back up, so the review is the only
         // thing standing between a bad document and a booked client.
         const reactivatedPendingReview = Boolean(
           row.chefProfile?.autoSuspendedAt && row.chefProfile.isActive,
         );
+        const clerkUserId = row.chefProfile?.user?.clerkUserId;
 
         return {
           id: row.id,
@@ -142,22 +174,88 @@ export class ChefApplicationsAdminService {
           isActive: row.chefProfile?.isActive ?? false,
           reactivatedPendingReview,
           // Waiting for an admin's decision: uploaded, not yet looked at.
-          pendingDocuments: [...latest.values()].filter((s) =>
-            AWAITING_DECISION.includes(s),
-          ).length,
+          pendingDocuments: countAwaitingDecision(documents),
           // Blocking documents the candidate has not uploaded at all — the dossiers
           // to chase. Disjoint from `pendingDocuments`: nothing to decide on yet.
           missingDocuments: requiredDocuments(this.documents.answersOf(row)).filter(
             (r) => r.required && !latest.has(r.type),
           ).length,
           submittedAt: row.submittedAt,
-          // Drives the « réponse sous 48 h ouvrées » promise: this is what lets the
-          // queue be sorted by urgency rather than by arrival.
+          // When the person last used their account, from Clerk. `null`: never
+          // signed in (the emailed link was not opened). Left out when Clerk could
+          // not be asked, so that « unknown » is never shown as « never ».
+          ...(seen && clerkUserId !== undefined
+            ? { lastSeenAt: seen.get(clerkUserId) ?? null }
+            : {}),
+          /** @deprecated Counts from submission whatever the status: read `lastSeenAt`. */
           waitingSinceHours: Math.floor((now - row.submittedAt.getTime()) / 3_600_000),
         };
       }),
       meta: buildPaginationMeta(bounds, total),
     };
+  }
+
+  /**
+   * The filter of the queue, with a count per choice. `pendingDocuments` counts the
+   * queue only; `approvedWithPendingDocuments` the batch cookers already approved
+   * who sent a document since (a renewal), reviewed from their batch cooker page.
+   */
+  async counts() {
+    const live: Prisma.ChefApplicationWhereInput = { chefProfileId: { not: null } };
+    const count = (...where: Prisma.ChefApplicationWhereInput[]) =>
+      this.prisma.chefApplication.count({ where: { AND: [live, ...where] } });
+    const [
+      all,
+      submitted,
+      changesRequested,
+      rejected,
+      pendingDocuments,
+      approvedPending,
+    ] = await Promise.all([
+      count(IN_QUEUE),
+      count({ status: ChefApplicationStatus.submitted }),
+      count({ status: ChefApplicationStatus.changes_requested }),
+      count({ status: ChefApplicationStatus.rejected }),
+      count(IN_QUEUE, HAS_PENDING_DOCUMENTS),
+      count({ status: ChefApplicationStatus.approved }, HAS_PENDING_DOCUMENTS),
+    ]);
+    return {
+      all,
+      submitted,
+      changesRequested,
+      rejected,
+      pendingDocuments,
+      approvedWithPendingDocuments: approvedPending,
+    };
+  }
+
+  /**
+   * Last use of each account, read from Clerk in one call per hundred: the later of
+   * `lastActiveAt` (a visit with a session) and `lastSignInAt`. The `users` table keeps no such
+   * date. `null` when Clerk is not configured or does not answer.
+   */
+  private async lastSeen(clerkUserIds: string[]): Promise<Map<string, Date> | null> {
+    if (!this.clerk.configured) return null;
+    const ids = [...new Set(clerkUserIds)];
+    const out = new Map<string, Date>();
+    if (ids.length === 0) return out;
+    try {
+      for (let i = 0; i < ids.length; i += CLERK_PAGE) {
+        const chunk = ids.slice(i, i + CLERK_PAGE);
+        const { data } = await this.clerk
+          .getClient()
+          .users.getUserList({ userId: chunk, limit: chunk.length });
+        for (const user of data) {
+          // Clerk moves `lastActiveAt` about once a day: a sign-in since is fresher.
+          const at = Math.max(user.lastActiveAt ?? 0, user.lastSignInAt ?? 0);
+          if (at > 0) out.set(user.id, new Date(at));
+        }
+      }
+      return out;
+    } catch (err) {
+      this.logger.warn(`Clerk last-seen lookup failed: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   /** Full dossier for one candidature, including everything the candidate cannot see. */
