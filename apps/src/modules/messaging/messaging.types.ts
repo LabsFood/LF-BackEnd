@@ -45,6 +45,12 @@ export interface CounterpartView {
   avatarUrl: string | null;
   /** Null until the contact details are released (J-2), and always for support. */
   phone: string | null;
+  /**
+   * The batch cooker's public showcase (`/menu/{citySlug}/{slug}`), for a client
+   * reading a thread with them. Null for a batch cooker not listed publicly, and
+   * on every other side.
+   */
+  showcasePath: string | null;
 }
 
 /** What a batch cooker needs to know about the household they cook for. */
@@ -94,7 +100,8 @@ export interface AdminConversationView {
   client: AdminPartyView | null;
   chef: (AdminPartyView & { chefProfileId: string }) | null;
   /** `support` threads: who is writing to the team, and from which space. */
-  supportUser: (AdminPartyView & { role: SenderRole }) | null;
+  supportUser:
+    (AdminPartyView & { role: SenderRole; chefProfileId: string | null }) | null;
   booking: BookingSummary | null;
   contactReleased: boolean;
   contactFlaggedAt: Date | null;

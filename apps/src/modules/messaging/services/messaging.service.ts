@@ -47,6 +47,7 @@ import type {
 import { MessagingEventsService } from './messaging-events.service';
 import { MessagingRateLimiter } from './messaging-rate-limiter';
 import { MessagingStorageService } from './messaging-storage.service';
+import { homeCityPage, type PageZone } from '../../dishes/domain/city-pages.rules';
 
 export const SUPPORT_NAME = 'Support Lab’s Food';
 
@@ -80,8 +81,21 @@ const NEWEST_FIRST = [
 
 export const CONVERSATION_INCLUDE = {
   client: { select: PERSON },
-  chefProfile: { select: { id: true, displayName: true, user: { select: PERSON } } },
-  supportUser: { select: PERSON },
+  chefProfile: {
+    select: {
+      id: true,
+      displayName: true,
+      // The showcase a client opens from the thread header.
+      isVerified: true,
+      isActive: true,
+      publicSlug: true,
+      city: true,
+      interventionZones: true,
+      user: { select: PERSON },
+    },
+  },
+  // A batch cooker writing to support: the console opens their file by profile id.
+  supportUser: { select: { ...PERSON, chefProfile: { select: { id: true } } } },
   messages: { orderBy: NEWEST_FIRST, take: 1, include: MESSAGE_INCLUDE },
 } satisfies Prisma.ConversationInclude;
 
@@ -950,7 +964,13 @@ function counterpartOf(
   viewerRole: SenderRole,
 ): CounterpartView {
   if (conversation.type === 'support') {
-    return { role: 'support', name: SUPPORT_NAME, avatarUrl: null, phone: null };
+    return {
+      role: 'support',
+      name: SUPPORT_NAME,
+      avatarUrl: null,
+      phone: null,
+      showcasePath: null,
+    };
   }
   if (viewerRole === 'client') {
     const chef = conversation.chefProfile;
@@ -959,6 +979,7 @@ function counterpartOf(
       name: chef?.displayName ?? 'Batch cooker',
       avatarUrl: chef?.user.avatarUrl ?? null,
       phone: null,
+      showcasePath: chef ? showcasePathOf(chef) : null,
     };
   }
   const client = conversation.client;
@@ -967,7 +988,27 @@ function counterpartOf(
     name: shortName(client?.fullName),
     avatarUrl: client?.avatarUrl ?? null,
     phone: null,
+    showcasePath: null,
   };
+}
+
+/**
+ * Where the site serves a batch cooker's showcase, as `GET /chefs/by-slug/:slug`
+ * finds it: listed (verified and active) with a slug already given. The slug is
+ * never minted here; a chef who has none yet simply has no link.
+ */
+function showcasePathOf(
+  chef: NonNullable<LoadedConversation['chefProfile']>,
+): string | null {
+  if (!chef.isVerified || !chef.isActive || !chef.publicSlug) return null;
+  if (chef.user.deletedAt) return null;
+  const citySlug = homeCityPage({
+    city: chef.city,
+    zones: Array.isArray(chef.interventionZones)
+      ? (chef.interventionZones as unknown as PageZone[])
+      : [],
+  });
+  return citySlug ? `/menu/${citySlug}/${chef.publicSlug}` : null;
 }
 
 export function participantIds(conversation: LoadedConversation): string[] {

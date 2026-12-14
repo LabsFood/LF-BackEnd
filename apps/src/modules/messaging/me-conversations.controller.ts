@@ -143,6 +143,7 @@ export class MeConversationsController {
         name: 'Support Lab’s Food',
         avatarUrl: null,
         phone: null,
+        showcasePath: null,
       },
       booking: null,
       contactReleaseAt: null,

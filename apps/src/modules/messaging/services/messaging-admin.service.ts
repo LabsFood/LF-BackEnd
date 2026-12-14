@@ -252,7 +252,13 @@ function toAdminView(
           chefProfileId: chefProfile.id,
         }
       : null,
-    supportUser: supportUser ? { ...party(supportUser), role: supportRole } : null,
+    supportUser: supportUser
+      ? {
+          ...party(supportUser),
+          role: supportRole,
+          chefProfileId: supportUser.chefProfile?.id ?? null,
+        }
+      : null,
     booking: toBookingSummary(currentBooking(bookings, now)),
     contactReleased: false,
     contactFlaggedAt: conversation.contactFlaggedAt,
