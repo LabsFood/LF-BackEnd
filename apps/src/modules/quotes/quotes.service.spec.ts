@@ -6,7 +6,7 @@ import { CommunesCatalogService } from '../../integrations/communes-catalog.serv
 import { PrismaService } from '../../prisma/prisma.service';
 import { AvailabilityService } from '../calendar/availability.service';
 import { UsersService } from '../users/users.service';
-import { CreateQuoteDto } from './dto/quote.dto';
+import { CreateChefQuoteDto, CreateQuoteDto } from './dto/quote.dto';
 import { QuotesMailer } from './quotes.mailer';
 import { QuotesService } from './quotes.service';
 
@@ -334,5 +334,91 @@ describe('QuotesService: Lab’s Food closes a request', () => {
     await service.cancelMine('clerk_1', 'q1');
 
     expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe('QuotesService.createForClientAsChef (free offer)', () => {
+  const chef = { userId: 'u-chef', chefProfileId: 'chef-1' };
+  const free = (over: Partial<CreateChefQuoteDto> = {}): CreateChefQuoteDto => ({
+    clientId: 'u-client',
+    title: 'Repas de la semaine',
+    desiredDate: inDays(10),
+    timeSlot: 'afternoon',
+    persons: 4,
+    mealsCount: 5,
+    cuisine: 'Méditerranéen',
+    brief: 'Cinq plats pour la semaine',
+    netCents: 12_000,
+    ...over,
+  });
+
+  function withRelations(rel: {
+    bookings?: number;
+    threads?: number;
+    requests?: number;
+  }) {
+    const ctx = setup();
+    const prisma = ctx.prisma as typeof ctx.prisma & Record<string, unknown>;
+    prisma.user = { findFirst: jest.fn().mockResolvedValue({ id: 'u-client' }) };
+    prisma.booking = { count: jest.fn().mockResolvedValue(rel.bookings ?? 0) };
+    prisma.conversation = { count: jest.fn().mockResolvedValue(rel.threads ?? 0) };
+    prisma.clientProfile = {
+      findUnique: jest.fn().mockResolvedValue({
+        addressStreet: '12 rue des Lilas',
+        addressCity: 'Nice',
+        addressPostalCode: '06000',
+      }),
+    };
+    // First count: the relation through a request; second: the double click.
+    ctx.prisma.quote.count = jest
+      .fn()
+      .mockResolvedValueOnce(rel.requests ?? 0)
+      .mockResolvedValue(0);
+    return ctx;
+  }
+
+  it('writes the request for the client, at their address, given to the batch cooker', async () => {
+    const { service, prisma, availability } = withRelations({ bookings: 1 });
+
+    await service.createForClientAsChef(chef, free());
+
+    expect(availability.assertOpenOn).toHaveBeenCalledWith('chef-1', expect.any(Date));
+    expect(prisma.quote.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          clientId: 'u-client',
+          assignedChefUserId: 'u-chef',
+          proposedByChef: true,
+          addressLine: '12 rue des Lilas',
+          addressCity: 'Nice',
+          timeSlot: 'afternoon',
+        }),
+      }),
+    );
+  });
+
+  it('answers 404 for a client the batch cooker does not know', async () => {
+    const { service, prisma } = withRelations({});
+
+    await expect(service.createForClientAsChef(chef, free())).rejects.toMatchObject({
+      response: { code: 'CLIENT_NOT_FOUND' },
+    });
+    expect(prisma.quote.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses an offer to oneself', async () => {
+    const { service } = withRelations({ bookings: 1 });
+
+    await expect(
+      service.createForClientAsChef(chef, free({ clientId: 'u-chef' })),
+    ).rejects.toMatchObject({ response: { code: 'SAME_PERSON' } });
+  });
+
+  it('refuses a day that is not tomorrow at the earliest', async () => {
+    const { service } = withRelations({ threads: 1 });
+
+    await expect(
+      service.createForClientAsChef(chef, free({ desiredDate: inDays(0) })),
+    ).rejects.toMatchObject({ response: { code: 'DATE_TOO_SOON' } });
   });
 });

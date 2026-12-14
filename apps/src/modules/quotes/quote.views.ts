@@ -79,6 +79,10 @@ export function toOfferView(offer: LoadedOffer, viewer: Viewer, quote: AllergyCo
     status: offer.status,
     clientPriceCents: offer.clientPriceCents,
     afterTaxCreditCents: offer.afterTaxCreditCents,
+    /** HT, VAT rate and VAT of the client price; null on an offer older than 14/12. */
+    htCents: offer.vatCents == null ? null : offer.clientPriceCents - offer.vatCents,
+    vatRateBps: offer.vatRateBps ?? null,
+    vatCents: offer.vatCents ?? null,
     ...(viewer === 'client'
       ? {}
       : { netCents: offer.netCents, commissionBps: offer.commissionBps }),
@@ -154,6 +158,8 @@ export function toQuoteView(
       postalCode: quote.addressPostalCode,
     },
     budgetCents: quote.budgetCents,
+    /** A free offer: the batch cooker wrote this request, the client did not ask. */
+    proposedByChef: quote.proposedByChef,
     client:
       viewer === 'client'
         ? undefined

@@ -649,6 +649,8 @@ model Quote {
   chefDeclinedAt      DateTime?    @map("chef_declined_at") @db.Timestamptz(6)
   /// The prestation an accepted offer became. Set once, by the acceptance.
   bookingId           String?      @unique(map: "uq_quotes_booking_id") @map("booking_id") @db.Uuid
+  /// A free offer: the batch cooker wrote the request and its offer, the client did not ask (MajorD, 14/12).
+  proposedByChef      Boolean      @default(false) @map("proposed_by_chef")
   createdAt           DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   client              User         @relation("QuoteClient", fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "quotes_client_id_fkey")
@@ -687,6 +689,9 @@ model QuoteOffer {
   clientPriceCents    Int              @map("client_price_cents")
   /// What the client really bears after the 50 % tax credit. Cents.
   afterTaxCreditCents Int              @map("after_tax_credit_cents")
+  /// The seller's VAT rate and amount inside `clientPriceCents`, as priced. Null on offers older than 14/12.
+  vatRateBps          Int?             @map("vat_rate_bps")
+  vatCents            Int?             @map("vat_cents")
   /// Set when the batch cooker proposes another day or slot than the one asked.
   proposedDate        DateTime?        @map("proposed_date") @db.Date
   proposedTimeSlot    String?          @map("proposed_time_slot") @db.VarChar(16)

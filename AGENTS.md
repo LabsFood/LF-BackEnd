@@ -488,6 +488,13 @@ pure rules).
     published under the usual rules. `dropped`: archived; the bookings keep it.
     Delivering a prestation with undecided express dishes notifies the batch
     cooker in-app (`express_dish.decide`).
+- **Free offer** (MajorD, 14/12): `POST /me/chef/quotes`. The batch cooker
+  writes what a client writes in a request (title, day, slot, persons, dishes,
+  cuisine, brief, no diets) and prices it in the same call, for a client they
+  know (booking, conversation or request). It is a request with
+  `proposedByChef: true` and its offer on it, at the client's profile address;
+  the client answers it like any offer. A refused offer deletes the request;
+  withdrawn or expired, a free offer is `cancelled`, not sent back to `submitted`.
 - **What a batch cooker sees**: the town and a short client name until the offer
   is accepted, the street and contact details after. A client never sees the net
   nor the rate. Why a batch cooker declined is for admins only.
@@ -500,7 +507,7 @@ pure rules).
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Signed in    | `GET /pricing-rules`                                                                                                                |
 | Client       | `POST /quotes`, `GET /me/quotes`, `GET\|DELETE /me/quotes/:id`, `POST /me/quotes/:id/offers/:offerId/accept\|decline`               |
-| Batch cooker | `GET /me/chef/quotes`, `GET …/:id`, `POST …/:id/offers`, `POST …/:id/offers/:offerId/withdraw`, `POST …/:id/decline`                |
+| Batch cooker | `GET\|POST /me/chef/quotes` (POST: free offer), `GET …/:id`, `POST …/:id/offers`, `POST …/:id/offers/:offerId/withdraw`, `POST …/:id/decline`                |
 | Batch cooker | `GET /me/express-dishes`, `POST /me/express-dishes/:id/decision`                                                                    |
 | Both sides   | `POST /me/conversations` with `quoteId`: talk before an offer is accepted                                                           |
 | Admin        | `GET /admin/quotes[?status=&filter=needs_chef]`, `GET\|PATCH …/:id`, `POST …/:id/offers`, `GET\|PATCH /admin/settings/commission`   |

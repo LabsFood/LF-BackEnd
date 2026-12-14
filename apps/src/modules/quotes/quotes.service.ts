@@ -24,7 +24,7 @@ import {
   QuoteStatusKey,
   parisToday,
 } from './domain/quote.rules';
-import { CreateQuoteDto, UpdateQuoteAdminDto } from './dto/quote.dto';
+import { CreateChefQuoteDto, CreateQuoteDto, UpdateQuoteAdminDto } from './dto/quote.dto';
 import {
   AssignedChef,
   LoadedQuote,
@@ -167,6 +167,125 @@ export class QuotesService {
       });
     }
     return this.view(quote, 'client');
+  }
+
+  // ── Batch cooker: a free offer ────────────────────────────────────────────
+
+  /**
+   * The request half of a free offer (`POST /me/chef/quotes`): written by the
+   * batch cooker for a client they know, given to them, at the client's address.
+   * `QuoteOffersService.createFreeAsChef` puts the offer on it at once, and
+   * deletes it if the offer is refused.
+   */
+  async createForClientAsChef(
+    chef: ChefIdentity,
+    dto: CreateChefQuoteDto,
+  ): Promise<LoadedQuote> {
+    if (dto.clientId === chef.userId) {
+      throw new UnprocessableEntityException({
+        code: 'SAME_PERSON',
+        message: 'A batch cooker cannot make an offer to themselves.',
+      });
+    }
+    await this.assertKnownClient(chef, dto.clientId);
+
+    const desiredDate = new Date(`${dto.desiredDate}T00:00:00.000Z`);
+    if (desiredDate.getTime() <= parisToday().getTime()) {
+      throw new UnprocessableEntityException({
+        code: 'DATE_TOO_SOON',
+        message: 'desiredDate must be tomorrow at the earliest.',
+      });
+    }
+    if (desiredDate.getTime() > parisToday().getTime() + MAX_DAYS_AHEAD * 86_400_000) {
+      throw new UnprocessableEntityException({
+        code: 'DATE_TOO_FAR',
+        message: `desiredDate must be within ${MAX_DAYS_AHEAD} days.`,
+      });
+    }
+    await this.availability.assertOpenOn(chef.chefProfileId, desiredDate);
+
+    const justSent = await this.prisma.quote.count({
+      where: {
+        clientId: dto.clientId,
+        assignedChefUserId: chef.userId,
+        proposedByChef: true,
+        title: dto.title,
+        desiredDate,
+        createdAt: { gt: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
+      },
+    });
+    if (justSent) {
+      throw new ConflictException({
+        code: 'DUPLICATE_REQUEST',
+        message: 'This offer was just sent.',
+      });
+    }
+
+    // The session happens at the client's: the address of their profile.
+    const profile = await this.prisma.clientProfile.findUnique({
+      where: { userId: dto.clientId },
+      select: { addressStreet: true, addressCity: true, addressPostalCode: true },
+    });
+
+    return this.prisma.quote.create({
+      data: {
+        reference: await this.nextReference(),
+        clientId: dto.clientId,
+        title: dto.title,
+        persons: dto.persons,
+        mealsCount: dto.mealsCount,
+        cuisine: dto.cuisine,
+        brief: dto.brief,
+        desiredDate,
+        timeSlot: dto.timeSlot,
+        addressLine: profile?.addressStreet ?? null,
+        addressCity: profile?.addressCity ?? null,
+        addressPostalCode: profile?.addressPostalCode ?? null,
+        assignedChefUserId: chef.userId,
+        proposedByChef: true,
+      },
+      include: QUOTE_INCLUDE,
+    });
+  }
+
+  /** The offer was refused: the request it was written for goes with it. */
+  async discardFreeOffer(quoteId: string): Promise<void> {
+    await this.prisma.quote.deleteMany({
+      where: { id: quoteId, proposedByChef: true, status: 'submitted' },
+    });
+  }
+
+  /**
+   * As for a booking made for a client (`POST /chef/bookings`): someone the batch
+   * cooker already works with. A booking, a conversation, or a request of theirs
+   * given to this batch cooker. Anyone else is `404`, never confirmed to exist.
+   */
+  private async assertKnownClient(chef: ChefIdentity, clientId: string): Promise<void> {
+    const clientNotFound = new NotFoundException({
+      code: 'CLIENT_NOT_FOUND',
+      message: 'Client not found.',
+    });
+    const client = await this.prisma.user.findFirst({
+      where: { id: clientId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!client) throw clientNotFound;
+    const [bookings, threads, requests] = await Promise.all([
+      this.prisma.booking.count({
+        where: {
+          clientId,
+          chefProfileId: chef.chefProfileId,
+          status: { not: 'cancelled' },
+        },
+      }),
+      this.prisma.conversation.count({
+        where: { clientId, chefProfileId: chef.chefProfileId },
+      }),
+      this.prisma.quote.count({
+        where: { clientId, assignedChefUserId: chef.userId, proposedByChef: false },
+      }),
+    ]);
+    if (!bookings && !threads && !requests) throw clientNotFound;
   }
 
   async listMine(clerkUserId: string): Promise<QuoteView[]> {
