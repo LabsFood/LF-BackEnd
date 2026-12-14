@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlatformSettingsService } from './platform-settings.service';
@@ -17,6 +18,7 @@ function harness(saved: unknown = null) {
   const service = new PlatformSettingsService(
     prisma as unknown as PrismaService,
     audit as unknown as AuditService,
+    { get: jest.fn(() => undefined) } as unknown as ConfigService,
   );
   return { prisma, audit, service };
 }

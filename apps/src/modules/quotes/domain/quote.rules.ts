@@ -20,17 +20,26 @@ export const DUPLICATE_WINDOW_MS = 2 * 60_000;
 export const MAX_VALIDITY_DAYS = 30;
 
 /**
- * From what the batch cooker wants to earn to what the client pays.
+ * From what the batch cooker is paid to what the client pays (MajorD, 14/12/2026).
  *
- * The commission is taken out of the client price, so the net is what is left
- * of it: `client × (1 − rate) = net`. Rounded to the cent once, here, and then
- * stored: an offer is never recomputed.
+ * The net is exactly what the batch cooker receives. The commission is taken out of
+ * the client price before VAT, `HT × (1 − rate) = net`, and the seller's VAT comes on
+ * top: `TTC = HT × (1 + VAT)`. The client always sees the TTC. It is the inverse of
+ * the payout (`netPrice`): paying the TTC gives the batch cooker the net to the cent.
+ *
+ * `vatRateBps` is the seller's VAT (`saleVatRateBps`): 10 % under « prix net », 0
+ * under the former invoicing, where the batch cooker sold in VAT franchise.
+ * Rounded once, here, and stored: an offer is never recomputed.
  */
-export function priceOffer(netCents: number, commissionBps: number) {
-  const clientPriceCents = Math.round((netCents * BPS) / (BPS - commissionBps));
+export function priceOffer(netCents: number, commissionBps: number, vatRateBps = 0) {
+  const clientHtCents = Math.round((netCents * BPS) / (BPS - commissionBps));
+  const clientPriceCents = Math.round((clientHtCents * (BPS + vatRateBps)) / BPS);
   return {
     clientPriceCents,
-    commissionCents: clientPriceCents - netCents,
+    vatRateBps,
+    vatCents: clientPriceCents - clientHtCents,
+    /** Lab’s Food’s part, before VAT. */
+    commissionCents: clientHtCents - netCents,
     afterTaxCreditCents: afterTaxCredit(clientPriceCents),
   };
 }

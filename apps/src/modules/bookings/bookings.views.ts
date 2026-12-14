@@ -11,9 +11,8 @@ import {
 import { shortName } from '../messaging/domain/messaging.rules';
 import { CHEF_CESU_INFO_SELECT, toChefCesuInfo } from '../payments/chef-cesu-info';
 import { ACCEPTED_OFFER } from '../payments/commission-policy';
-import type { CommissionRates } from '../payments/commission.util';
 import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.views';
-import { bookingEarnings } from './domain/earnings';
+import { bookingEarnings, type EarningsRates } from './domain/earnings';
 import { menuFreeze } from './domain/menu-freeze.rules';
 import { withdrawalFor, type WithdrawableBooking } from './domain/withdrawal.rules';
 import { ISSUE_REASON_LABELS, type IssueReason } from './dto/report-issue.dto';
@@ -52,7 +51,7 @@ export const BOOKING_LIST_INCLUDE = {
       method: true,
       status: true,
       amountTtc: true,
-      commission: { select: { amountTtcCents: true } },
+      commission: { select: { amountTtcCents: true, rateBps: true } },
     },
   },
   quote: { select: { allergies: true, diet: true, offers: ACCEPTED_OFFER } },
@@ -153,7 +152,7 @@ const checkOf = (booking: ListRow) =>
 export function toBookingListItem(
   booking: ListRow,
   audience: Audience,
-  rates: CommissionRates | null,
+  rates: EarningsRates | null,
 ) {
   const paid = booking.payments.filter((payment) => payment.status === 'succeeded');
   const check = checkOf(booking);
@@ -271,7 +270,7 @@ export function toBookingListItem(
 export function toBookingDetail(
   booking: DetailRow,
   audience: Audience,
-  rates: CommissionRates | null,
+  rates: EarningsRates | null,
 ) {
   const profile = booking.client.clientProfile;
   return {

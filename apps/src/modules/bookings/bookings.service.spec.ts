@@ -226,8 +226,10 @@ describe('BookingsService', () => {
       expect(orderBy).toEqual([{ startsAt: 'asc' }, { id: 'asc' }]);
       expect(page.data[0]).toMatchObject({
         client: { name: 'Sophie M.' },
-        netCents: 16_400,
-        commissionCents: 3_600,
+        // « Prix net »: 200 € TTC, 18,18 € of VAT, 15 % of 181,82 € HT.
+        netCents: 15_455,
+        commissionCents: 2_727,
+        vatCents: 1_818,
         commissionEstimated: true,
       });
     });

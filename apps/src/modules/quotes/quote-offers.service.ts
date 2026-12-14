@@ -14,6 +14,7 @@ import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MessagingService } from '../messaging/services/messaging.service';
 import { findCommissionBlock } from '../payments/commission-standing';
+import { saleVatRateBps } from '../payments/legacy-invoicing';
 import { PlatformSettingsService } from '../platform-settings/platform-settings.service';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import {
@@ -407,7 +408,7 @@ export class QuoteOffersService {
     }
 
     const commissionBps = await this.settings.commissionBps();
-    const price = priceOffer(dto.netCents, commissionBps);
+    const price = priceOffer(dto.netCents, commissionBps, saleVatRateBps(this.config));
     const validUntil = new Date(
       Date.now() + (dto.validityDays ?? DEFAULT_VALIDITY_DAYS) * DAY_MS,
     );

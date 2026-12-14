@@ -44,9 +44,11 @@ export const BOOKING_ITEM_EXAMPLE = {
   serviceOffer: { id: '9c3ebc99-9c0b-4ef8-bb6d-6bb9bd380a99', name: 'Session 3 h' },
   paymentMethods: ['cb'],
   paidCents: 24000,
-  netCents: 19680,
-  collectedNetCents: 19680,
-  commissionCents: 4320,
+  // « Prix net »: 240 € TTC is 218,18 € HT; 15 % of it to Lab’s Food, 21,82 € of VAT.
+  netCents: 18545,
+  collectedNetCents: 18545,
+  commissionCents: 3273,
+  vatCents: 2182,
   commissionEstimated: false,
 };
 
@@ -67,6 +69,7 @@ const BATCH_COOKER_ONLY = [
   'netCents',
   'collectedNetCents',
   'commissionCents',
+  'vatCents',
   'commissionEstimated',
   'allergies',
   'diets',
