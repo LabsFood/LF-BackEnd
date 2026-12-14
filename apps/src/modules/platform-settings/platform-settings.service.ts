@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { ChefTier } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { saleVatRateBps } from '../payments/legacy-invoicing';
 import {
   SUPPLEMENTS_KEY,
   SupplementRules,
@@ -44,6 +46,7 @@ export class PlatformSettingsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly config: ConfigService,
   ) {}
 
   /** The commission in basis points (1500 = 15 %). */
@@ -58,6 +61,8 @@ export class PlatformSettingsService {
     return {
       commissionBps: await this.commissionBps(),
       taxCreditBps: TAX_CREDIT_BPS,
+      // The seller's VAT on what the household pays: an offer's client price adds it.
+      saleVatRateBps: saleVatRateBps(this.config),
       // Recettes lot 6: the offer form advises this forfait courses, the client form caps the budget.
       groceries: await groceriesInForce(this.prisma),
       // What an offer follows until its batch cooker sets its own people and portions.

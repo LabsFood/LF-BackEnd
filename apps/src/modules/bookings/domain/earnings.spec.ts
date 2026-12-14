@@ -1,6 +1,8 @@
 import { bookingEarnings, EarningsInput } from './earnings';
 
-const RATES = { rateBps: 1500, vatRateBps: 2000 };
+// The former invoicing: the batch cooker sold in VAT franchise, the SAS added no VAT.
+const RATES = { rateBps: 1500, vatRateBps: 2000, saleVatRateBps: 0 };
+const PRIX_NET = { ...RATES, saleVatRateBps: 1000 };
 
 const booking = (overrides: Partial<EarningsInput> = {}): EarningsInput => ({
   amountTtc: 20_000,
@@ -71,5 +73,54 @@ describe('bookingEarnings', () => {
     expect(bookingEarnings(booking({ amountTtc: null }), RATES).commissionCents).toBe(
       3_600,
     );
+  });
+
+  describe('« prix net »: the SAS sells, the net is the payout’s', () => {
+    it('pays the net an offer showed, its VAT on top of the client price', () => {
+      const offer = { netCents: 8_500, clientPriceCents: 11_000, commissionBps: 1500 };
+
+      expect(
+        bookingEarnings(booking({ amountTtc: 11_000, offer }), {
+          ...PRIX_NET,
+          rateBps: 4000,
+        }),
+      ).toEqual({
+        netCents: 8_500,
+        collectedNetCents: 0,
+        commissionCents: 1_500,
+        vatCents: 1_000,
+        commissionEstimated: true,
+      });
+    });
+
+    it('takes the VAT out, then the commission on the price before VAT', () => {
+      // 200 € TTC: 181,82 € HT, 27,27 € to Lab’s Food, 18,18 € of VAT.
+      expect(bookingEarnings(booking(), PRIX_NET)).toEqual({
+        netCents: 15_455,
+        collectedNetCents: 0,
+        commissionCents: 2_727,
+        vatCents: 1_818,
+        commissionEstimated: true,
+      });
+    });
+
+    it('keeps the rate frozen on a payment, the rate in force on the rest', () => {
+      const split = booking({
+        payments: [
+          {
+            status: 'succeeded',
+            amountTtc: 11_000,
+            commission: { amountTtcCents: 0, rateBps: 1000 },
+          },
+        ],
+      });
+
+      // 110 € paid at 10 %: 90 € net. 90 € left at 15 %: 69,55 €.
+      expect(bookingEarnings(split, PRIX_NET)).toMatchObject({
+        netCents: 9_000 + 6_955,
+        collectedNetCents: 9_000,
+        commissionEstimated: true,
+      });
+    });
   });
 });

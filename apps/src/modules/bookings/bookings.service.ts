@@ -47,7 +47,7 @@ const DEFAULT_PORTIONS = 4;
 import { OFFERED_METHODS_SELECT, offeredMethods } from '../payments/chef-cesu-info';
 import { rateInForce } from '../payments/commission-policy';
 import { assertNoCommissionBlock } from '../payments/commission-standing';
-import type { CommissionRates } from '../payments/commission.util';
+import { saleVatRateBps } from '../payments/legacy-invoicing';
 import { NotificationsService } from '../notifications/notifications.service';
 import { shoppingDeadline } from '../shopping-lists/domain/shopping-list.rules';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
@@ -63,6 +63,7 @@ import {
 } from './bookings.views';
 import { ARRIVAL_WINDOW_MS, canTransition } from './domain/booking-status';
 import { contractConsentRequired } from './domain/contract.errors';
+import type { EarningsRates } from './domain/earnings';
 import { frozenSince, isMenuFrozen } from './domain/menu-freeze.rules';
 import { mealCountProblem } from './domain/meal-count.rules';
 import {
@@ -1202,9 +1203,10 @@ export class BookingsService {
   }
 
   /** The rate a booking's next payment would be charged, for the net shown. */
-  private async rates(role: Audience): Promise<CommissionRates | null> {
+  private async rates(role: Audience): Promise<EarningsRates | null> {
     if (role === 'client') return null;
     return {
+      saleVatRateBps: saleVatRateBps(this.config),
       rateBps: await rateInForce(
         this.prisma,
         this.config.get<number>('payments.commissionRateBps', 1500),
