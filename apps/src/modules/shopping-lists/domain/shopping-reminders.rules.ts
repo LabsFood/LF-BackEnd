@@ -68,6 +68,9 @@ export const CLIENT_ANSWER_DAYS = 2;
 /** A booking as the reminders read it. */
 export interface ReminderBooking {
   startsAt: Date;
+  /** When it was confirmed: a late prestation's deadline follows it (15/12). */
+  concludedAt?: Date | null;
+  createdAt?: Date | null;
   /** Only a prestation that will take place: `confirmed` or `shopping`. */
   active: boolean;
   shoppingByClient: boolean;
@@ -90,7 +93,7 @@ export function dueReminders(booking: ReminderBooking, now: Date): ReminderKind[
   if (booking.shoppingByClient) {
     return booking.listReminderClientAt ? [] : ['client_list_ready'];
   }
-  const deadline = shoppingDeadline(booking.startsAt).getTime();
+  const deadline = shoppingDeadline(booking).getTime();
   const sent = (booking.list?.version ?? 0) > 0;
   const answered = !!booking.list && marksApply(booking.list);
   const due: ReminderKind[] = [];

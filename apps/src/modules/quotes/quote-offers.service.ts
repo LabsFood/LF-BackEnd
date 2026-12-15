@@ -14,6 +14,7 @@ import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MessagingService } from '../messaging/services/messaging.service';
 import { findCommissionBlock } from '../payments/commission-standing';
+import { saleVatRateBps } from '../payments/legacy-invoicing';
 import { PlatformSettingsService } from '../platform-settings/platform-settings.service';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import {
@@ -26,7 +27,7 @@ import {
   priceOffer,
   slotWindow,
 } from './domain/quote.rules';
-import { CreateQuoteOfferDto } from './dto/quote.dto';
+import { CreateChefQuoteDto, CreateQuoteOfferDto } from './dto/quote.dto';
 import { LoadedQuote, QuoteView } from './quote.views';
 import { QuotesMailer } from './quotes.mailer';
 import { ChefIdentity, QuotesService } from './quotes.service';
@@ -86,6 +87,41 @@ export class QuoteOffersService {
     return this.quotes.view(await this.quotes.load(quoteId), 'chef');
   }
 
+  /**
+   * A free offer (MajorD, 14/12): the batch cooker proposes a prestation as a
+   * client asks for one, and prices it in the same move. It is a request written
+   * by the batch cooker (`proposedByChef`) with its offer on it, so the client
+   * answers it like any offer and acceptance creates the prestation the usual way.
+   * Every rule of an offer applies: net of 10 € at least, commission, dishes,
+   * allergies. A refused offer takes its request with it.
+   */
+  async createFreeAsChef(
+    clerkUserId: string,
+    dto: CreateChefQuoteDto,
+  ): Promise<QuoteView> {
+    const chef = await this.quotes.chefIdentity(clerkUserId);
+    const quote = await this.quotes.createForClientAsChef(chef, dto);
+    try {
+      await this.create(
+        quote,
+        chef,
+        {
+          netCents: dto.netCents,
+          validityDays: dto.validityDays,
+          conditions: dto.conditions,
+          dishIds: dto.dishIds,
+          menuIds: dto.menuIds,
+          expressDishes: dto.expressDishes,
+        },
+        { actorType: 'chef', actorUserId: chef.userId },
+      );
+    } catch (error) {
+      await this.quotes.discardFreeOffer(quote.id);
+      throw error;
+    }
+    return this.quotes.view(await this.quotes.load(quote.id), 'chef');
+  }
+
   /** The batch cooker takes their offer back before the client has answered. */
   async withdrawAsChef(
     clerkUserId: string,
@@ -104,10 +140,15 @@ export class QuoteOffersService {
       data: { status: 'withdrawn', decidedAt: new Date() },
     });
     if (count === 0) throw offerNotFound();
-    // Back to the batch cooker: they may send another one.
+    // Back to the batch cooker: they may send another one. A free offer withdrawn
+    // is over: the client never asked, so there is nothing left to answer.
     await this.prisma.quote.updateMany({
-      where: { id: quoteId, status: 'quoted' },
+      where: { id: quoteId, status: 'quoted', proposedByChef: false },
       data: { status: 'submitted' },
+    });
+    await this.prisma.quote.updateMany({
+      where: { id: quoteId, status: 'quoted', proposedByChef: true },
+      data: { status: 'cancelled' },
     });
     return this.quotes.view(await this.quotes.load(quoteId), 'chef');
   }
@@ -407,7 +448,7 @@ export class QuoteOffersService {
     }
 
     const commissionBps = await this.settings.commissionBps();
-    const price = priceOffer(dto.netCents, commissionBps);
+    const price = priceOffer(dto.netCents, commissionBps, saleVatRateBps(this.config));
     const validUntil = new Date(
       Date.now() + (dto.validityDays ?? DEFAULT_VALIDITY_DAYS) * DAY_MS,
     );
@@ -448,6 +489,8 @@ export class QuoteOffersService {
             commissionBps,
             clientPriceCents: price.clientPriceCents,
             afterTaxCreditCents: price.afterTaxCreditCents,
+            vatRateBps: price.vatRateBps,
+            vatCents: price.vatCents,
             proposedDate,
             proposedTimeSlot: dto.proposedTimeSlot ?? null,
             conditions: dto.conditions || null,
@@ -586,12 +629,15 @@ export class QuoteOffersService {
       where: { id: { in: offerIds }, status: { in: [...ACTIVE_OFFER] } },
       data: { status: 'expired', decidedAt: new Date() },
     });
+    const settled = { none: { status: { in: [...ACTIVE_OFFER] } } };
     await this.prisma.quote.updateMany({
-      where: {
-        status: 'quoted',
-        offers: { none: { status: { in: [...ACTIVE_OFFER] } } },
-      },
+      where: { status: 'quoted', proposedByChef: false, offers: settled },
       data: { status: 'submitted' },
+    });
+    // A free offer was the whole request: nobody is waiting for an answer on it.
+    await this.prisma.quote.updateMany({
+      where: { status: 'quoted', proposedByChef: true, offers: settled },
+      data: { status: 'cancelled' },
     });
     return count;
   }

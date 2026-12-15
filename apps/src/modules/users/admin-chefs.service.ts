@@ -12,6 +12,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { feedInUse } from '../calendar/calendar-feed.service';
 import { chefTierLabels } from '../platform-settings/chef-tiers';
 import {
+  countAwaitingDecision,
   METROPOLITAN_REGIONS,
   toWire,
 } from '../chef-onboarding/domain/chef-onboarding.rules';
@@ -74,6 +75,8 @@ const CHEF_SELECT = {
       decidedAt: true,
     },
   },
+  // Every version: only the latest of each type says whether one waits for a look.
+  documents: { select: { type: true, status: true, version: true } },
   _count: CONTENT_COUNTS,
 } satisfies Prisma.ChefProfileSelect;
 
@@ -431,6 +434,9 @@ function toItem(
     tierLabel: tierLabels[row.tier],
     // Back online on a replacement document nobody has reviewed yet.
     reactivatedPendingReview: Boolean(row.autoSuspendedAt && row.isActive),
+    // Sent and not looked at yet. Once approved, a batch cooker leaves the
+    // candidature queue: a renewal is reviewed from here.
+    pendingDocuments: countAwaitingDecision(row.documents),
     regions: zonesOf(row).map((zone) => ({
       code: zone.regionCode,
       label: zone.regionLabel,

@@ -32,6 +32,12 @@ describe('paymentPhase', () => {
     expect(paymentPhase({ status: 'pending', endsAt: after }, NOW)).toBe('due');
   });
 
+  it('a proposal is not paid before the client accepts it (15/12)', () => {
+    expect(
+      paymentPhase({ status: 'pending', endsAt: before, proposalAcceptBy: after }, NOW),
+    ).toBe('not_due');
+  });
+
   it('a CGV V1 request is never paid while the batch cooker has not accepted it', () => {
     expect(
       paymentPhase({ status: 'pending', endsAt: before, paymentMethod: 'cb' }, NOW),

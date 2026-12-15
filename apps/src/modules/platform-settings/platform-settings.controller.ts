@@ -390,9 +390,13 @@ export class PlatformSettingsController {
     summary: 'Read how a net becomes a client price',
     description:
       'For the screens that preview a price while it is typed. `commissionBps` is ' +
-      'the platform commission and `taxCreditBps` the "services à la personne" tax ' +
-      'credit, both in basis points (`1500` = 15 %).\n\n' +
-      'The client price is `net × 10000 / (10000 − commissionBps)`, and what the ' +
+      'the platform commission, `taxCreditBps` the "services à la personne" tax ' +
+      'credit and `saleVatRateBps` the VAT the seller charges the household (10 % ' +
+      'under « prix net », 0 under the former invoicing), all in basis points ' +
+      '(`1500` = 15 %).\n\n' +
+      'The net is what the batch cooker is paid. The client price before VAT is ' +
+      '`net × 10000 / (10000 − commissionBps)`, rounded to the cent, then the client ' +
+      'price is `HT × (10000 + saleVatRateBps) / 10000`, rounded again; what the ' +
       'client bears after the credit is `clientPrice × (10000 − taxCreditBps) / 10000`. ' +
       'A preview only: the amounts that count are the ones the API returns on the ' +
       'offer. `supplements` is the platform’s rule for people and extra dishes, which ' +
@@ -403,6 +407,7 @@ export class PlatformSettingsController {
     example: {
       commissionBps: 1500,
       taxCreditBps: 5000,
+      saleVatRateBps: 1000,
       supplements: { includedPersons: 3, extraPersonCents: 1500, extraMealCents: 800 },
     },
   })

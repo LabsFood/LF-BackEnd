@@ -552,6 +552,39 @@ describe('MessagingService', () => {
 
       expect(view.viewerRole).toBe('chef');
       expect(view.counterpart.name).toBe('Sophie M.');
+      expect(view.counterpart.showcasePath).toBeNull();
+    });
+
+    it("gives a client the listed batch cooker's showcase", async () => {
+      const listed = conversation();
+      Object.assign(listed.chefProfile!, {
+        isVerified: true,
+        isActive: true,
+        publicSlug: 'marie-dup',
+        city: 'Lyon',
+        interventionZones: [],
+      });
+      asParticipant(listed, 'client');
+
+      const view = await service.getMine('clerk_1', CONVERSATION);
+
+      expect(view.counterpart.showcasePath).toBe('/menu/batch-cooker-a-lyon/marie-dup');
+    });
+
+    it('gives no showcase for a batch cooker not listed publicly', async () => {
+      const offline = conversation();
+      Object.assign(offline.chefProfile!, {
+        isVerified: true,
+        isActive: false,
+        publicSlug: 'marie-dup',
+        city: 'Lyon',
+        interventionZones: [],
+      });
+      asParticipant(offline, 'client');
+
+      const view = await service.getMine('clerk_1', CONVERSATION);
+
+      expect(view.counterpart.showcasePath).toBeNull();
     });
   });
 

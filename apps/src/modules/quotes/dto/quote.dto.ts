@@ -1,4 +1,11 @@
-import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  IntersectionType,
+  OmitType,
+  PartialType,
+  PickType,
+} from '@nestjs/swagger';
 import { oneLine, text } from '../../../common/dto/clean-text';
 import { Transform, Type } from 'class-transformer';
 import {
@@ -486,4 +493,33 @@ export class AcceptOfferDto {
   @ValidateNested()
   @Type(() => ContractConsentsDto)
   consents?: ContractConsentsDto;
+}
+
+/**
+ * Body of `POST /me/chef/quotes`: a free offer. The batch cooker writes what a
+ * client writes in a custom request (title, day, slot, persons, dishes, cuisine,
+ * brief) and prices it at once, as an answer to a request. No address: the
+ * session happens at the client's, as their profile gives it. No diets: the
+ * client's allergies are read from their profile by the offer's check.
+ */
+export class CreateChefQuoteDto extends IntersectionType(
+  PickType(CreateQuoteDto, [
+    'title',
+    'desiredDate',
+    'timeSlot',
+    'persons',
+    'mealsCount',
+    'cuisine',
+    'brief',
+  ] as const),
+  OmitType(CreateQuoteOfferDto, ['proposedDate', 'proposedTimeSlot'] as const),
+) {
+  @ApiProperty({
+    format: 'uuid',
+    description:
+      'The client, by account id: one the batch cooker already knows (a booking or a ' +
+      'conversation between them), else `404 CLIENT_NOT_FOUND`.',
+  })
+  @IsUUID()
+  clientId!: string;
 }

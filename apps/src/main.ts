@@ -104,6 +104,12 @@ async function bootstrap(): Promise<void> {
 
   registerRequestContext(fastify);
   registerDefaultCacheControl(fastify);
+  // Railway's health check and the uptime probes call these every few seconds: two
+  // access lines each, which buried the real requests. Their failures still show,
+  // through the 5xx they answer and Railway's own health check.
+  fastify.addHook('onRoute', (route) => {
+    if (route.url === '/health' || route.url === '/ready') route.logLevel = 'silent';
+  });
 
   await app.register(helmet, {
     contentSecurityPolicy: false,

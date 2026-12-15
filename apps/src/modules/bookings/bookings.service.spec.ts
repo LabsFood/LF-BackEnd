@@ -226,8 +226,10 @@ describe('BookingsService', () => {
       expect(orderBy).toEqual([{ startsAt: 'asc' }, { id: 'asc' }]);
       expect(page.data[0]).toMatchObject({
         client: { name: 'Sophie M.' },
-        netCents: 16_400,
-        commissionCents: 3_600,
+        // « Prix net »: 200 € TTC, 18,18 € of VAT, 15 % of 181,82 € HT.
+        netCents: 15_455,
+        commissionCents: 2_727,
+        vatCents: 1_818,
         commissionEstimated: true,
       });
     });
@@ -966,7 +968,12 @@ describe('BookingsService', () => {
   });
 
   describe('the menu freezes 72 hours before (Recettes lot 3, LF-0269)', () => {
-    const soon = () => row({ startsAt: new Date(Date.now() + 48 * 3_600_000) });
+    // Booked a week ago: the usual 72 h apply (a late booking keeps 24 h, 15/12).
+    const soon = () =>
+      row({
+        startsAt: new Date(Date.now() + 48 * 3_600_000),
+        createdAt: new Date(Date.now() - 7 * 24 * 3_600_000),
+      });
 
     beforeEach(() => {
       prisma.meal.count.mockResolvedValue(1);
@@ -974,6 +981,21 @@ describe('BookingsService', () => {
       prisma.meal.findMany.mockResolvedValue([
         { id: 'meal-2', allergens: [], allergensNone: true, allergensVerifiedAt: START },
       ]);
+    });
+
+    it('gives a prestation booked late 24 hours to change its dishes', async () => {
+      prisma.booking.findFirst.mockResolvedValue(
+        row({
+          startsAt: new Date(Date.now() + 48 * 3_600_000),
+          createdAt: new Date(Date.now() - 3_600_000),
+        }),
+      );
+
+      await expect(
+        service.update('client', 'clerk_1', 'booking-1', {
+          meals: [{ mealId: 'meal-2' }],
+        }),
+      ).resolves.toBeDefined();
     });
 
     it('refuses the client a change of dishes, and writes nothing', async () => {
@@ -1234,6 +1256,110 @@ describe('BookingsService', () => {
       });
       expect(audit.record).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'booking.expired', subjectId: 'booking-1' }),
+      );
+    });
+  });
+
+  describe("a batch cooker's proposal (MajorD, 15/12)", () => {
+    const NOW = new Date('2026-12-15T09:00:00.000Z');
+    const boxes = { version: '1.0', cgv: true };
+    const open = {
+      status: 'pending',
+      startsAt: new Date('2026-12-20T09:00:00.000Z'),
+      createdAt: NOW,
+      shoppingByClient: true,
+      contractVersion: null,
+      cgvAcceptedAt: null,
+      deboursMandateAcceptedAt: null,
+      earlyExecutionRequestedAt: null,
+      proposalAcceptBy: new Date('2026-12-18T09:00:00.000Z'),
+      proposalAcceptedAt: null,
+      serviceOffer: { shoppingIncluded: false },
+      chefProfile: { userId: 'chef-user' },
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers({
+        now: NOW,
+        doNotFake: [
+          'nextTick',
+          'setImmediate',
+          'setTimeout',
+          'setInterval',
+          'queueMicrotask',
+        ],
+      });
+    });
+    afterEach(() => jest.useRealTimers());
+
+    it('confirms the booking when the client accepts, and tells the batch cooker', async () => {
+      prisma.booking.findFirst.mockResolvedValueOnce(open);
+
+      // A session within 14 days: the client asks for it to start before then.
+      await service
+        .acceptProposal('clerk_1', 'booking-1', { ...boxes, earlyExecution: true })
+        .catch(() => undefined);
+
+      expect(prisma.booking.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'booking-1', status: 'pending', proposalAcceptedAt: null },
+          data: expect.objectContaining({ status: 'confirmed', proposalAcceptedAt: NOW }),
+        }),
+      );
+      expect(notifications.notify).toHaveBeenCalledWith(
+        'chef-user',
+        'booking.proposal_accepted',
+        { type: 'booking', id: 'booking-1' },
+      );
+    });
+
+    it('refuses an answer past the deadline', async () => {
+      prisma.booking.findFirst.mockResolvedValueOnce({
+        ...open,
+        proposalAcceptBy: new Date('2026-12-15T08:00:00.000Z'),
+      });
+
+      await expect(
+        service.acceptProposal('clerk_1', 'booking-1', boxes),
+      ).rejects.toMatchObject({
+        response: { code: 'PROPOSAL_EXPIRED' },
+      });
+      expect(prisma.booking.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a booking that is not a proposal', async () => {
+      prisma.booking.findFirst.mockResolvedValueOnce({ ...open, proposalAcceptBy: null });
+
+      await expect(service.declineProposal('clerk_1', 'booking-1')).rejects.toMatchObject(
+        {
+          response: { code: 'NOT_A_PROPOSAL' },
+        },
+      );
+    });
+
+    it('cancels the booking when the client declines', async () => {
+      prisma.booking.findFirst.mockResolvedValueOnce(open);
+
+      await service.declineProposal('clerk_1', 'booking-1').catch(() => undefined);
+
+      expect(prisma.booking.update).toHaveBeenCalledWith({
+        where: { id: 'booking-1', status: 'pending', proposalAcceptedAt: null },
+        data: { status: 'cancelled' },
+      });
+    });
+
+    it('lets an unanswered proposal fall at its deadline', async () => {
+      prisma.booking.findMany.mockResolvedValueOnce([
+        { id: 'booking-1', chefProfile: { userId: 'chef-user' } },
+      ]);
+
+      expect(await service.expireProposals(NOW)).toBe(1);
+      expect(prisma.booking.updateMany).toHaveBeenCalledWith({
+        where: { id: 'booking-1', status: 'pending', proposalAcceptedAt: null },
+        data: { status: 'cancelled' },
+      });
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'booking.proposal_expired' }),
       );
     });
   });

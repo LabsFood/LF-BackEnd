@@ -12,7 +12,12 @@ import { currentRequest } from './request-context';
 export const LOG_BASE = {
   service: process.env.DD_SERVICE ?? 'lf-api',
   env: process.env.DD_ENV ?? process.env.ENVIRONMENT ?? 'development',
-  version: process.env.DD_VERSION ?? process.env.RAILWAY_GIT_COMMIT_SHA ?? 'local',
+  // `APP_VERSION` is the commit the image was built from (Dockerfile `GIT_SHA`):
+  // production runs a GHCR image, where Railway sets no commit variable.
+  version:
+    process.env.DD_VERSION ??
+    process.env.RAILWAY_GIT_COMMIT_SHA ??
+    (process.env.APP_VERSION || 'local'),
   hostname: hostname(),
 };
 
@@ -90,6 +95,25 @@ function reportError(message: unknown, params: unknown[], ownContext?: string): 
  * codes, counts and durations only.
  */
 export class AppLogger extends ConsoleLogger {
+  /**
+   * Nest's start-up chatter: one line per module and per route, several hundred in
+   * all. Railway drops lines past 500 a second, so they used to push out the lines
+   * of the start that matter. Only JSON output (production) drops them; the
+   * coloured development output keeps them.
+   */
+  private static readonly QUIET_CONTEXTS = new Set([
+    'InstanceLoader',
+    'RoutesResolver',
+    'RouterExplorer',
+    'WebSocketsController',
+  ]);
+
+  override log(message: unknown, ...params: unknown[]): void {
+    const context = params.filter((p): p is string => typeof p === 'string').at(-1);
+    if (this.options.json && context && AppLogger.QUIET_CONTEXTS.has(context)) return;
+    super.log(message, ...params);
+  }
+
   /**
    * Every `logger.error` in the app lands here: the 5xx of `AllExceptionsFilter`,
    * the failures services catch and only log (commission debits, invoices, cron

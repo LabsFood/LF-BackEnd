@@ -266,3 +266,20 @@ describe('AllExceptionsFilter', () => {
     expect(run(tooLarge).status).toBe(413);
   });
 });
+
+describe('start-up chatter', () => {
+  it('drops Nest route and module lines in JSON, keeps the rest', () => {
+    const out = captureStdout();
+    try {
+      const logger = new AppLogger({ json: true });
+      logger.log('Mapped {/health, GET} route', 'RouterExplorer');
+      logger.log('AppModule dependencies initialized', 'InstanceLoader');
+      logger.log('Prisma connected to PostgreSQL.', 'PrismaService');
+    } finally {
+      out.restore();
+    }
+    expect(out.lines().map((l) => l.message)).toEqual([
+      'Prisma connected to PostgreSQL.',
+    ]);
+  });
+});

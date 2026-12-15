@@ -7,6 +7,11 @@ import {
   shoppingListNotSent,
   shoppingListUpdated,
 } from '../../dishes/domain/content.errors';
+import {
+  freezeDelays,
+  lateDeadline,
+  type Timeline,
+} from '../../bookings/domain/menu-freeze.rules';
 import { Line, lineKey } from '../../dishes/domain/recipes.rules';
 import { roundForDisplay, unitFromText } from '../../dishes/domain/units.rules';
 
@@ -73,9 +78,19 @@ export const QUIET_MS = 15 * 60 * 1000;
 const validation = (message: string) =>
   new UnprocessableEntityException({ code: 'VALIDATION_FAILED', message });
 
-/** Noon, Paris time, the day before the prestation. */
-export const shoppingDeadline = (startsAt: Date): Date =>
-  parisMinute(new Date(parisToday(startsAt).getTime() - DAY_MS), 12 * 60);
+/**
+ * Noon, Paris time, the day before the prestation. A prestation confirmed late keeps
+ * `lateListGraceHours` after its confirmation, until `floorHours` before the start at
+ * the latest (`lateDeadline`).
+ */
+export const shoppingDeadline = (t: Timeline): Date => {
+  const startsAt = t instanceof Date ? t : t.startsAt;
+  return lateDeadline(
+    t,
+    parisMinute(new Date(parisToday(startsAt).getTime() - DAY_MS), 12 * 60),
+    freezeDelays().lateListGraceHours,
+  );
+};
 
 /** The client's last answer is to the list sent last. */
 export const marksApply = (list: ListState): boolean =>

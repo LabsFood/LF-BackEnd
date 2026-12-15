@@ -39,6 +39,7 @@ import { TAGS } from '../../common/swagger/tags';
 import {
   ADMIN_QUOTE_FILTERS,
   CreateQuoteDto,
+  CreateChefQuoteDto,
   CreateQuoteOfferDto,
   AcceptOfferDto,
   DeclineDto,
@@ -372,6 +373,36 @@ export class ChefQuotesController {
   @ApiClerkAuthResponses()
   list(@CurrentClerkUser() user: ClerkUser) {
     return this.quotes.listForChef(user.userId);
+  }
+
+  @Post()
+  @ApiOperation({
+    summary: 'Make a free offer to a client',
+    description:
+      'The batch cooker proposes a prestation without a request from the client, ' +
+      'and without one of their offers (MajorD, 14/12): what a client writes in a ' +
+      'custom request (title, day, slot, persons, dishes, cuisine, brief) and the ' +
+      'price, as in `POST …/:id/offers` (`netCents`, 10 € at least, commission and ' +
+      'VAT added by the API). It is a request with `proposedByChef: true` and its ' +
+      'offer already on it: the client reads it in `GET /me/quotes` and accepts or ' +
+      'declines it like any offer.\n\n' +
+      'For a client the batch cooker knows: a booking, a conversation, or a request ' +
+      "of theirs. The session happens at the client's address, from their profile. " +
+      'Withdrawn or expired, a free offer is `cancelled`.',
+  })
+  @ApiCreatedResponse({ description: 'The request, with the offer.', example: QUOTED })
+  @ApiNotFoundResponse({ description: '`CLIENT_NOT_FOUND`: not a client of the caller.' })
+  @ApiConflictResponse({
+    description: '`DUPLICATE_REQUEST` (sent twice) or `COMMISSION_UNPAID`.',
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      '`DATE_TOO_SOON`, `DATE_TOO_FAR`, `SAME_PERSON`, a closed day, ' +
+      '`OFFER_DISH_INVALID` or `OFFER_TOO_MANY_DISHES`.',
+  })
+  @ApiClerkAuthResponses()
+  createFree(@CurrentClerkUser() user: ClerkUser, @Body() body: CreateChefQuoteDto) {
+    return this.offers.createFreeAsChef(user.userId, body);
   }
 
   @Get(':id')

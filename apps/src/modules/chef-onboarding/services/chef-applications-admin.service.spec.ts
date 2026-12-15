@@ -3,6 +3,7 @@ import { AuditService } from '../../../common/audit/audit.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { ChefApplicationsAdminService } from './chef-applications-admin.service';
 import { ChefDocumentsService } from './chef-documents.service';
+import { ClerkService } from '../../../integrations/clerk.service';
 import { ChefDossierCron } from './chef-dossier.cron';
 import { ChefOnboardingMailer } from './chef-onboarding.mailer';
 
@@ -71,6 +72,7 @@ const makeService = (over: {
   mailer?: Record<string, unknown>;
   audit?: Record<string, unknown>;
   dossier?: Record<string, unknown>;
+  clerk?: Record<string, unknown>;
 }) =>
   new ChefApplicationsAdminService(
     (over.prisma ?? makePrisma()) as unknown as PrismaService,
@@ -91,6 +93,7 @@ const makeService = (over: {
       ...over.mailer,
     } as unknown as ChefOnboardingMailer,
     (over.dossier ?? { refreshActivation: jest.fn() }) as unknown as ChefDossierCron,
+    (over.clerk ?? { configured: false }) as unknown as ClerkService,
   );
 
 describe('ChefApplicationsAdminService.approve', () => {
@@ -343,11 +346,84 @@ describe('ChefApplicationsAdminService.list', () => {
     const prisma = makePrisma();
     await makeService({ prisma }).list({ hasPendingDocuments: true } as never);
     const { where } = prisma.chefApplication.findMany.mock.calls[0][0];
-    expect(where.chefProfileId).toEqual({ not: null });
+    expect(where.AND).toContainEqual({ chefProfileId: { not: null } });
     // Pending documents are the chef profile's: that is where every deposit lives.
-    expect(where.chefProfile).toEqual({
-      documents: { some: { status: { in: ['submitted', 'reviewing'] } } },
+    expect(where.AND).toContainEqual({
+      chefProfile: {
+        documents: { some: { status: { in: ['submitted', 'reviewing'] } } },
+      },
     });
+  });
+
+  it('leaves approved candidatures out unless asked for', async () => {
+    const prisma = makePrisma();
+    const service = makeService({ prisma });
+
+    await service.list({} as never);
+    expect(prisma.chefApplication.findMany.mock.calls[0][0].where.AND).toContainEqual({
+      status: { not: 'approved' },
+    });
+
+    await service.list({ status: 'approved' } as never);
+    const { where } = prisma.chefApplication.findMany.mock.calls[1][0];
+    expect(where.AND).toContainEqual({ status: 'approved' });
+    expect(where.AND).not.toContainEqual({ status: { not: 'approved' } });
+  });
+
+  const queued = (clerkUserId: string) => ({
+    ...application({ submittedAt: new Date('2026-11-20T09:00:00.000Z') }),
+    chefProfile: {
+      userId: 'u-1',
+      isActive: false,
+      autoSuspendedAt: null,
+      user: { clerkUserId },
+      documents: [],
+    },
+  });
+
+  it('dates the last use of the account from Clerk, the later of activity and sign-in', async () => {
+    const prisma = makePrisma();
+    prisma.chefApplication.findMany.mockResolvedValue([
+      queued('user_seen'),
+      { ...queued('user_never'), id: 'app-2' },
+    ]);
+    const getUserList = jest.fn().mockResolvedValue({
+      data: [
+        {
+          id: 'user_seen',
+          lastActiveAt: Date.parse('2026-12-11T00:00:00.000Z'),
+          lastSignInAt: Date.parse('2026-12-12T18:40:00.000Z'),
+        },
+        { id: 'user_never', lastActiveAt: null, lastSignInAt: null },
+      ],
+    });
+    const clerk = { configured: true, getClient: () => ({ users: { getUserList } }) };
+
+    const { data } = await makeService({ prisma, clerk }).list({} as never);
+
+    expect(getUserList).toHaveBeenCalledTimes(1);
+    expect(getUserList).toHaveBeenCalledWith({
+      userId: ['user_seen', 'user_never'],
+      limit: 2,
+    });
+    expect(data[0].lastSeenAt).toEqual(new Date('2026-12-12T18:40:00.000Z'));
+    // Never signed in: the emailed link was not opened.
+    expect(data[1].lastSeenAt).toBeNull();
+  });
+
+  it('says nothing of the last use when Clerk cannot be asked, rather than « never »', async () => {
+    const prisma = makePrisma();
+    prisma.chefApplication.findMany.mockResolvedValue([queued('user_seen')]);
+    const clerk = {
+      configured: true,
+      getClient: () => ({
+        users: { getUserList: jest.fn().mockRejectedValue(new Error('timeout')) },
+      }),
+    };
+
+    const { data } = await makeService({ prisma, clerk }).list({} as never);
+
+    expect(data[0]).not.toHaveProperty('lastSeenAt');
   });
 
   it('gives each candidature its account id, which resending the invitation needs', async () => {

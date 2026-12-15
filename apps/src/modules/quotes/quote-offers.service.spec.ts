@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { AuditService } from '../../common/audit/audit.service';
@@ -311,5 +312,46 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
         expressDishes: [{ name: 'A' }, { name: 'B' }],
       }),
     ).rejects.toMatchObject({ response: { code: 'OFFER_TOO_MANY_DISHES' } });
+  });
+});
+
+describe('QuoteOffersService.createFreeAsChef', () => {
+  it('deletes the request it wrote when the offer is refused', async () => {
+    const refused = new ConflictException({ code: 'COMMISSION_UNPAID' });
+    const quotes = {
+      chefIdentity: jest
+        .fn()
+        .mockResolvedValue({ userId: 'u-chef', chefProfileId: 'chef-1' }),
+      createForClientAsChef: jest.fn().mockResolvedValue({ id: 'q-free' }),
+      discardFreeOffer: jest.fn().mockResolvedValue(undefined),
+      assertAwaitingChef: jest.fn(() => {
+        throw refused;
+      }),
+    };
+    const service = new QuoteOffersService(
+      {} as PrismaService,
+      quotes as unknown as QuotesService,
+      {} as PlatformSettingsService,
+      {} as MessagingService,
+      {} as QuotesMailer,
+      { record: jest.fn() } as unknown as AuditService,
+      { get: jest.fn() } as unknown as ConfigService,
+      {} as ShoppingListsService,
+    );
+
+    await expect(
+      service.createFreeAsChef('clerk_chef', {
+        clientId: 'u-client',
+        title: 'Repas de la semaine',
+        desiredDate: '2027-01-07',
+        timeSlot: 'afternoon',
+        persons: 4,
+        mealsCount: 5,
+        cuisine: 'Méditerranéen',
+        brief: 'Cinq plats',
+        netCents: 12_000,
+      }),
+    ).rejects.toBe(refused);
+    expect(quotes.discardFreeOffer).toHaveBeenCalledWith('q-free');
   });
 });

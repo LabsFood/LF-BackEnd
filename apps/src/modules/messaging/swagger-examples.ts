@@ -24,7 +24,13 @@ export const CONVERSATION_EXAMPLE = {
   id: CONVERSATION_ID,
   type: 'chef_client',
   viewerRole: 'chef',
-  counterpart: { role: 'client', name: 'Sophie M.', avatarUrl: null, phone: null },
+  counterpart: {
+    role: 'client',
+    name: 'Sophie M.',
+    avatarUrl: null,
+    phone: null,
+    showcasePath: null,
+  },
   booking: {
     id: 'b1eebc99-9c0b-4ef8-bb6d-6bb9bd380a22',
     reference: 'LF-2026-0142',

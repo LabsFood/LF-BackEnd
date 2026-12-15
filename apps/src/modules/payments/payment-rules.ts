@@ -29,6 +29,8 @@ export interface PayableBooking {
   paymentMethod?: PaymentMethod | null;
   acceptedAt?: Date | null;
   startsAt?: Date;
+  /** A batch cooker's proposal (15/12): nothing is due before the client accepts it. */
+  proposalAcceptBy?: Date | null;
 }
 
 export function paymentPhase(
@@ -41,7 +43,8 @@ export function paymentPhase(
     case 'disputed':
       return 'disputed';
     case 'pending':
-      return booking.paymentMethod ? 'not_due' : 'due';
+      // A request waits for the batch cooker, a proposal for the client's yes.
+      return booking.paymentMethod || booking.proposalAcceptBy ? 'not_due' : 'due';
     case 'completed':
       return 'due';
     default: {

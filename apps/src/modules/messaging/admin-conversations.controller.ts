@@ -119,7 +119,11 @@ export class AdminConversationsController {
       type: 'support',
       client: null,
       chef: null,
-      supportUser: { ...ADMIN_CONVERSATION_EXAMPLE.client, role: 'client' },
+      supportUser: {
+        ...ADMIN_CONVERSATION_EXAMPLE.client,
+        role: 'client',
+        chefProfileId: null,
+      },
       booking: null,
       contactFlaggedAt: null,
     },

@@ -264,6 +264,18 @@ fact. Module: `modules/dishes/`. Spec:
   The allergy-conflict replacement still goes through; an admin may still
   change them (`menuFrozenOverride` in the audit log); the chef's re-pin is
   refused, and checks the client's allergies again before the freeze.
+- **Late confirmation** (MajorD, 15/12): a prestation confirmed late
+  (`concluded_at`, else `created_at`) is not frozen on arrival. Its dishes keep
+  24 h after the confirmation and its shopping list 12 h, never past 12 h before
+  the start, nor earlier than the usual 72 h / noon the day before
+  (`lateDeadline` in `menu-freeze.rules.ts`, used by `frozenSince` and
+  `shoppingDeadline`). Accepting a proposal sets `concluded_at`.
+- **Delays adjustable without a deploy** (MajorD, 15/12): `platform_settings` rows
+  `freeze_delays` (`menuFreezeHours`, `lateMenuGraceHours`, `lateListGraceHours`,
+  `floorHours`) and `proposal_delays` (`answerHours`, `cutoffHours`,
+  `minLeadHours`), written from the Supabase notebooks « Délais de gel et de
+  proposition ». `DelaySettingsRefresher` reads them every minute into the
+  synchronous rules; a missing or invalid field keeps its default.
 - **Allergies warn, the client decides** (decision of 29/11): a menu still needs
   the client's answer to the allergy question (`ALLERGIES_NOT_DECLARED`). A dish
   holding a declared allergen, or whose allergens are not verified, is refused
@@ -488,6 +500,13 @@ pure rules).
     published under the usual rules. `dropped`: archived; the bookings keep it.
     Delivering a prestation with undecided express dishes notifies the batch
     cooker in-app (`express_dish.decide`).
+- **Free offer** (MajorD, 14/12): `POST /me/chef/quotes`. The batch cooker
+  writes what a client writes in a request (title, day, slot, persons, dishes,
+  cuisine, brief, no diets) and prices it in the same call, for a client they
+  know (booking, conversation or request). It is a request with
+  `proposedByChef: true` and its offer on it, at the client's profile address;
+  the client answers it like any offer. A refused offer deletes the request;
+  withdrawn or expired, a free offer is `cancelled`, not sent back to `submitted`.
 - **What a batch cooker sees**: the town and a short client name until the offer
   is accepted, the street and contact details after. A client never sees the net
   nor the rate. Why a batch cooker declined is for admins only.
@@ -500,7 +519,7 @@ pure rules).
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Signed in    | `GET /pricing-rules`                                                                                                                |
 | Client       | `POST /quotes`, `GET /me/quotes`, `GET\|DELETE /me/quotes/:id`, `POST /me/quotes/:id/offers/:offerId/accept\|decline`               |
-| Batch cooker | `GET /me/chef/quotes`, `GET …/:id`, `POST …/:id/offers`, `POST …/:id/offers/:offerId/withdraw`, `POST …/:id/decline`                |
+| Batch cooker | `GET\|POST /me/chef/quotes` (POST: free offer), `GET …/:id`, `POST …/:id/offers`, `POST …/:id/offers/:offerId/withdraw`, `POST …/:id/decline`                |
 | Batch cooker | `GET /me/express-dishes`, `POST /me/express-dishes/:id/decision`                                                                    |
 | Both sides   | `POST /me/conversations` with `quoteId`: talk before an offer is accepted                                                           |
 | Admin        | `GET /admin/quotes[?status=&filter=needs_chef]`, `GET\|PATCH …/:id`, `POST …/:id/offers`, `GET\|PATCH /admin/settings/commission`   |
@@ -561,7 +580,13 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
   (for a client the batch cooker already knows) and `POST /admin/bookings`
   (availability not checked, audited) make it `pending`, priced on the server:
   paying it confirms it, and unpaid it holds the slot 72 h before it is
-  cancelled. A client booking with `paymentMethod` is a CGV V1 request instead:
+  cancelled. **Except a batch cooker's** (`POST /chef/bookings`, MajorD 15/12): it
+  is a proposal (`bookings.proposal_accept_by`) the client accepts
+  (`POST /me/bookings/:id/proposal/accept`, booking boxes in the body) or declines
+  (`…/proposal/decline`) within 72 h, cut 12 h before the start (24 h ahead at
+  least, `PROPOSAL_TOO_LATE`). Accepted, it is `confirmed`, `payment_method` null,
+  `proposal_accepted_at` set, and paid after the session; unanswered, the hourly
+  hold job cancels it. Nothing is payable before the answer. A client booking with `paymentMethod` is a CGV V1 request instead:
   card saved, the batch cooker accepts within 48 h, charged after the session. See _Booking lifecycle_ in [`docs/architecture.md`](docs/architecture.md).
 
 | Actor        | Routes                                                                                                                                             |
@@ -600,6 +625,8 @@ and the admin inbox they feed. Module `modules/contact/`. Senders have no accoun
 | Admin  | `GET /admin/contact-messages[?status=]`, `GET …/counts`, `GET …/:id`, `PATCH …/:id`, `POST …/:id/reply`            |
 
 ### Logging and debugging
+
+Who does what between PostHog, Sentry, Railway logs and `audit_log`, the KPIs to follow and how to read each tool: [`docs/suivi-technique.md`](docs/suivi-technique.md).
 
 - `LOG_JSON=true` (default in production) makes both the Nest app logs and the
   Fastify access logs JSON lines, which Railway's log explorer can filter by

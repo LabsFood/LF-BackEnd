@@ -101,9 +101,12 @@ export class ChefBookingsController {
     description:
       'Earliest first, as an agenda reads. `?clientId=` keeps one client’s; `status`, ' +
       '`from` and `to` (on the start) narrow it down.\n\n' +
-      '`netCents` is what I earn: the paid part keeps the commission taken at payment, ' +
-      'the rest is priced as its payment would be (a custom request keeps its offer’s ' +
-      'deal). `commissionEstimated` stays true until it is fully paid. `collectedNetCents` ' +
+      '`netCents` is what I am paid, computed as the payout computes it (before the CESU ' +
+      'fee of a CESU payment): under « prix net » the SAS takes the VAT out ' +
+      '(`vatCents`), then its commission on the price before VAT (`commissionCents`). ' +
+      'The paid part keeps the rate taken at payment, the rest is priced as its ' +
+      'payment would be (a custom request keeps its offer’s rate). ' +
+      '`commissionEstimated` stays true until it is fully paid. `collectedNetCents` ' +
       'is only what has come in, after its commission: use it for “encaissé”, not `netCents`. ' +
       'The client shows ' +
       'as first name and initial.',
@@ -140,8 +143,11 @@ export class ChefBookingsController {
     summary: 'Book for one of my clients',
     description:
       'For a client I already know: a booking or a conversation between us. Created ' +
-      '`pending`, on one of my offers, at a time I am free; the client accepts it by ' +
-      'paying it, within 72 h (the older pay-to-confirm model).',
+      '`pending`, on one of my offers, at a time I am free, as a proposal (MajorD ' +
+      '15/12): the client accepts it (`POST /me/bookings/:id/proposal/accept`) before ' +
+      '`proposal.acceptBy` (72 h, cut 12 h before the start), then it is `confirmed` ' +
+      'and paid after the session. Unanswered, it is cancelled. At least 24 h ahead, ' +
+      'else `422 PROPOSAL_TOO_LATE`.',
   })
   @ApiCreatedResponse({ description: 'The prestation.', example: BOOKING_DETAIL_EXAMPLE })
   @ApiNotFoundResponse({ description: '`OFFER_NOT_FOUND` or `CLIENT_NOT_FOUND`.' })

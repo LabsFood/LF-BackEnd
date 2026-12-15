@@ -15,6 +15,9 @@ Sentry.init({
   // SENTRY_ENVIRONMENT=develop keeps its events, traces and check-ins out of production.
   environment: process.env.SENTRY_ENVIRONMENT ?? process.env.ENVIRONMENT ?? 'development',
   // The deployment the log lines name as `version` (LOG_BASE in app-logger.ts).
-  release: process.env.DD_VERSION ?? process.env.RAILWAY_GIT_COMMIT_SHA,
+  release:
+    process.env.DD_VERSION ??
+    process.env.RAILWAY_GIT_COMMIT_SHA ??
+    (process.env.APP_VERSION || undefined),
   tracesSampleRate: process.env.ENVIRONMENT === 'production' ? 0.1 : 1,
 });

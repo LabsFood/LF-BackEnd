@@ -1,3 +1,4 @@
+import { netPrice, SERVICE_VAT_RATE_BPS } from '../../payments/payouts/net-price';
 import {
   expressDecisionBlock,
   offerDishLines,
@@ -12,9 +13,37 @@ describe('quote rules', () => {
       // 15 %: 85 % of the client price is the net.
       expect(priceOffer(17_000, 1500)).toEqual({
         clientPriceCents: 20_000,
+        vatRateBps: 0,
+        vatCents: 0,
         commissionCents: 3_000,
         afterTaxCreditCents: 10_000,
       });
+    });
+
+    it('adds the seller’s VAT on top, so the batch cooker gets their net (MajorD, 14/12)', () => {
+      // 85 € net: 100 € HT, 15 € to Lab’s Food, 10 € of VAT, the client sees 110 €.
+      expect(priceOffer(8_500, 1500, 1000)).toEqual({
+        clientPriceCents: 11_000,
+        vatRateBps: 1000,
+        vatCents: 1_000,
+        commissionCents: 1_500,
+        afterTaxCreditCents: 5_500,
+      });
+    });
+
+    it('is the exact inverse of the payout, to the cent', () => {
+      for (const rate of [0, 1000, 1500, 2000]) {
+        for (let net = 1_000; net <= 60_000; net += 7) {
+          const { clientPriceCents } = priceOffer(net, rate, SERVICE_VAT_RATE_BPS);
+          const paid = netPrice({
+            amountTtcCents: clientPriceCents,
+            vatRateBps: SERVICE_VAT_RATE_BPS,
+            commissionRateBps: rate,
+            cesuFeeBps: 0,
+          });
+          expect(paid.netCents).toBe(net);
+        }
+      }
     });
 
     it('rounds to the cent once', () => {

@@ -19,6 +19,7 @@ import { TAGS } from '../../common/swagger/tags';
 import {
   CatalogCommune,
   CommunesCatalogService,
+  departmentName,
 } from '../../integrations/communes-catalog.service';
 import {
   isMetropolitanRegion,
@@ -54,6 +55,16 @@ const shaped = (c: CatalogCommune) => ({
   department: c.department,
   region: c.region,
   country: c.country ?? 'FR',
+});
+
+/**
+ * What a search sends: the same, plus what tells two namesakes apart on screen (a
+ * postcode, the department in words). The URSSAF dossier's birth commune reads it.
+ */
+const found = (c: CatalogCommune) => ({
+  ...shaped(c),
+  postcode: c.postcodes[0] ?? null,
+  departmentName: departmentName(c.department),
 });
 
 const METRO_CODES: ReadonlySet<string> = new Set(METROPOLITAN_REGIONS.map((r) => r.code));
@@ -133,7 +144,8 @@ export class ReferentialsController {
     description:
       'Exactly one of `q` or `postcode`. `q` (2 characters at least) searches every ' +
       'commune of metropolitan France by name, accents, case and hyphens aside: a name ' +
-      'that starts with it first, then the most populated; 20 at most. `postcode` lists ' +
+      'that starts with it first, then the most populated; 20 at most. `scope=france` ' +
+      'widens it to overseas France (a birthplace). `postcode` lists ' +
       'the communes a postcode serves, anywhere in France (none for an unknown one). ' +
       'Monaco (98000, `country` `MC`) is found both ways. ' +
       'From the official commune base, refreshed weekly, served from memory: never ' +
@@ -141,8 +153,11 @@ export class ReferentialsController {
   })
   @ApiQuery({ name: 'q', required: false, example: 'moug' })
   @ApiQuery({ name: 'postcode', required: false, example: '06250' })
+  @ApiQuery({ name: 'scope', required: false, enum: ['metro', 'france'] })
   @ApiOkResponse({
-    description: 'The communes found, as name, INSEE code, department and region.',
+    description:
+      'The communes found, as name, INSEE code, department and region, with a ' +
+      'postcode (the first one) and the department name.',
     schema: {
       example: {
         communes: [
@@ -152,21 +167,26 @@ export class ReferentialsController {
             department: '06',
             region: '93',
             country: 'FR',
+            postcode: '06250',
+            departmentName: 'Alpes-Maritimes',
           },
         ],
       },
     },
   })
-  findCommunes(@Query('q') q?: string, @Query('postcode') postcode?: string) {
+  findCommunes(
+    @Query('q') q?: string,
+    @Query('postcode') postcode?: string,
+    @Query('scope') scope?: string,
+  ) {
     const text = q?.trim() ?? '';
     const code = postcode?.trim() ?? '';
     if (code && !text && POSTCODE.test(code)) {
-      return { communes: this.catalog.byPostcode(code).map(shaped) };
+      return { communes: this.catalog.byPostcode(code).map(found) };
     }
     if (text.length >= 2 && text.length <= 80 && !code) {
-      return {
-        communes: this.catalog.search(text, { regions: METRO_CODES }).map(shaped),
-      };
+      const regions = scope === 'france' ? undefined : METRO_CODES;
+      return { communes: this.catalog.search(text, { regions }).map(found) };
     }
     throw new BadRequestException({
       code: 'COMMUNES_QUERY_INVALID',

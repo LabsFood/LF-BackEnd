@@ -187,6 +187,14 @@ interface RequirementEntry {
   errors?: unknown[] | null;
 }
 
+/** Stripe's message, shortened, any email in it masked. */
+export function stripeMessageOf(error: unknown): string | undefined {
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === 'string'
+    ? message.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email]').slice(0, 300)
+    : undefined;
+}
+
 /**
  * Open requirements of a connected account. `null` when Stripe cannot be read, so the
  * caller falls back to the mirrored flags instead of failing the whole status.
@@ -208,6 +216,9 @@ export async function getAccountRequirements(
       event: 'stripe.v2_call_failed',
       step: 'get_requirements',
       ...stripeErrorFields(error),
+      // Stripe's own sentence, emails masked: without it this line carried only
+      // empty fields (03 and 04/12) and the cause stayed unknown.
+      stripeMessage: stripeMessageOf(error),
     });
     return null;
   }
