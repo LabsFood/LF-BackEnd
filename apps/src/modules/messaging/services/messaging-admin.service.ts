@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 
 import { AuditService } from '../../../common/audit/audit.service';
 import {
@@ -151,6 +151,26 @@ export class MessagingAdminService {
 
   async markRead(id: string): Promise<void> {
     await this.clearUnread(await this.messaging.loadConversation(id));
+  }
+
+  /**
+   * "To answer later": the shared inbox counts the thread as unread again. Only
+   * support threads have an unread state for the team.
+   */
+  async markUnread(id: string): Promise<void> {
+    const conversation = await this.messaging.loadConversation(id);
+    if (conversation.type !== 'support') {
+      throw new ConflictException({
+        code: 'NOT_A_SUPPORT_CONVERSATION',
+        message: 'Only a support conversation can be marked as unread.',
+      });
+    }
+    if (conversation.adminUnreadCount > 0) return;
+    await this.prisma.conversation.update({
+      where: { id },
+      data: { adminUnreadCount: 1 },
+    });
+    this.notifyAdmins(id);
   }
 
   /** "Seen, nothing to do": takes the thread out of the flagged queue. */
