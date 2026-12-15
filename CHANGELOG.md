@@ -1,3 +1,19 @@
+## [2.13.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.12.0...v2.13.0) (2026-12-15)
+
+### Features
+
+* **bookings:** proposition du batch cooker à accepter et gel adapté à la confirmation ([4665e6c](https://github.com/LabsFood/LF-BackEnd/commit/4665e6c28c947a2ab4a0819813c05be34d010d71))
+* **chef-onboarding:** la file des candidatures sans les approuvées, avec la dernière connexion ([e418e6b](https://github.com/LabsFood/LF-BackEnd/commit/e418e6bae2157801b5e81bd2c0a240493c421107))
+* **messaging:** fiche du batch cooker au support, vitrine du batch cooker pour le client ([59cc3c3](https://github.com/LabsFood/LF-BackEnd/commit/59cc3c3eb067acfdfd5f7d5b7710341fea57f491))
+* **quotes:** offre libre du batch cooker ([a15597f](https://github.com/LabsFood/LF-BackEnd/commit/a15597fb792b5ce0f414576ec6627be507be17b6))
+
+### Bug Fixes
+
+* **logs:** journaux API lisibles, version de build et connexion plus rapide ([#159](https://github.com/LabsFood/LF-BackEnd/issues/159)) ([cc79a76](https://github.com/LabsFood/LF-BackEnd/commit/cc79a76bd2ffcaae5d11d132aa80551b5592a4ef))
+* **quotes:** le batch cooker touche le net de son offre, TVA ajoutée au prix client ([#163](https://github.com/LabsFood/LF-BackEnd/issues/163)) ([104bcb9](https://github.com/LabsFood/LF-BackEnd/commit/104bcb9a9c084a1e8e9386d6658056203cb40297))
+* **referentials:** communes de naissance via l'API, toute la France ([#160](https://github.com/LabsFood/LF-BackEnd/issues/160)) ([44f32bb](https://github.com/LabsFood/LF-BackEnd/commit/44f32bbf732d041132c8004c63bdb85387ed7d09))
+* **users:** une seule lecture Clerk par visite, plus une par appel ([ad13efc](https://github.com/LabsFood/LF-BackEnd/commit/ad13efc6b6972e0723499e9645f60df68eece581))
+
 ## [2.12.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.11.0...v2.12.0) (2026-12-10)
 
 ### Features
