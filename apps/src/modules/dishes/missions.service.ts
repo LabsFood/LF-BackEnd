@@ -524,7 +524,7 @@ export class MissionsService {
   async shoppingList(clerkUserId: string, bookingId: string) {
     const { booking, role } = await this.access(clerkUserId, bookingId);
     const forClient = role === 'client';
-    const frozen = new Date() >= shoppingDeadline(booking.startsAt);
+    const frozen = new Date() >= shoppingDeadline(booking);
     return this.withMission(
       booking,
       await this.lists.view(bookingId, {
@@ -542,7 +542,7 @@ export class MissionsService {
   async sendShoppingList(clerkUserId: string, bookingId: string) {
     const { booking } = await this.asChef(clerkUserId, bookingId);
     if (booking.shoppingByClient) throw shoppingByClient();
-    const deadline = shoppingDeadline(booking.startsAt);
+    const deadline = shoppingDeadline(booking);
     if (new Date() >= deadline) throw shoppingListFrozen(deadline);
 
     const { version } = await this.lists.send(bookingId);
@@ -606,7 +606,7 @@ export class MissionsService {
     const { version, marks } = await this.lists.submit(
       bookingId,
       answer,
-      shoppingDeadline(booking.startsAt),
+      shoppingDeadline(booking),
     );
     // The count only: a comment is the client's words, and may say what they eat.
     this.logger.log({ event: 'shopping_list.final_received', bookingId, version, marks });
@@ -637,7 +637,7 @@ export class MissionsService {
     const { version, marks, notify } = await this.lists.saveMarks(
       bookingId,
       answer,
-      shoppingDeadline(booking.startsAt),
+      shoppingDeadline(booking),
     );
     // The count only: a comment is the client's words.
     this.logger.log({ event: 'shopping_list.marks_saved', bookingId, version, marks });
@@ -663,7 +663,7 @@ export class MissionsService {
   ) {
     const { booking } = await this.asChef(clerkUserId, bookingId);
     if (booking.shoppingByClient) throw shoppingByClient();
-    const deadline = shoppingDeadline(booking.startsAt);
+    const deadline = shoppingDeadline(booking);
     if (new Date() >= deadline) throw shoppingListFrozen(deadline);
 
     const { replies: count, notify } = await this.lists.reply(bookingId, replies);
@@ -826,7 +826,7 @@ export class MissionsService {
       });
     }
     // Recettes lot 3 (LF-0269): the client's menu is frozen 72 hours before.
-    if (isMenuFrozen(booking.startsAt)) throw menuFrozen(frozenSince(booking.startsAt));
+    if (isMenuFrozen(booking)) throw menuFrozen(frozenSince(booking));
     // The current versions may carry an allergen the pinned ones did not: the client's
     // allergies are checked again, as when the menu was written (lot 1).
     const [client, quote] = await Promise.all([
@@ -940,7 +940,7 @@ export class MissionsService {
     },
     list: Awaited<ReturnType<ShoppingListsService['view']>>,
   ) {
-    const deadline = shoppingDeadline(booking.startsAt);
+    const deadline = shoppingDeadline(booking);
     return {
       missionId: booking.id,
       persons: booking.persons,

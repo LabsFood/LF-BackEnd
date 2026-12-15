@@ -82,6 +82,8 @@ export class ShoppingRemindersCron {
         select: {
           id: true,
           startsAt: true,
+          concludedAt: true,
+          createdAt: true,
           shoppingByClient: true,
           clientId: true,
           groceriesValidatedAt: true,

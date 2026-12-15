@@ -143,8 +143,11 @@ export class ChefBookingsController {
     summary: 'Book for one of my clients',
     description:
       'For a client I already know: a booking or a conversation between us. Created ' +
-      '`pending`, on one of my offers, at a time I am free; the client accepts it by ' +
-      'paying it, within 72 h (the older pay-to-confirm model).',
+      '`pending`, on one of my offers, at a time I am free, as a proposal (MajorD ' +
+      '15/12): the client accepts it (`POST /me/bookings/:id/proposal/accept`) before ' +
+      '`proposal.acceptBy` (72 h, cut 12 h before the start), then it is `confirmed` ' +
+      'and paid after the session. Unanswered, it is cancelled. At least 24 h ahead, ' +
+      'else `422 PROPOSAL_TOO_LATE`.',
   })
   @ApiCreatedResponse({ description: 'The prestation.', example: BOOKING_DETAIL_EXAMPLE })
   @ApiNotFoundResponse({ description: '`OFFER_NOT_FOUND` or `CLIENT_NOT_FOUND`.' })

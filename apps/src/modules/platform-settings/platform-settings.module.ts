@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { UsersModule } from '../users/users.module';
+import { DelaySettingsRefresher } from './delay-settings';
 import { PlatformSettingsController } from './platform-settings.controller';
 import { PlatformSettingsService } from './platform-settings.service';
 
@@ -8,7 +9,7 @@ import { PlatformSettingsService } from './platform-settings.service';
 @Module({
   imports: [UsersModule],
   controllers: [PlatformSettingsController],
-  providers: [PlatformSettingsService],
+  providers: [PlatformSettingsService, DelaySettingsRefresher],
   exports: [PlatformSettingsService],
 })
 export class PlatformSettingsModule {}

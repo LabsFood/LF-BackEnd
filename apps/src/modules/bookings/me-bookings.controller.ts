@@ -290,6 +290,56 @@ export class MeBookingsController {
     return this.bookings.consent(user.userId, id, body);
   }
 
+  @Post(':id/proposal/accept')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Accept a proposal from my batch cooker',
+    description:
+      'A booking a batch cooker proposed on one of their formules (`proposal` set, ' +
+      'MajorD 15/12) waits for my answer until `proposal.acceptBy`: 72 h, cut 12 h ' +
+      'before the start. Accepting ticks the booking boxes it needs (same body as ' +
+      '`/consents`) and makes it `confirmed`; it is paid after the session.',
+  })
+  @ApiBookingId()
+  @ApiOkResponse({ description: 'The booking.', example: CLIENT_DETAIL })
+  @ApiNotFoundResponse({
+    description: '`BOOKING_NOT_FOUND`: no such booking, or not mine.',
+  })
+  @ApiConflictResponse({
+    description: '`NOT_A_PROPOSAL`, `PROPOSAL_EXPIRED` or `CHANGED_MEANWHILE`.',
+  })
+  @ApiUnprocessableEntityResponse({
+    description: '`CONTRACT_CONSENT_REQUIRED`: a box it needs is still missing.',
+  })
+  @ApiClerkAuthResponses()
+  acceptProposal(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: ContractConsentsDto,
+  ) {
+    return this.bookings.acceptProposal(user.userId, id, body);
+  }
+
+  @Post(':id/proposal/decline')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Turn down a proposal from my batch cooker',
+    description: 'The booking is cancelled and the slot freed; the batch cooker is told.',
+  })
+  @ApiBookingId()
+  @ApiOkResponse({ description: 'The booking.', example: CLIENT_DETAIL })
+  @ApiNotFoundResponse({
+    description: '`BOOKING_NOT_FOUND`: no such booking, or not mine.',
+  })
+  @ApiConflictResponse({ description: '`NOT_A_PROPOSAL` or `PROPOSAL_EXPIRED`.' })
+  @ApiClerkAuthResponses()
+  declineProposal(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.bookings.declineProposal(user.userId, id);
+  }
+
   @Post(':id/withdrawal')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

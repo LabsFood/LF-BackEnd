@@ -292,6 +292,10 @@ model Booking {
   /// When the request reached the batch cooker (card saved), and their deadline (5.2).
   requestedAt               DateTime?               @map("requested_at") @db.Timestamptz(6)
   acceptBy                  DateTime?               @map("accept_by") @db.Timestamptz(6)
+  /// A batch cooker's proposal (MajorD, 15/12): the client accepts it before this, else it falls. Null: not a proposal.
+  proposalAcceptBy          DateTime?               @map("proposal_accept_by") @db.Timestamptz(6)
+  /// When the client accepted the proposal: the booking became `confirmed`, paid after the session.
+  proposalAcceptedAt        DateTime?               @map("proposal_accepted_at") @db.Timestamptz(6)
   acceptedAt                DateTime?               @map("accepted_at") @db.Timestamptz(6)
   refusedAt                 DateTime?               @map("refused_at") @db.Timestamptz(6)
   refusalReason             String?                 @map("refusal_reason") @db.VarChar(500)

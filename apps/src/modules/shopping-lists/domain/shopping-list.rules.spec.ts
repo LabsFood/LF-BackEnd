@@ -44,6 +44,28 @@ describe('shoppingDeadline (§10.7: noon, Paris time, the day before)', () => {
   });
 });
 
+describe('shoppingDeadline for a prestation confirmed late (MajorD, 15/12)', () => {
+  const startsAt = at('2026-11-05T18:00:00.000Z');
+
+  it('keeps noon the day before when confirmed early', () => {
+    expect(
+      shoppingDeadline({ startsAt, concludedAt: at('2026-11-01T09:00:00.000Z') }),
+    ).toEqual(at('2026-11-04T11:00:00.000Z'));
+  });
+
+  it('keeps 12 hours after its confirmation', () => {
+    expect(
+      shoppingDeadline({ startsAt, concludedAt: at('2026-11-04T10:00:00.000Z') }),
+    ).toEqual(at('2026-11-04T22:00:00.000Z'));
+  });
+
+  it('closes 12 hours before the start at the latest', () => {
+    expect(
+      shoppingDeadline({ startsAt, concludedAt: at('2026-11-05T02:00:00.000Z') }),
+    ).toEqual(at('2026-11-05T06:00:00.000Z'));
+  });
+});
+
 describe('listStatus', () => {
   it.each([
     ['preparing', { version: 0, sentAt: null, finalReceivedAt: null }, BEFORE],

@@ -66,6 +66,7 @@ import { contractConsentRequired } from './domain/contract.errors';
 import type { EarningsRates } from './domain/earnings';
 import { frozenSince, isMenuFrozen } from './domain/menu-freeze.rules';
 import { mealCountProblem } from './domain/meal-count.rules';
+import { proposalAcceptBy as proposalDeadline } from './domain/proposal.rules';
 import {
   acceptedConsents,
   chefShops,
@@ -132,6 +133,8 @@ const UNPAID_HOLD = {
   status: 'pending',
   // A CGV V1 request waits for the batch cooker, not for a payment.
   paymentMethod: null,
+  // A batch cooker's proposal waits for the client's answer, not for a payment.
+  proposalAcceptBy: null,
   payments: { none: MONEY_IN },
 } satisfies Prisma.BookingWhereInput;
 
@@ -408,6 +411,17 @@ export class BookingsService {
     }
 
     const endsAt = new Date(dto.startsAt.getTime() + offer.durationMinutes * 60_000);
+    // A batch cooker proposes (MajorD, 15/12): the client accepts before it is confirmed.
+    const proposalAcceptBy =
+      caller.role === 'chef' && !paymentMethod
+        ? proposalDeadline(now, dto.startsAt)
+        : null;
+    if (caller.role === 'chef' && !paymentMethod && !proposalAcceptBy) {
+      throw new UnprocessableEntityException({
+        code: 'PROPOSAL_TOO_LATE',
+        message: 'A proposal is made 24 hours before the start at least.',
+      });
+    }
     // An admin books on support's word: the override is audited below.
     if (caller.role !== 'admin') {
       await this.availability.assertBookable(offer.chefProfileId, dto.startsAt, endsAt);
@@ -442,6 +456,7 @@ export class BookingsService {
             shoppingByClient,
             status: 'pending',
             paymentMethod,
+            proposalAcceptBy,
             extraMeals: dto.extraMeals ?? 0,
             ...amounts,
             currency: offer.currency,
@@ -482,6 +497,19 @@ export class BookingsService {
     });
     if (consents.contractVersion) await this.recordConsents(caller.userId, id, consents);
     if (acks.size) await this.recordAllergyAck(caller.userId, id);
+    if (proposalAcceptBy) {
+      try {
+        await this.notifications.notify(clientId, 'booking.proposed', {
+          type: 'booking',
+          id,
+        });
+      } catch (error) {
+        this.logger.error(
+          { event: 'booking.proposal_notice_failed', bookingId: id },
+          stackOf(error),
+        );
+      }
+    }
     if (caller.role === 'admin') {
       await this.audit.record({
         actorType: 'admin',
@@ -573,7 +601,7 @@ export class BookingsService {
 
     // Recettes lot 3 (LF-0269, R40): 72 hours before the start the dishes no longer
     // change. A Lab's Food admin may still, for support, and it is recorded below.
-    const frozenMenuEdit = meals !== undefined && isMenuFrozen(booking.startsAt, now);
+    const frozenMenuEdit = meals !== undefined && isMenuFrozen(booking, now);
     if (meals !== undefined || fields.extraMeals !== undefined) {
       assertMealCount(
         booking.serviceOffer.mealsIncluded,
@@ -581,7 +609,7 @@ export class BookingsService {
         fields.extraMeals ?? booking.extraMeals,
       );
     }
-    if (frozenMenuEdit && !admin) throw menuFrozen(frozenSince(booking.startsAt));
+    if (frozenMenuEdit && !admin) throw menuFrozen(frozenSince(booking));
 
     const moving = status !== undefined && status !== booking.status;
     if (moving) await this.assertMove(caller, booking, status, now);
@@ -787,6 +815,8 @@ export class BookingsService {
         status: true,
         clientId: true,
         startsAt: true,
+        concludedAt: true,
+        createdAt: true,
         chefProfileId: true,
         quote: { select: { allergies: true } },
         bookingMeals: {
@@ -914,11 +944,19 @@ export class BookingsService {
     }
   }
 
-  private async refreshList(id: string, booking: { clientId: string; startsAt: Date }) {
+  private async refreshList(
+    id: string,
+    booking: {
+      clientId: string;
+      startsAt: Date;
+      concludedAt: Date | null;
+      createdAt: Date;
+    },
+  ) {
     try {
       const version = await this.lists.refreshAfterMenuChange(
         id,
-        shoppingDeadline(booking.startsAt),
+        shoppingDeadline(booking),
       );
       if (version === null) return;
       this.logger.log({
@@ -1074,10 +1112,13 @@ export class BookingsService {
         });
       }
 
+      const proposals = await this.expireProposals(now);
+
       this.logger.log({
         event: 'job.unpaid_holds',
         reminded,
         expired,
+        proposals,
         ms: Date.now() - started,
       });
       return { reminded, expired };
@@ -1143,6 +1184,163 @@ export class BookingsService {
       .catch(changedMeanwhile);
     if (consents.contractVersion) await this.recordConsents(caller.userId, id, consents);
     return this.view(caller, id);
+  }
+
+  // ── A batch cooker's proposal (MajorD, 15/12) ────────────────────────────
+
+  /**
+   * The client accepts a proposal: the booking is `confirmed` and paid after the
+   * session, like an accepted offer. The booking boxes it needs are ticked here,
+   * in the same call; the contract is concluded now.
+   */
+  async acceptProposal(clerkUserId: string, id: string, dto: ContractConsentsDto) {
+    const caller = await this.caller('client', clerkUserId);
+    const now = new Date();
+    const booking = await this.openProposal(caller, id, now);
+
+    const consents = mergeConsents(booking, acceptedConsents(dto, now));
+    const missing = contractGaps(consents, {
+      chefShops: chefShops(booking.serviceOffer, booking),
+      startsAt: booking.startsAt,
+      latestConclusion: now,
+      bookedAt: booking.createdAt,
+    });
+    if (missing.length) throw contractConsentRequired(missing, 'booking');
+
+    await this.prisma.booking
+      .update({
+        where: { id, status: 'pending', proposalAcceptedAt: null },
+        data: {
+          ...consents,
+          ...mandateProof(
+            !booking.deboursMandateAcceptedAt &&
+              consents.deboursMandateAcceptedAt !== null,
+            currentRequest(),
+          ),
+          status: 'confirmed',
+          proposalAcceptedAt: now,
+          concludedAt: now,
+        },
+      })
+      .catch(changedMeanwhile);
+    if (consents.contractVersion) await this.recordConsents(caller.userId, id, consents);
+    await this.audit.record({
+      actorType: 'client',
+      actorUserId: caller.userId,
+      action: 'booking.proposal_accepted',
+      subjectType: 'booking',
+      subjectId: id,
+    });
+    await this.tellChef(booking.chefProfile.userId, 'booking.proposal_accepted', id);
+    return this.view(caller, id);
+  }
+
+  /** The client turns a proposal down: the booking is cancelled, the slot freed. */
+  async declineProposal(clerkUserId: string, id: string) {
+    const caller = await this.caller('client', clerkUserId);
+    const booking = await this.openProposal(caller, id, new Date());
+    await this.prisma.booking
+      .update({
+        where: { id, status: 'pending', proposalAcceptedAt: null },
+        data: { status: 'cancelled' },
+      })
+      .catch(changedMeanwhile);
+    await this.audit.record({
+      actorType: 'client',
+      actorUserId: caller.userId,
+      action: 'booking.proposal_declined',
+      subjectType: 'booking',
+      subjectId: id,
+    });
+    await this.tellChef(booking.chefProfile.userId, 'booking.proposal_declined', id);
+    return this.view(caller, id);
+  }
+
+  /** A proposal of the caller's that still waits for an answer, else the reason why not. */
+  private async openProposal(caller: Caller, id: string, now: Date) {
+    const booking = await this.prisma.booking.findFirst({
+      where: { id, ...this.scope(caller) },
+      select: {
+        status: true,
+        startsAt: true,
+        createdAt: true,
+        shoppingByClient: true,
+        contractVersion: true,
+        cgvAcceptedAt: true,
+        deboursMandateAcceptedAt: true,
+        earlyExecutionRequestedAt: true,
+        proposalAcceptBy: true,
+        proposalAcceptedAt: true,
+        serviceOffer: { select: { shoppingIncluded: true } },
+        chefProfile: { select: { userId: true } },
+      },
+    });
+    if (!booking) throw notFound();
+    if (
+      !booking.proposalAcceptBy ||
+      booking.proposalAcceptedAt ||
+      booking.status !== 'pending'
+    ) {
+      throw new ConflictException({
+        code: 'NOT_A_PROPOSAL',
+        message: 'This booking does not wait for an answer.',
+      });
+    }
+    if (booking.proposalAcceptBy.getTime() <= now.getTime()) {
+      throw new ConflictException({
+        code: 'PROPOSAL_EXPIRED',
+        message: 'The time to answer this proposal has passed.',
+      });
+    }
+    return booking;
+  }
+
+  /** In-app only, best-effort: the answer is recorded whatever happens here. */
+  private async tellChef(userId: string, type: string, bookingId: string) {
+    try {
+      await this.notifications.notify(userId, type, { type: 'booking', id: bookingId });
+    } catch (error) {
+      this.logger.error(
+        { event: 'booking.proposal_notice_failed', bookingId },
+        stackOf(error),
+      );
+    }
+  }
+
+  /**
+   * Proposals nobody answered in time fall: cancelled, slot freed, the batch cooker
+   * told. Hourly with the unpaid holds; safe on several replicas (the update is the claim).
+   */
+  async expireProposals(now: Date = new Date()): Promise<number> {
+    const stale = await this.prisma.booking.findMany({
+      where: {
+        status: 'pending',
+        proposalAcceptedAt: null,
+        proposalAcceptBy: { lte: now },
+      },
+      select: { id: true, chefProfile: { select: { userId: true } } },
+    });
+    let expired = 0;
+    for (const booking of stale) {
+      const done = await this.prisma.booking.updateMany({
+        where: { id: booking.id, status: 'pending', proposalAcceptedAt: null },
+        data: { status: 'cancelled' },
+      });
+      if (done.count !== 1) continue;
+      expired += 1;
+      await this.audit.record({
+        actorType: 'system',
+        action: 'booking.proposal_expired',
+        subjectType: 'booking',
+        subjectId: booking.id,
+      });
+      await this.tellChef(
+        booking.chefProfile.userId,
+        'booking.proposal_expired',
+        booking.id,
+      );
+    }
+    return expired;
   }
 
   // ── Internals ─────────────────────────────────────────────────────────────

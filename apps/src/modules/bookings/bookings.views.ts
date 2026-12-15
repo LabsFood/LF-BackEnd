@@ -1,3 +1,5 @@
+import { proposalState } from './domain/proposal.rules';
+import { chefShops } from './domain/contract.rules';
 import { chargeDueAt, requestState } from './domain/booking-request.rules';
 import { ymd } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
@@ -42,7 +44,7 @@ export const BOOKING_LIST_INCLUDE = {
     },
   },
   chefProfile: { select: CHEF_CESU_INFO_SELECT },
-  serviceOffer: { select: { id: true, name: true } },
+  serviceOffer: { select: { id: true, name: true, shoppingIncluded: true } },
   // Money that came in, or a declaration waiting for its answer.
   // Recettes lot 6: the service only; groceries are paid apart.
   payments: {
@@ -191,7 +193,7 @@ export function toBookingListItem(
     allergyCheck: check.allergyCheck,
     allergyCheckReasons: check.allergyCheckReasons,
     // Recettes lot 3 (LF-0269): computed from `startsAt`, never stored.
-    ...menuFreeze(booking.startsAt),
+    ...menuFreeze(booking),
     meals: booking.bookingMeals.map((line) => ({
       mealId: line.mealId,
       name: line.meal.name,
@@ -220,7 +222,10 @@ export function toBookingListItem(
       }),
     },
     chef: { id: booking.chefProfile.id, displayName: booking.chefProfile.displayName },
-    serviceOffer: booking.serviceOffer,
+    serviceOffer: booking.serviceOffer && {
+      id: booking.serviceOffer.id,
+      name: booking.serviceOffer.name,
+    },
     /** `cb`, `avance_immediate`, `cesu`: a booking can be split between two. */
     // A card intent left `pending` may be abandoned for good: only money that came
     // in, or a CESU or URSSAF answer awaited, says how the booking is paid.
@@ -237,6 +242,19 @@ export function toBookingListItem(
      * card kept for it, and where the request to the batch cooker stands. Null on a
      * booking of the pay-to-confirm model.
      */
+    /**
+     * A batch cooker's proposal (MajorD, 15/12): the client accepts it before
+     * `acceptBy`, then it is `confirmed` and paid after the session. Null otherwise.
+     */
+    proposal: booking.proposalAcceptBy
+      ? {
+          state: proposalState(booking),
+          acceptBy: booking.proposalAcceptBy,
+          acceptedAt: booking.proposalAcceptedAt,
+          /** The client also gives the débours mandate when accepting. */
+          chefShops: chefShops(booking.serviceOffer, booking),
+        }
+      : null,
     request: booking.paymentMethod
       ? {
           paymentMethod: booking.paymentMethod,

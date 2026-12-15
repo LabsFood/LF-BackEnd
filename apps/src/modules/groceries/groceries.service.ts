@@ -68,6 +68,9 @@ const BOOKING_SELECT = {
   reference: true,
   status: true,
   startsAt: true,
+  // The shopping deadline follows the confirmation of a late prestation (15/12).
+  concludedAt: true,
+  createdAt: true,
   clientId: true,
   shoppingByClient: true,
   shoppingFeeCents: true,
@@ -300,7 +303,7 @@ export class GroceriesService {
             failedAt: run.holdFailedAt,
             failureCode: role === 'chef' ? null : run.holdFailureCode,
             /** Until this, a refused card can be changed; then the client shops. */
-            fixBefore: shoppingDeadline(booking.startsAt),
+            fixBefore: shoppingDeadline(booking),
           }
         : null,
       notice: run?.noticeSentAt
@@ -1807,7 +1810,7 @@ export class GroceriesService {
       take: 200,
     });
     for (const run of failed) {
-      if (now < shoppingDeadline(run.booking.startsAt)) continue;
+      if (now < shoppingDeadline(run.booking)) continue;
       await this.cancelRun(
         run,
         run.booking,
