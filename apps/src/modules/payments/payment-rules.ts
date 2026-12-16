@@ -111,13 +111,22 @@ export function assertPayable(
       message: 'This prestation is paid after it has taken place.',
     });
   }
-  const missing = contractGaps(booking, {
+  const missing = paymentConsentGaps(booking, now);
+  if (missing.length) throw contractConsentRequired(missing, 'payment');
+}
+
+/**
+ * The booking boxes a payment started now would still ask for. The payment screen
+ * shows them beside its button before the first click (`payment-options`), so the
+ * client ticks them and pays in one go.
+ */
+export function paymentConsentGaps(booking: ContractedBooking, now: Date = new Date()) {
+  return contractGaps(booking, {
     chefShops: chefShops(booking.serviceOffer, booking),
     startsAt: booking.startsAt,
     latestConclusion: now,
     bookedAt: booking.createdAt,
   });
-  if (missing.length) throw contractConsentRequired(missing, 'payment');
 }
 
 /**
