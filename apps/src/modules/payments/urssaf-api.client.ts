@@ -66,6 +66,10 @@ export interface UrssafApiConfig {
   idTiersFacturation?: string;
 }
 
+/** `applicationId` stays optional: URSSAF's archive gives none (see `call`). */
+type ResolvedApiConfig = Omit<Required<UrssafApiConfig>, 'applicationId'> &
+  Pick<UrssafApiConfig, 'applicationId'>;
+
 /** A failed call. `code` is URSSAF's own (`ERR_CMPT_BLOQUE`…) or one of ours. */
 export class UrssafApiError extends Error {
   constructor(
@@ -166,7 +170,7 @@ export class UrssafApiClient {
     });
   }
 
-  private settings(): Required<UrssafApiConfig> {
+  private settings(): ResolvedApiConfig {
     const api = this.config.get<UrssafApiConfig>('urssaf.api') ?? {};
     const {
       baseUrl,
@@ -176,7 +180,7 @@ export class UrssafApiClient {
       applicationId,
       idTiersFacturation,
     } = api;
-    if (!baseUrl || !tokenUrl || !clientId || !clientSecret || !applicationId) {
+    if (!baseUrl || !tokenUrl || !clientId || !clientSecret) {
       throw new UrssafApiError(
         0,
         'URSSAF_NOT_CONFIGURED',
@@ -188,12 +192,12 @@ export class UrssafApiClient {
       tokenUrl,
       clientId,
       clientSecret,
-      applicationId,
+      applicationId: applicationId?.trim() || undefined,
       idTiersFacturation: idTiersFacturation ?? '',
     };
   }
 
-  private async accessToken(api: Required<UrssafApiConfig>): Promise<string> {
+  private async accessToken(api: ResolvedApiConfig): Promise<string> {
     if (this.token && Date.now() < this.token.expiresAt - TOKEN_MARGIN_MS) {
       return this.token.value;
     }
@@ -284,7 +288,11 @@ export class UrssafApiClient {
               Authorization: `Bearer ${token}`,
               Accept: 'application/json',
               'Content-Type': 'application/json',
-              'recouv.application.id': api.applicationId,
+              // The bac-à-sable answers 500 ERREUR_TECHNIQUE when this header is sent
+              // (16/12/2026): only sent when URSSAF gives us a value.
+              ...(api.applicationId
+                ? { 'recouv.application.id': api.applicationId }
+                : {}),
               'x-request-id': requestId,
             },
             ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
