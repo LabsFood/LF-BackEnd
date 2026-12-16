@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 
-import { UrssafApiClient, UrssafApiError } from './urssaf-api.client';
+import { scrubForLog, UrssafApiClient, UrssafApiError } from './urssaf-api.client';
 
 const API = {
   baseUrl: 'https://api.example.test/atp/v1/tiersPrestations',
@@ -201,5 +201,36 @@ describe('UrssafApiClient', () => {
     await expect(client.registerClient({} as never)).rejects.toMatchObject({
       code: 'URSSAF_NOT_CONFIGURED',
     });
+  });
+});
+
+describe('scrubForLog', () => {
+  it('keeps the words, drops addresses and identifiers', () => {
+    expect(
+      scrubForLog(
+        'Client 11000000000104 inconnu (jeanne+x@exemple.fr, FR7630006000011234567890189)',
+      ),
+    ).toBe('Client [id] inconnu ([email], [id])');
+    expect(scrubForLog('Erreur technique')).toBe('Erreur technique');
+    expect(scrubForLog(undefined)).toBeUndefined();
+    expect(scrubForLog('x'.repeat(400))).toHaveLength(300);
+  });
+
+  it("logs URSSAF's message with the failed call", async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const { client } = setup([
+      token(),
+      json(500, { code: 'ERREUR_TECHNIQUE', message: 'Format de date invalide' }),
+    ]);
+    await expect(client.registerClient({} as never)).rejects.toBeInstanceOf(
+      UrssafApiError,
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'urssaf.call_failed',
+        code: 'ERREUR_TECHNIQUE',
+        message: 'Format de date invalide',
+      }),
+    );
   });
 });

@@ -78,10 +78,21 @@ export class UrssafApiError extends Error {
 }
 
 const SCOPE = 'homeplus.tiersprestations';
+const LOG_TEXT_MAX = 300;
 const TIMEOUT_MS = 15_000;
 const MAX_QUOTA_RETRIES = 2;
 /** A token is renewed a minute before it runs out. */
 const TOKEN_MARGIN_MS = 60_000;
+
+/** URSSAF's error text for the logs: no email, no long run of digits or letters+digits
+ * (IBAN, idClient, phone), cut to 300 characters. `undefined` stays out of the line. */
+export function scrubForLog(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  return text
+    .replace(/[\w.+%-]+@[\w-]+(\.[\w-]+)+/g, '[email]')
+    .replace(/\b(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,}\b/g, '[id]')
+    .slice(0, LOG_TEXT_MAX);
+}
 
 /**
  * The HTTP client of URSSAF's "tiers de prestation" API (OAuth2 client credentials).
@@ -295,7 +306,15 @@ export class UrssafApiClient {
     const first = (Array.isArray(body) ? body[0] : body) as
       { code?: string; message?: string; description?: string } | undefined;
     const code = first?.code ?? `HTTP_${status}`;
-    this.logger.warn({ event: 'urssaf.call_failed', status, code });
+    // URSSAF's own words are the only clue on a 500 `ERREUR_TECHNIQUE`: logged, scrubbed
+    // of anything that could be an address, an IBAN or an identifier.
+    this.logger.warn({
+      event: 'urssaf.call_failed',
+      status,
+      code,
+      message: scrubForLog(first?.message),
+      description: scrubForLog(first?.description),
+    });
     return new UrssafApiError(
       status,
       code,
