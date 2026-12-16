@@ -23,7 +23,12 @@ import { cesuCollector } from './cesu-collector';
 import { advanceAccepted, cesuAccepted, sasCollects, sasSapSet } from './chef-cesu-info';
 import { commissionForPayment } from './commission-policy';
 import { commissionDueAutomatically } from './domain/urssaf-mode.rules';
-import { assertPayable, CONTRACT_SELECT, paymentPhase } from './payment-rules';
+import {
+  assertPayable,
+  paymentConsentGaps,
+  CONTRACT_SELECT,
+  paymentPhase,
+} from './payment-rules';
 import {
   assertNoPendingCesu,
   bookingCoverage,
@@ -277,6 +282,13 @@ export class BookingPaymentsService {
         currency: booking.currency.toLowerCase(),
       },
       methods,
+      /**
+       * The booking boxes still to tick before paying (`CGV`, `DEBOURS_MANDATE`,
+       * `EARLY_EXECUTION`), shown beside the pay button. Ticked through
+       * `POST /me/bookings/{id}/consents`, or the payment answers 409
+       * `CONTRACT_CONSENT_REQUIRED`.
+       */
+      consentGaps: paymentConsentGaps(booking),
       /** CGV V1 (decision of 2026-11-19): the method chosen at booking, preselected. */
       chosenMethod:
         booking.paymentMethod === 'cb'

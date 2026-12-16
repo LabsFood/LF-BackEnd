@@ -420,6 +420,7 @@ export class UserWithProfileDto {
       cgvText: "J'ai lu et j'accepte les Conditions Générales de Vente.",
       deboursMandateText: "J'accepte le mandat de débours : …",
       earlyExecutionText: 'Je demande que la prestation commence avant la fin…',
+      earlyExecutionHelp: 'Une fois la prestation entièrement réalisée…',
     },
   })
   contractTerms?: {
@@ -428,6 +429,7 @@ export class UserWithProfileDto {
     cgvText: string;
     deboursMandateText: string;
     earlyExecutionText: string;
+    earlyExecutionHelp: string;
   };
 
   @ApiProperty({

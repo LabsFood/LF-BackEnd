@@ -89,6 +89,8 @@ export class UrssafApiError extends Error {
 }
 
 const SCOPE = 'homeplus.tiersprestations';
+/** Method 070's answer when no payment request matches the search. */
+const EMPTY_SEARCH = 'ERR_RECHERCHE_VIDE';
 const LOG_TEXT_MAX = 300;
 const TIMEOUT_MS = 15_000;
 const MAX_QUOTA_RETRIES = 2;
@@ -159,15 +161,27 @@ export class UrssafApiClient {
     return this.call('050', 'POST', '/demandePaiement', { body: bodies, subject });
   }
 
-  /** Method 070. */
-  searchPaymentRequests(
+  /**
+   * Method 070. URSSAF answers a search that matches nothing with a 400
+   * `ERR_RECHERCHE_VIDE` (seen on the sandbox, 16/12): that is an answer, not a
+   * failure, so it comes back as an empty list. Without this a deferred request,
+   * searched by its invoice number before it is sent, would never be sent.
+   */
+  async searchPaymentRequests(
     search: PaymentRequestSearch,
     subject?: UrssafCallSubject,
   ): Promise<{ errors?: unknown[]; infoDemandePaiements?: SearchedPaymentRequest[] }> {
-    return this.call('070', 'POST', '/demandePaiement/rechercher', {
-      body: search,
-      subject,
-    });
+    try {
+      return await this.call('070', 'POST', '/demandePaiement/rechercher', {
+        body: search,
+        subject,
+      });
+    } catch (error) {
+      if (error instanceof UrssafApiError && error.code === EMPTY_SEARCH) {
+        return { infoDemandePaiements: [] };
+      }
+      throw error;
+    }
   }
 
   private settings(): ResolvedApiConfig {
@@ -353,7 +367,8 @@ export class UrssafApiClient {
         this.logger.log({
           event: 'urssaf.call',
           operation,
-          method,
+          // Not `method`: the request or job context writes its own `method` over it.
+          httpMethod: method,
           path,
           status: response.status,
           urssafRequestId: requestId,
