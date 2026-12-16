@@ -234,3 +234,21 @@ describe('scrubForLog', () => {
     );
   });
 });
+
+describe('recouv.application.id', () => {
+  it('is left out when no application id is set', async () => {
+    const fetchMock = jest.fn();
+    fetchMock
+      .mockResolvedValueOnce(token())
+      .mockResolvedValueOnce(json(200, { idClient: 'c1' }));
+    jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
+    const client = new UrssafApiClient({
+      get: (key: string) =>
+        key === 'urssaf.api' ? { ...API, applicationId: '' } : undefined,
+    } as unknown as ConfigService);
+    await client.registerClient({} as never);
+    const headers = (fetchMock.mock.calls[1] as [string, RequestInit])[1]
+      .headers as Record<string, string>;
+    expect(headers).not.toHaveProperty('recouv.application.id');
+  });
+});
