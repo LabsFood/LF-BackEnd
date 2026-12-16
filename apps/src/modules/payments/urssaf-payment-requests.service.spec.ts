@@ -101,7 +101,7 @@ describe('UrssafPaymentRequestsService', () => {
           dateNaissanceClient: '1981-04-12T00:00:00.000Z',
           numFactureTiers: 'LF-CUS26-00001',
           dateFacture: '2026-12-08T00:00:00.000Z',
-          dateDebutEmploi: '2026-12-07T00:00:00.000Z',
+          dateDebutEmploi: '2026-12-07T19:30:00.000Z',
           mntFactureTTC: 180,
           mntFactureHT: 163.64,
           inputPrestations: [expect.objectContaining({ complement2: 'SAP100715036' })],

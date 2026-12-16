@@ -89,7 +89,9 @@ export class BookingPaymentsController {
       '`debitedLaterCents` is what URSSAF takes from their account afterwards.\n' +
       '- `urssaf` reason codes: `URSSAF_LINK_NONE` (offer `POST /me/urssaf-links`), ' +
       '`URSSAF_LINK_PENDING`, `URSSAF_LINK_REFUSED`, `URSSAF_DOSSIER_MISSING` (manual ' +
-      'mode: offer `PUT /me/urssaf-dossier` first). Never name the intermediary to the ' +
+      'mode: offer `PUT /me/urssaf-dossier` first), `URSSAF_SESSION_BEFORE_LINK` (the ' +
+      'session started before the client accepted the URSSAF registration: URSSAF would ' +
+      'refuse it). Never name the intermediary to the ' +
       'client: Lab’s Food handles the registration and the admin.\n' +
       '- `cesu` carries `payeeNan` and `payeeName`, the platform’s CRCESU affiliation ' +
       'the client pays on their issuer’s site (never the batch cooker’s), and ' +

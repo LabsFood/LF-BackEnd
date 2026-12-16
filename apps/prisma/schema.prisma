@@ -1919,6 +1919,10 @@ model UrssafClientDossier {
   transmissionState     String?   @map("transmission_state") @db.VarChar(16)
   transmissionCode      String?   @map("transmission_code") @db.VarChar(64)
   transmissionCheckedAt DateTime? @map("transmission_checked_at") @db.Timestamptz(6)
+  /// When the client accepted the registration, read from the 020 answer
+  /// (« Transmission de DP possible depuis le JJ/MM/AAAA HH:mi:ss », Paris time). A
+  /// session that starts before it is refused by URSSAF (`ERR_LIEN_PARTICULIER_PRESTATAIRE`).
+  transmissionSince     DateTime? @map("transmission_since") @db.Timestamptz(6)
   filledAt       DateTime  @default(now()) @map("filled_at") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   user           User      @relation(fields: [userId], references: [id], onDelete: Restrict, map: "fk_urssaf_client_dossiers_user_id")

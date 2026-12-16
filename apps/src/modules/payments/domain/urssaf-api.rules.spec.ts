@@ -11,6 +11,7 @@ import {
   toInscriptionBody,
   transmissionResult,
   toPaymentRequestBody,
+  transmissionSince,
 } from './urssaf-api.rules';
 
 const DOSSIER: UrssafDossier = {
@@ -452,5 +453,21 @@ describe('closesLink', () => {
     expect(closesLink(['ERR_FACTURE_DOUBLON'])).toBe(false);
     expect(closesLink(['PARAM_INVALIDE'])).toBe(false);
     expect(closesLink([])).toBe(false);
+  });
+});
+
+describe('transmissionSince', () => {
+  it('reads the acceptance date of APPAREILLAGE_VALIDE, Paris time', () => {
+    expect(
+      transmissionSince('Transmission de DP possible depuis le 16/12/2026 17:02:11'),
+    ).toEqual(new Date('2026-12-16T16:02:11Z'));
+    expect(transmissionSince('… depuis le 01/07/2026 09:30:00')).toEqual(
+      new Date('2026-07-01T07:30:00Z'),
+    );
+  });
+
+  it('gives null when there is no date', () => {
+    expect(transmissionSince('Appareillage valide')).toBeNull();
+    expect(transmissionSince(undefined)).toBeNull();
   });
 });

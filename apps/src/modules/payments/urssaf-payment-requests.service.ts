@@ -38,6 +38,8 @@ export interface UrssafRequestToSend {
   /** Our user: their links close on a refusal about their URSSAF account. */
   clientId: string;
   serviceDate: Date;
+  /** The session's end; the start is `serviceDate`. */
+  serviceEndsAt?: Date;
   amountTtcCents: number;
   ids: UrssafClientIds;
 }
@@ -120,6 +122,8 @@ export class UrssafPaymentRequestsService {
       invoiceNumber: invoice.invoiceNumber,
       invoiceDate: ymd(parisToday(invoice.issuedAt)),
       serviceDate: ymd(parisToday(request.serviceDate)),
+      serviceStartsAt: request.serviceDate.toISOString(),
+      serviceEndsAt: request.serviceEndsAt?.toISOString(),
       chefNovaCode: sasIdentity().sapDeclarationNumber ?? '',
       totalTtcCents: request.amountTtcCents,
       totalHtCents: htOf(request.amountTtcCents, SERVICE_VAT_RATE_BPS),
@@ -220,6 +224,7 @@ export class UrssafPaymentRequestsService {
             select: {
               clientId: true,
               startsAt: true,
+              endsAt: true,
               sessionInvoice: { select: { invoiceNumber: true } },
             },
           },
@@ -245,6 +250,7 @@ export class UrssafPaymentRequestsService {
         try {
           const id = await this.resume(p.id, invoiceNumber, {
             serviceDate: p.booking.startsAt,
+            serviceEndsAt: p.booking.endsAt,
             amountTtcCents: p.amountTtc,
             clientId: p.booking.clientId,
           });
@@ -433,7 +439,12 @@ export class UrssafPaymentRequestsService {
   private async resume(
     paymentId: string,
     invoiceNumber: string | undefined,
-    p: { serviceDate: Date; amountTtcCents: number; clientId: string },
+    p: {
+      serviceDate: Date;
+      serviceEndsAt?: Date;
+      amountTtcCents: number;
+      clientId: string;
+    },
   ): Promise<string | null> {
     if (invoiceNumber) {
       const found = await this.client.searchPaymentRequests(
@@ -446,6 +457,7 @@ export class UrssafPaymentRequestsService {
     return this.transmit(paymentId, {
       clientId: p.clientId,
       serviceDate: p.serviceDate,
+      serviceEndsAt: p.serviceEndsAt,
       amountTtcCents: p.amountTtcCents,
       ids: await this.clientIds(p.clientId),
     });

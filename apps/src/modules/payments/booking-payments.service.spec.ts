@@ -71,7 +71,10 @@ function setup(
         sapProfile: { urssafTiersPrestationStatus: 'active', novaCode: 'SAP123456789' },
       }),
     },
-    urssafClientDossier: { count: jest.fn().mockResolvedValue(0) },
+    urssafClientDossier: {
+      count: jest.fn().mockResolvedValue(0),
+      findUnique: jest.fn().mockResolvedValue(null),
+    },
     urssafLink: {
       findUnique: jest.fn().mockResolvedValue(null),
       upsert: jest.fn().mockResolvedValue({ id: 'l1', status: 'pending' }),
@@ -438,6 +441,18 @@ describe('BookingPaymentsService — manual URSSAF route', () => {
       return ctx;
     }
 
+    it('refuses a session that started before the client accepted the registration', async () => {
+      const { service, prisma, requests } = apiSetup();
+      prisma.urssafClientDossier.findUnique.mockResolvedValue({
+        transmissionSince: new Date('2026-12-08T10:00:00Z'),
+      });
+      await expect(service.settleWithUrssafFor('b1')).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'URSSAF_SESSION_BEFORE_LINK' }),
+      });
+      expect(prisma.payment.create).not.toHaveBeenCalled();
+      expect(requests.transmit).not.toHaveBeenCalled();
+    });
+
     it('reads the client at URSSAF before creating anything, then keeps the request id', async () => {
       const { service, prisma, requests } = apiSetup();
       const result = await service.settleWithUrssafFor('b1');
@@ -453,6 +468,7 @@ describe('BookingPaymentsService — manual URSSAF route', () => {
       expect(requests.transmit).toHaveBeenCalledWith('p9', {
         clientId: 'client1',
         serviceDate: new Date('2026-12-07T19:30:00Z'),
+        serviceEndsAt: undefined, // the mock booking has no end
         amountTtcCents: 18000,
         ids: { idClient: 'urssaf-c1', birthDate: '1981-04-12' },
       });
