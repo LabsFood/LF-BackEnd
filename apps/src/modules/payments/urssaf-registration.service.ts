@@ -16,6 +16,7 @@ import {
   inscriptionProblems,
   linkStateFromTransmission,
   toInscriptionBody,
+  transmissionSince,
   type LinkState,
 } from './domain/urssaf-api.rules';
 import { UrssafApiClient, UrssafApiError } from './urssaf-api.client';
@@ -122,7 +123,12 @@ export class UrssafRegistrationService {
 
     const { statut } = await this.client.transmissionStatus({ idClient }, { userId });
     const state = linkStateFromTransmission(statut);
-    await this.rememberTransmission(userId, state, statut.code);
+    await this.rememberTransmission(
+      userId,
+      state,
+      statut.code,
+      state === 'active' ? transmissionSince(statut.description) : null,
+    );
     if (state === 'active') {
       await this.prisma.urssafLink.updateMany({
         where: { clientId: userId, status: 'pending' },
@@ -210,6 +216,7 @@ export class UrssafRegistrationService {
     userId: string,
     state: LinkState,
     code: string,
+    since: Date | null = null,
   ): Promise<void> {
     const before = await this.prisma.urssafClientDossier.findUnique({
       where: { userId },
@@ -221,6 +228,8 @@ export class UrssafRegistrationService {
         transmissionState: state,
         transmissionCode: code.slice(0, 64),
         transmissionCheckedAt: new Date(),
+        // Kept once read: a later answer without the date does not erase it.
+        ...(since ? { transmissionSince: since } : {}),
       },
     });
     if (before?.transmissionState === state && before.transmissionCode === code) return;

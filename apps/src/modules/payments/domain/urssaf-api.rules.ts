@@ -1,5 +1,23 @@
 import type { DossierProblem, UrssafDossier } from './urssaf-dossier.rules';
 import { FRANCE_INSEE } from './urssaf-dossier.rules';
+import { parisMinute } from '../../../common/paris-time';
+
+/**
+ * When the client accepted the registration, from method 020's `APPAREILLAGE_VALIDE`
+ * description: « Transmission de DP possible depuis le 16/12/2026 17:02:11 », Paris
+ * time (doc v1.30.18, 4.8). `null` when the text carries no such date.
+ */
+export function transmissionSince(description: string | null | undefined): Date | null {
+  const m = /(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?/.exec(
+    description ?? '',
+  );
+  if (!m) return null;
+  const [, dd, mm, yyyy, hh, mi, ss] = m;
+  const day = new Date(Date.UTC(Number(yyyy), Number(mm) - 1, Number(dd)));
+  if (Number.isNaN(day.getTime())) return null;
+  const at = parisMinute(day, Number(hh) * 60 + Number(mi));
+  return new Date(at.getTime() + Number(ss ?? 0) * 1000);
+}
 
 /**
  * What URSSAF's "tiers de prestation" API (v1.30.18) wants, derived from what we hold.
@@ -269,6 +287,15 @@ export interface PaymentRequestInput {
   invoiceNumber: string;
   invoiceDate: string;
   serviceDate: string;
+  /**
+   * When the session started and ended (ISO instants). URSSAF compares the start,
+   * hour included, with the moment the client accepted the registration
+   * (`ERR_LIEN_PARTICULIER_PRESTATAIRE`, doc v1.30.18 p. 46): midnight of the
+   * service day would fall before a registration made the same day. Without them,
+   * midnight of `serviceDate`.
+   */
+  serviceStartsAt?: string;
+  serviceEndsAt?: string;
   /** The chef's NOVA (`SAP` + 9 digits) or SIRET (`SIR` + 14 digits) number. */
   chefNovaCode: string;
   totalTtcCents: number;
@@ -312,8 +339,8 @@ export function toPaymentRequestBody(
     dateNaissanceClient: iso(p.clientBirthDate),
     numFactureTiers: p.invoiceNumber,
     dateFacture: iso(p.invoiceDate),
-    dateDebutEmploi: iso(p.serviceDate),
-    dateFinEmploi: iso(p.serviceDate),
+    dateDebutEmploi: p.serviceStartsAt ?? iso(p.serviceDate),
+    dateFinEmploi: p.serviceEndsAt ?? p.serviceStartsAt ?? iso(p.serviceDate),
     mntFactureTTC: ttc,
     mntFactureHT: euros(p.totalHtCents),
     inputPrestations: [
@@ -325,8 +352,8 @@ export function toPaymentRequestBody(
         mntPrestationTTC: ttc,
         mntPrestationHT: euros(p.totalHtCents),
         mntPrestationTVA: euros(p.totalTtcCents - p.totalHtCents),
-        dateDebutEmploi: iso(p.serviceDate),
-        dateFinEmploi: iso(p.serviceDate),
+        dateDebutEmploi: p.serviceStartsAt ?? iso(p.serviceDate),
+        dateFinEmploi: p.serviceEndsAt ?? p.serviceStartsAt ?? iso(p.serviceDate),
         complement2: p.chefNovaCode,
       },
     ],
