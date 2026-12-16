@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 
 import type { AuditService } from '../../common/audit/audit.service';
+import { currentRequest } from '../../common/logging/request-context';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { PaymentInvoicesService } from './payment-invoices.service';
 import { UrssafApiError, type UrssafApiClient } from './urssaf-api.client';
@@ -273,9 +274,10 @@ describe('UrssafPaymentRequestsService', () => {
           }),
         }),
       );
-      expect(client.searchPaymentRequests).toHaveBeenCalledWith({
-        idDemandePaiements: ['dp-1', 'dp-2'],
-      });
+      expect(client.searchPaymentRequests).toHaveBeenCalledWith(
+        { idDemandePaiements: ['dp-1', 'dp-2'] },
+        { paymentIds: ['p1', 'p2'] },
+      );
       expect(settle).toHaveBeenCalledWith('p1', 'paid', undefined);
       expect(settle).toHaveBeenCalledWith('p2', 'refused', 'URSSAF 40: REFUS Contestée');
     });
@@ -316,7 +318,11 @@ describe('UrssafPaymentRequestsService', () => {
       prisma.payment.findMany.mockResolvedValue([
         {
           ...row('p1', 'dp-1'),
-          metadata: { ...row('p1', 'dp-1').metadata, unpaid: { code: '60', at: 'x' } },
+          metadata: {
+            ...row('p1', 'dp-1').metadata,
+            urssafStatus: { code: '60', label: null, at: 'x' },
+            unpaid: { code: '60', at: 'x' },
+          },
         },
       ]);
       await service.refreshPending(settle);
@@ -333,9 +339,10 @@ describe('UrssafPaymentRequestsService', () => {
 
       await service.refreshPending(settle);
 
-      expect(client.searchPaymentRequests).toHaveBeenCalledWith({
-        numFactureTiers: ['LF-CUS26-00001'],
-      });
+      expect(client.searchPaymentRequests).toHaveBeenCalledWith(
+        { numFactureTiers: ['LF-CUS26-00001'] },
+        expect.objectContaining({ paymentIds: ['p1'] }),
+      );
       expect(client.transmitPaymentRequests).not.toHaveBeenCalled();
       expect(prisma.payment.updateMany).toHaveBeenCalledWith({
         where: { id: 'p1', status: 'pending' },
@@ -361,6 +368,90 @@ describe('UrssafPaymentRequestsService', () => {
           data: { metadata: expect.objectContaining({ urssafReference: 'dp-1' }) },
         }),
       );
+    });
+
+    it('keeps each change of URSSAF status on the payment and audits it once', async () => {
+      const { service, prisma, client, audit } = setup();
+      prisma.payment.findMany.mockResolvedValue([row('p1', 'dp-1')]);
+      client.searchPaymentRequests.mockResolvedValue({
+        infoDemandePaiements: [
+          { idDemandePaiement: 'dp-1', statut: { code: '20', libelle: 'En attente' } },
+        ],
+      });
+
+      await service.refreshPending(settle);
+
+      expect(prisma.payment.updateMany).toHaveBeenCalledWith({
+        where: { id: 'p1', status: 'pending' },
+        data: {
+          metadata: expect.objectContaining({
+            urssafStatus: { code: '20', label: 'En attente', at: expect.any(String) },
+            urssafStatusHistory: [
+              { code: '20', label: 'En attente', at: expect.any(String) },
+            ],
+          }),
+        },
+      });
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'urssaf.payment_status',
+          subjectId: 'p1',
+          metadata: { mode: 'sandbox', from: null, to: '20' },
+        }),
+      );
+
+      // Same status on the next run: nothing written, nothing audited.
+      prisma.payment.updateMany.mockClear();
+      audit.record.mockClear();
+      prisma.payment.findMany.mockResolvedValue([
+        {
+          ...row('p1', 'dp-1'),
+          metadata: {
+            ...row('p1', 'dp-1').metadata,
+            urssafStatus: { code: '20', label: 'En attente', at: 'x' },
+          },
+        },
+      ]);
+      await service.refreshPending(settle);
+      expect(prisma.payment.updateMany).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    it('counts the attempts at a request URSSAF could not be reached for', async () => {
+      const { service, prisma, client } = setup();
+      prisma.payment.findMany.mockResolvedValue([
+        {
+          ...row('p1', null),
+          metadata: { ...row('p1', null).metadata, transmitAttempts: 2 },
+        },
+      ]);
+      client.transmitPaymentRequests.mockRejectedValue(
+        new UrssafApiError(503, 'HTTP_503', 'down'),
+      );
+
+      await expect(service.refreshPending(settle)).resolves.toEqual(
+        expect.objectContaining({ deferred: 1 }),
+      );
+      expect(prisma.payment.updateMany).toHaveBeenCalledWith({
+        where: { id: 'p1', status: 'pending' },
+        data: {
+          metadata: expect.objectContaining({
+            transmitAttempts: 3,
+            lastDeferredAt: expect.any(String),
+          }),
+        },
+      });
+    });
+
+    it('runs the job under one id that every line and row of the run carries', async () => {
+      const { service, prisma } = setup();
+      let seen: string | undefined;
+      prisma.payment.findMany.mockImplementation(() => {
+        seen = currentRequest()?.requestId;
+        return Promise.resolve([]);
+      });
+      await service.refreshPending(settle);
+      expect(seen).toMatch(/^job-urssaf-payments-refresh-[0-9a-f]{8}$/);
     });
 
     it('leaves a request alone while its session invoice is missing', async () => {

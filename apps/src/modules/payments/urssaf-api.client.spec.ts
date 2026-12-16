@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 
 import { scrubForLog, UrssafApiClient, UrssafApiError } from './urssaf-api.client';
+import type { UrssafCallJournal } from './urssaf-call-journal';
 
 const API = {
   baseUrl: 'https://api.example.test/atp/v1/tiersPrestations',
@@ -24,13 +25,17 @@ function setup(responses: Response[]) {
   const fetchMock = jest.fn();
   for (const r of responses) fetchMock.mockResolvedValueOnce(r);
   jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
-  const client = new UrssafApiClient({
-    get: (key: string) => (key === 'urssaf.api' ? API : undefined),
-  } as unknown as ConfigService);
+  const journal = { record: jest.fn().mockResolvedValue(undefined) };
+  const client = new UrssafApiClient(
+    {
+      get: (key: string) => (key === 'urssaf.api' ? API : undefined),
+    } as unknown as ConfigService,
+    journal as unknown as UrssafCallJournal,
+  );
   client.sleep = () => Promise.resolve();
   const exchanges: unknown[] = [];
   client.onExchange = (e) => exchanges.push(e);
-  return { client, fetchMock, exchanges };
+  return { client, fetchMock, exchanges, journal };
 }
 
 beforeEach(() => {
@@ -193,6 +198,69 @@ describe('UrssafApiClient', () => {
     const text = JSON.stringify(exchanges);
     expect(text).not.toContain('tok-secret');
     expect(text).not.toContain(API.clientSecret);
+  });
+
+  it('journals each call, without its body, with who it was about', async () => {
+    const { client, journal, fetchMock } = setup([
+      token(),
+      json(200, { idClient: 'c1' }),
+    ]);
+    await client.registerClient({ nomNaissance: 'Marchand' } as never, { userId: 'u1' });
+
+    const sentId = (fetchMock.mock.calls[1] as [string, RequestInit])[1]
+      .headers as Record<string, string>;
+    expect(journal.record).toHaveBeenCalledWith({
+      at: expect.any(Date),
+      operation: '010',
+      method: 'POST',
+      path: '/particulier',
+      httpStatus: 200,
+      errorCode: undefined,
+      errorMessage: undefined,
+      durationMs: expect.any(Number),
+      attempts: 1,
+      urssafRequestId: sentId['x-request-id'],
+      subject: { userId: 'u1' },
+    });
+    expect(JSON.stringify(journal.record.mock.calls)).not.toContain('Marchand');
+  });
+
+  it('journals a refusal with its scrubbed message and the attempts behind it', async () => {
+    const { client, journal } = setup([
+      token(),
+      json(401, {}),
+      token('tok-2'),
+      json(429, {}, { 'retry-after': '1' }),
+      json(400, { code: 'ERR_CMPT_BLOQUE', message: 'Compte 11000000000104 bloqué' }),
+    ]);
+    await expect(
+      client.transmitPaymentRequests([], { paymentIds: ['p1'] }),
+    ).rejects.toMatchObject({ code: 'ERR_CMPT_BLOQUE' });
+    expect(journal.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: '050',
+        httpStatus: 400,
+        errorCode: 'ERR_CMPT_BLOQUE',
+        errorMessage: 'Compte [id] bloqué',
+        attempts: 3,
+        subject: { paymentIds: ['p1'] },
+      }),
+    );
+  });
+
+  it('journals a call URSSAF could not be reached for', async () => {
+    const { client, journal, fetchMock } = setup([token()]);
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    await expect(client.transmissionStatus({ idClient: 'c1' })).rejects.toMatchObject({
+      code: 'URSSAF_UNREACHABLE',
+    });
+    expect(journal.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: '020',
+        httpStatus: 0,
+        errorCode: 'URSSAF_UNREACHABLE',
+      }),
+    );
   });
 
   it('refuses to start a call when the API variables are missing', async () => {

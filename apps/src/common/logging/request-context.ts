@@ -1,4 +1,5 @@
 import { AsyncLocalStorage, AsyncResource } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
@@ -53,4 +54,18 @@ export function registerRequestContext(fastify: FastifyInstance): void {
     if (scope) scope.runInAsyncScope(done);
     else done();
   });
+}
+
+/**
+ * Runs a cron job inside its own context, so every log line, audit row and URSSAF
+ * journal row it writes carries one id (`job-<name>-<8 hex>`): a whole run can be
+ * followed in Railway, Sentry and `audit_log` as an HTTP request can.
+ */
+export function runInJobContext<T>(job: string, fn: () => Promise<T>): Promise<T> {
+  const context: RequestContext = {
+    requestId: `job-${job}-${randomUUID().slice(0, 8)}`.slice(0, 64),
+    method: 'JOB',
+    route: job,
+  };
+  return storage.run(context, fn);
 }

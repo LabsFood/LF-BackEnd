@@ -1,8 +1,15 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'node:crypto';
 
+import * as Sentry from '@sentry/nestjs';
+
 import type { InscriptionBody, PaymentRequestBody } from './domain/urssaf-api.rules';
+import {
+  UrssafCallJournal,
+  type UrssafCallEntry,
+  type UrssafCallSubject,
+} from './urssaf-call-journal';
 import { traceRecorder } from './urssaf-trace';
 
 /** What a call to the API looked like, for the test book. Never carries a credential. */
@@ -100,6 +107,10 @@ export function scrubForLog(text: string | undefined): string | undefined {
  *
  * Logs the call and its status, never a body: bodies hold identities and IBANs.
  * `onExchange` is the one place bodies leave, for the sandbox test book.
+ *
+ * Every call, answered or not, lands in the `urssaf_calls` journal (no body) and as
+ * a Sentry breadcrumb, with `urssafRequestId`: the `x-request-id` URSSAF's support
+ * asks for. The request or job run that made it is the log line's own `requestId`.
  */
 @Injectable()
 export class UrssafApiClient {
@@ -112,35 +123,47 @@ export class UrssafApiClient {
   sleep: (ms: number) => Promise<void> = (ms) =>
     new Promise((resolve) => setTimeout(resolve, ms));
 
-  constructor(private readonly config: ConfigService) {
+  constructor(
+    private readonly config: ConfigService,
+    @Optional() private readonly journal?: UrssafCallJournal,
+  ) {
     const traceDir = config.get<string>('urssaf.api.traceDir');
     if (traceDir) this.onExchange = traceRecorder(traceDir);
   }
 
   /** Method 010. */
-  registerClient(body: InscriptionBody): Promise<{ idClient: string }> {
-    return this.call('POST', '/particulier', { body });
+  registerClient(
+    body: InscriptionBody,
+    subject?: UrssafCallSubject,
+  ): Promise<{ idClient: string }> {
+    return this.call('010', 'POST', '/particulier', { body, subject });
   }
 
   /** Method 020. */
   transmissionStatus(
     by: { idClient: string } | { adresseMail: string },
+    subject?: UrssafCallSubject,
   ): Promise<TransmissionStatus> {
-    return this.call('GET', '/particulier', { query: by });
+    return this.call('020', 'GET', '/particulier', { query: by, subject });
   }
 
   /** Method 050 (10 requests at most per call). */
   transmitPaymentRequests(
     bodies: PaymentRequestBody[],
+    subject?: UrssafCallSubject,
   ): Promise<TransmittedPaymentRequest[]> {
-    return this.call('POST', '/demandePaiement', { body: bodies });
+    return this.call('050', 'POST', '/demandePaiement', { body: bodies, subject });
   }
 
   /** Method 070. */
   searchPaymentRequests(
     search: PaymentRequestSearch,
+    subject?: UrssafCallSubject,
   ): Promise<{ errors?: unknown[]; infoDemandePaiements?: SearchedPaymentRequest[] }> {
-    return this.call('POST', '/demandePaiement/rechercher', { body: search });
+    return this.call('070', 'POST', '/demandePaiement/rechercher', {
+      body: search,
+      subject,
+    });
   }
 
   private settings(): Required<UrssafApiConfig> {
@@ -215,94 +238,157 @@ export class UrssafApiClient {
   }
 
   private async call<T>(
+    operation: UrssafCallEntry['operation'],
     method: 'GET' | 'POST',
     path: string,
-    options: { query?: Record<string, string>; body?: unknown } = {},
+    options: {
+      query?: Record<string, string>;
+      body?: unknown;
+      subject?: UrssafCallSubject;
+    } = {},
   ): Promise<T> {
-    const api = this.settings();
-    const query = options.query
-      ? `?${new URLSearchParams(options.query).toString()}`
-      : '';
     const requestId = randomUUID();
     const started = Date.now();
-    let renewed = false;
-    let quotaRetries = 0;
+    let attempts = 0;
+    const done = (httpStatus: number, error?: UrssafApiError) =>
+      this.trace({
+        at: new Date(started),
+        operation: error?.code === 'URSSAF_AUTH_FAILED' ? 'token' : operation,
+        method,
+        path,
+        httpStatus,
+        errorCode: error?.code,
+        errorMessage: error ? scrubForLog(error.message) : undefined,
+        durationMs: Date.now() - started,
+        attempts: Math.max(attempts, 1),
+        urssafRequestId: requestId,
+        subject: options.subject,
+      });
 
-    for (;;) {
-      const token = await this.accessToken(api);
-      let response: Response;
-      try {
-        response = await fetch(`${api.baseUrl}${path}${query}`, {
-          method,
-          headers: {
-            Authorization: `Bearer ${token}`,
-            Accept: 'application/json',
-            'Content-Type': 'application/json',
-            'recouv.application.id': api.applicationId,
-            'x-request-id': requestId,
-          },
-          ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-      } catch (error) {
-        this.logger.warn({
-          event: 'urssaf.unreachable',
+    try {
+      const api = this.settings();
+      const query = options.query
+        ? `?${new URLSearchParams(options.query).toString()}`
+        : '';
+      let renewed = false;
+      let quotaRetries = 0;
+
+      for (;;) {
+        const token = await this.accessToken(api);
+        attempts += 1;
+        let response: Response;
+        try {
+          response = await fetch(`${api.baseUrl}${path}${query}`, {
+            method,
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+              'recouv.application.id': api.applicationId,
+              'x-request-id': requestId,
+            },
+            ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+            signal: AbortSignal.timeout(TIMEOUT_MS),
+          });
+        } catch (error) {
+          this.logger.warn({
+            event: 'urssaf.unreachable',
+            operation,
+            method,
+            path,
+            urssafRequestId: requestId,
+            attempts,
+            error: (error as Error).name,
+          });
+          throw new UrssafApiError(0, 'URSSAF_UNREACHABLE', 'URSSAF cannot be reached.');
+        }
+
+        if (response.status === 401 && !renewed) {
+          renewed = true;
+          this.token = null;
+          continue;
+        }
+        if (response.status === 429 && quotaRetries < MAX_QUOTA_RETRIES) {
+          quotaRetries += 1;
+          const wait = Number(response.headers.get('retry-after'));
+          this.logger.warn({
+            event: 'urssaf.quota_wait',
+            operation,
+            urssafRequestId: requestId,
+            attempts,
+          });
+          await this.sleep(
+            (Number.isFinite(wait) && wait > 0 ? wait : quotaRetries) * 1000,
+          );
+          continue;
+        }
+
+        const text = await response.text();
+        let parsed: unknown;
+        try {
+          parsed = text ? JSON.parse(text) : undefined;
+        } catch {
+          parsed = undefined;
+        }
+        const durationMs = Date.now() - started;
+        this.onExchange?.({
+          at: new Date(started).toISOString(),
           method,
           path,
+          ...(options.query ? { query: options.query } : {}),
           requestId,
-          error: (error as Error).name,
+          ...(options.body === undefined ? {} : { requestBody: options.body }),
+          status: response.status,
+          ...(parsed === undefined ? {} : { responseBody: parsed }),
+          durationMs,
         });
-        throw new UrssafApiError(0, 'URSSAF_UNREACHABLE', 'URSSAF cannot be reached.');
-      }
+        this.logger.log({
+          event: 'urssaf.call',
+          operation,
+          method,
+          path,
+          status: response.status,
+          urssafRequestId: requestId,
+          attempts,
+          durationMs,
+        });
 
-      if (response.status === 401 && !renewed) {
-        renewed = true;
-        this.token = null;
-        continue;
+        if (response.ok) {
+          await done(response.status);
+          return parsed as T;
+        }
+        throw this.errorFrom(response.status, parsed, operation, requestId);
       }
-      if (response.status === 429 && quotaRetries < MAX_QUOTA_RETRIES) {
-        quotaRetries += 1;
-        const wait = Number(response.headers.get('retry-after'));
-        await this.sleep(
-          (Number.isFinite(wait) && wait > 0 ? wait : quotaRetries) * 1000,
-        );
-        continue;
-      }
-
-      const text = await response.text();
-      let parsed: unknown;
-      try {
-        parsed = text ? JSON.parse(text) : undefined;
-      } catch {
-        parsed = undefined;
-      }
-      const durationMs = Date.now() - started;
-      this.onExchange?.({
-        at: new Date(started).toISOString(),
-        method,
-        path,
-        ...(options.query ? { query: options.query } : {}),
-        requestId,
-        ...(options.body === undefined ? {} : { requestBody: options.body }),
-        status: response.status,
-        ...(parsed === undefined ? {} : { responseBody: parsed }),
-        durationMs,
-      });
-      this.logger.log({
-        event: 'urssaf.call',
-        method,
-        path,
-        status: response.status,
-        requestId,
-        durationMs,
-      });
-
-      if (response.ok) return parsed as T;
-      throw this.errorFrom(response.status, parsed);
+    } catch (error) {
+      if (error instanceof UrssafApiError) await done(error.status, error);
+      else await done(0, new UrssafApiError(0, 'INTERNAL', (error as Error).name));
+      throw error;
     }
   }
 
-  private errorFrom(status: number, body: unknown): UrssafApiError {
+  /** The journal row and the Sentry breadcrumb of one call. Never throws. */
+  private async trace(entry: UrssafCallEntry): Promise<void> {
+    Sentry.addBreadcrumb({
+      category: 'urssaf',
+      level: entry.errorCode ? 'warning' : 'info',
+      message: `${entry.method} ${entry.path} → ${entry.httpStatus}`,
+      data: {
+        operation: entry.operation,
+        urssafRequestId: entry.urssafRequestId,
+        code: entry.errorCode,
+        attempts: entry.attempts,
+        durationMs: entry.durationMs,
+      },
+    });
+    await this.journal?.record(entry);
+  }
+
+  private errorFrom(
+    status: number,
+    body: unknown,
+    operation: string,
+    urssafRequestId: string,
+  ): UrssafApiError {
     const first = (Array.isArray(body) ? body[0] : body) as
       { code?: string; message?: string; description?: string } | undefined;
     const code = first?.code ?? `HTTP_${status}`;
@@ -310,8 +396,10 @@ export class UrssafApiClient {
     // of anything that could be an address, an IBAN or an identifier.
     this.logger.warn({
       event: 'urssaf.call_failed',
+      operation,
       status,
       code,
+      urssafRequestId,
       message: scrubForLog(first?.message),
       description: scrubForLog(first?.description),
     });

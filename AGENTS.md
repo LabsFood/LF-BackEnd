@@ -643,6 +643,24 @@ SELECT created_at, actor_type, action, outcome, metadata
 FROM audit_log WHERE subject_id = '<application uuid>' ORDER BY created_at;
 ```
 
+- **Cron jobs carry an id too** (`runInJobContext`): `job-<name>-<8 hex>` is the
+  `requestId` of every log line, audit row and URSSAF journal row of one run.
+- **URSSAF** (`urssaf_calls`): every call to the API (010, 020, 050, 070, a refused
+  token), answered or not, without its body: HTTP status, URSSAF's code and its
+  message scrubbed of emails and identifiers, duration, attempts (renewed token,
+  quota waits), `urssaf_request_id` (the `x-request-id` URSSAF's support asks for),
+  `correlation_id` (the request or job run), the client and the payments it was
+  about. Each call is also a Sentry breadcrumb. Kept 180 days. A request's status
+  changes are on the payment (`metadata.urssafStatusHistory`) and audited
+  (`urssaf.payment_status`), its retries counted (`metadata.transmitAttempts`);
+  a client's last 020 answer is on the dossier (`transmission_state`) and each
+  change audited (`urssaf.transmission_status`).
+
+```sql
+SELECT at, operation, http_status, error_code, error_message, attempts, urssaf_request_id
+FROM urssaf_calls WHERE '<payment uuid>' = ANY(payment_ids) ORDER BY at;
+```
+
 ### Legacy tables renamed aside
 
 The `20260920120000_chef_onboarding` migration renames the unused
