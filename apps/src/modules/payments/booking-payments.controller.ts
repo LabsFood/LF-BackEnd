@@ -93,7 +93,9 @@ export class BookingPaymentsController {
       'client: Lab’s Food handles the registration and the admin.\n' +
       '- `cesu` carries `payeeNan` and `payeeName`, the platform’s CRCESU affiliation ' +
       'the client pays on their issuer’s site (never the batch cooker’s), and ' +
-      '`paymentReference`, the booking reference to enter with the payment.',
+      '`paymentReference`, the booking reference to enter with the payment.\n' +
+      '- `consentGaps`: the booking boxes still to tick (`POST /me/bookings/{id}/consents`) ' +
+      'before any payment; shown beside the pay button.',
   })
   @ApiParam({ name: 'id', description: 'The booking id.', example: BOOKING_ID })
   @ApiOkResponse({

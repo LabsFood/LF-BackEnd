@@ -1,6 +1,7 @@
 import { commissionForPayment, type CommissionPolicyDb } from './commission-policy';
 import {
   assertPayable,
+  paymentConsentGaps,
   commissionBlockApplies,
   paymentPhase,
   type ContractedBooking,
@@ -80,6 +81,17 @@ describe('paymentPhase', () => {
         response: expect.objectContaining({ code: 'BOOKING_DISPUTED' }),
       }),
     );
+  });
+
+  it('lists the boxes the payment screen shows before the first click', () => {
+    const later = new Date('2026-12-01T12:00:00Z');
+    const v1 = {
+      ...signed,
+      createdAt: later,
+      startsAt: new Date('2026-12-05T12:00:00Z'),
+    };
+    expect(paymentConsentGaps(v1, later)).toEqual(['CGV', 'EARLY_EXECUTION']);
+    expect(paymentConsentGaps(signed, later)).toEqual([]);
   });
 
   it('refuses to take money on a CGV V1 booking whose boxes are missing', () => {
