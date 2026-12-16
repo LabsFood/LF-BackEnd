@@ -66,6 +66,7 @@ const MINE_EXAMPLE = {
   updatedAt: '2026-11-16T10:00:00.000Z',
   ibanLast4: '0189',
   dossier: DOSSIER_EXAMPLE,
+  advance: { state: 'active', since: '2026-11-17T09:12:00.000Z' },
 };
 
 const requestId = (req: { id?: unknown }) =>
@@ -85,7 +86,10 @@ export class UrssafDossiersController {
     summary: 'My URSSAF dossier',
     description:
       'The answers given, the IBAN reduced to `ibanLast4`. `filled: false` and ' +
-      '`dossier: null` until it is filled.',
+      '`dossier: null` until it is filled. `advance` says where the immediate advance ' +
+      'stands with URSSAF: `to_register`, `pending` (URSSAF’s email not confirmed yet), ' +
+      '`active` (`since`: the acceptance, a session must start after it) or `blocked`; ' +
+      '`null` outside the API modes.',
   })
   @ApiOkResponse({ description: 'The dossier.', example: MINE_EXAMPLE })
   @ApiServiceUnavailableResponse({
