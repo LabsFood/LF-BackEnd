@@ -321,7 +321,7 @@ export class UrssafPaymentRequestsService {
   }
 
   /**
-   * Keeps URSSAF's status of the request on the payment (`urssafStatus`) and its
+   * Keeps URSSAF's status of the request on the payment (`urssafLastStatus`; `urssafStatus` is the admin's reprise, 120) and its
    * changes (`urssafStatusHistory`, the last 20), audited as `urssaf.payment_status`.
    * Returns the metadata as written, for the next write of this run.
    */
@@ -331,7 +331,7 @@ export class UrssafPaymentRequestsService {
     statut: { code: string; libelle?: string } | undefined,
   ): Promise<Record<string, unknown>> {
     if (!statut?.code) return metadata;
-    const previous = metadata.urssafStatus as { code?: string } | undefined;
+    const previous = metadata.urssafLastStatus as { code?: string } | undefined;
     if (previous?.code === statut.code) return metadata;
     const at = new Date().toISOString();
     const entry = { code: statut.code, label: statut.libelle ?? null, at };
@@ -340,7 +340,7 @@ export class UrssafPaymentRequestsService {
       : [];
     const next = {
       ...metadata,
-      urssafStatus: entry,
+      urssafLastStatus: entry,
       urssafStatusHistory: [...history, entry].slice(-STATUS_HISTORY),
     };
     await this.prisma.payment.updateMany({

@@ -594,7 +594,7 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
 | Public       | `GET /chefs/:chefProfileId/cesu-info`                                                                                                              |
 | Client       | `GET /me/bookings/:id/payment-options`, `GET …/payment-status`, `POST /payments/checkout-session`, `POST /payments/intent`, `POST /payments/cesu`, `POST /bookings/:id/settle`, `GET\|POST /me/urssaf-links`, `GET\|PUT\|DELETE /me/urssaf-dossier` (manual mode), `GET /me/fiscal-attestations/:year` |
 | Batch cooker | `GET /me/chef/cesu-payments`, `POST …/:id/confirm\|reject`, `GET /me/chef/commission-invoices`, `…/stripe-connect/*`, `…/sepa-mandate*`, `GET\|PATCH /me/chef-profile/sap` |
-| Admin        | `GET /admin/urssaf-links`, `POST …/:id/decision`, `GET …/:id/dossier` (audited), `GET /admin/urssaf-payments`, `POST …/:id/transmitted` (manual mode), `POST …/:id/outcome`, `/admin/cesu-payments*`, `/admin/commission-invoices*`, `/admin/fiscal-attestations*`, `PATCH /admin/chefs/:id/sap-external-status`, `GET /admin/chefs/:id/transactions`, `POST /admin/chefs/:id/commissions/collect` |
+| Admin        | `GET /admin/urssaf/{overview,clients,requests[/:paymentId],calls}`, `POST /admin/urssaf/refresh` (console's URSSAF page), `GET /admin/urssaf-links`, `POST …/:id/decision`, `GET …/:id/dossier` (audited), `GET /admin/urssaf-payments`, `POST …/:id/transmitted` (manual mode), `POST …/:id/outcome`, `/admin/cesu-payments*`, `/admin/commission-invoices*`, `/admin/fiscal-attestations*`, `PATCH /admin/chefs/:id/sap-external-status`, `GET /admin/chefs/:id/transactions`, `POST /admin/chefs/:id/commissions/collect` |
 | Stripe       | `POST /webhooks/stripe`                                                                                                                            |
 
 ### Contact forms
@@ -651,7 +651,7 @@ FROM audit_log WHERE subject_id = '<application uuid>' ORDER BY created_at;
   quota waits), `urssaf_request_id` (the `x-request-id` URSSAF's support asks for),
   `correlation_id` (the request or job run), the client and the payments it was
   about. Each call is also a Sentry breadcrumb. Kept 180 days. A request's status
-  changes are on the payment (`metadata.urssafStatusHistory`) and audited
+  changes are on the payment (`metadata.urssafLastStatus`, `urssafStatusHistory`) and audited
   (`urssaf.payment_status`), its retries counted (`metadata.transmitAttempts`);
   a client's last 020 answer is on the dossier (`transmission_state`) and each
   change audited (`urssaf.transmission_status`).

@@ -9,7 +9,7 @@ import { SentryCron } from '@sentry/nestjs';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { stackOf } from '../../common/logging/app-logger';
-import { runInJobContext } from '../../common/logging/request-context';
+import { currentRequest, runInJobContext } from '../../common/logging/request-context';
 import { GeoService } from '../../integrations/geo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -156,7 +156,10 @@ export class UrssafRegistrationService {
   })
   refreshPending(): Promise<Record<string, number>> {
     if (!this.urssaf.callsApi) return Promise.resolve({ skipped: 1 });
-    return runInJobContext('urssaf-links-refresh', () => this.refreshRun());
+    // Run from the console, the admin's request id already ties the run together.
+    return currentRequest()
+      ? this.refreshRun()
+      : runInJobContext('urssaf-links-refresh', () => this.refreshRun());
   }
 
   private async refreshRun(): Promise<Record<string, number>> {
