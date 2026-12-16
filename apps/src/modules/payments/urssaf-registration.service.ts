@@ -9,6 +9,7 @@ import { SentryCron } from '@sentry/nestjs';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { stackOf } from '../../common/logging/app-logger';
+import { runInJobContext } from '../../common/logging/request-context';
 import { GeoService } from '../../integrations/geo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -87,7 +88,7 @@ export class UrssafRegistrationService {
     const { body, warnings } = toInscriptionBody(dossier, addressCommune);
     let idClient: string;
     try {
-      ({ idClient } = await this.client.registerClient(body));
+      ({ idClient } = await this.client.registerClient(body, { userId }));
     } catch (error) {
       throw await this.registrationFailed(userId, error);
     }
@@ -119,8 +120,9 @@ export class UrssafRegistrationService {
         ?.urssafClientId;
     if (!idClient) return null;
 
-    const { statut } = await this.client.transmissionStatus({ idClient });
+    const { statut } = await this.client.transmissionStatus({ idClient }, { userId });
     const state = linkStateFromTransmission(statut);
+    await this.rememberTransmission(userId, state, statut.code);
     if (state === 'active') {
       await this.prisma.urssafLink.updateMany({
         where: { clientId: userId, status: 'pending' },
@@ -152,8 +154,12 @@ export class UrssafRegistrationService {
     maxRuntime: 10,
     failureIssueThreshold: 2,
   })
-  async refreshPending(): Promise<Record<string, number>> {
-    if (!this.urssaf.callsApi) return { skipped: 1 };
+  refreshPending(): Promise<Record<string, number>> {
+    if (!this.urssaf.callsApi) return Promise.resolve({ skipped: 1 });
+    return runInJobContext('urssaf-links-refresh', () => this.refreshRun());
+  }
+
+  private async refreshRun(): Promise<Record<string, number>> {
     const started = Date.now();
     const counts: Record<string, number> = {};
     try {
@@ -191,6 +197,44 @@ export class UrssafRegistrationService {
       this.logger.error({ event: 'job.urssaf_links_refresh_failed' }, stackOf(error));
       return counts;
     }
+  }
+
+  /**
+   * Keeps the last 020 answer on the dossier, and audits a change of state: the
+   * history of a client with URSSAF, without reading the journal call by call.
+   */
+  private async rememberTransmission(
+    userId: string,
+    state: LinkState,
+    code: string,
+  ): Promise<void> {
+    const before = await this.prisma.urssafClientDossier.findUnique({
+      where: { userId },
+      select: { transmissionState: true, transmissionCode: true },
+    });
+    await this.prisma.urssafClientDossier.updateMany({
+      where: { userId },
+      data: {
+        transmissionState: state,
+        transmissionCode: code.slice(0, 64),
+        transmissionCheckedAt: new Date(),
+      },
+    });
+    if (before?.transmissionState === state && before.transmissionCode === code) return;
+    await this.audit.record({
+      actorType: 'system',
+      action: 'urssaf.transmission_status',
+      subjectType: 'user',
+      subjectId: userId,
+      outcome: state === 'blocked' ? 'failed' : 'ok',
+      metadata: {
+        mode: this.urssaf.mode,
+        from: before?.transmissionState ?? null,
+        fromCode: before?.transmissionCode ?? null,
+        to: state,
+        code,
+      },
+    });
   }
 
   /** Maps a failed 010 call; a refusal closes the waiting links with URSSAF's reason. */

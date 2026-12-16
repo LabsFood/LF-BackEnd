@@ -185,11 +185,45 @@ describe('UrssafRegistrationService.refreshClient', () => {
     const { service, client, prisma } = setup({ idClient: 'urssaf-c1' });
     client.transmissionStatus.mockResolvedValue(status('OK', 'APPAREILLAGE_VALIDE'));
     await expect(service.refreshClient('u1')).resolves.toBe('active');
-    expect(client.transmissionStatus).toHaveBeenCalledWith({ idClient: 'urssaf-c1' });
+    expect(client.transmissionStatus).toHaveBeenCalledWith(
+      { idClient: 'urssaf-c1' },
+      { userId: 'u1' },
+    );
     expect(prisma.urssafLink.updateMany).toHaveBeenCalledWith({
       where: { clientId: 'u1', status: 'pending' },
       data: { status: 'active', refusalReason: null, decidedAt: expect.any(Date) },
     });
+  });
+
+  it('keeps the last answer on the dossier and audits a change of state only', async () => {
+    const { service, client, prisma, audit } = setup({ idClient: 'urssaf-c1' });
+    client.transmissionStatus.mockResolvedValue(status('KO', 'APPAREILLAGE_NF'));
+    await service.refreshClient('u1');
+    expect(prisma.urssafClientDossier.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u1' },
+      data: {
+        transmissionState: 'pending',
+        transmissionCode: 'APPAREILLAGE_NF',
+        transmissionCheckedAt: expect.any(Date),
+      },
+    });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'urssaf.transmission_status',
+        subjectId: 'u1',
+        metadata: expect.objectContaining({ from: null, to: 'pending' }),
+      }),
+    );
+
+    audit.record.mockClear();
+    prisma.urssafClientDossier.findUnique.mockResolvedValue({
+      userId: 'u1',
+      urssafClientId: 'urssaf-c1',
+      transmissionState: 'pending',
+      transmissionCode: 'APPAREILLAGE_NF',
+    });
+    await service.refreshClient('u1');
+    expect(audit.record).not.toHaveBeenCalled();
   });
 
   it('leaves the links waiting while the client has not accepted', async () => {

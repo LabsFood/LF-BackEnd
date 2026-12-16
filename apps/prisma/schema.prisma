@@ -1914,11 +1914,51 @@ model UrssafClientDossier {
   /// is saved again: a later change of bank details is made with URSSAF directly.
   urssafClientId String?   @unique(map: "uq_urssaf_client_dossiers_urssaf_client_id") @map("urssaf_client_id") @db.VarChar(64)
   registeredAt   DateTime? @map("registered_at") @db.Timestamptz(6)
+  /// Last answer of method 020 (`active` | `pending` | `blocked`), its URSSAF code and
+  /// when it was read: where the client stands without calling URSSAF again.
+  transmissionState     String?   @map("transmission_state") @db.VarChar(16)
+  transmissionCode      String?   @map("transmission_code") @db.VarChar(64)
+  transmissionCheckedAt DateTime? @map("transmission_checked_at") @db.Timestamptz(6)
   filledAt       DateTime  @default(now()) @map("filled_at") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   user           User      @relation(fields: [userId], references: [id], onDelete: Restrict, map: "fk_urssaf_client_dossiers_user_id")
 
   @@map("urssaf_client_dossiers")
+}
+
+/// One call to URSSAF's API (methods 010, 020, 050, 070, and a refused token),
+/// **without its body**: bodies hold identities and IBANs. Each row carries the
+/// `x-request-id` sent to URSSAF (what their support asks for), the id of the
+/// request or job run that made it, and who it was about. URSSAF's error text is
+/// scrubbed (`scrubForLog`). Purged after 180 days (`UrssafCallJournal`).
+model UrssafCall {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  at              DateTime @default(now()) @db.Timestamptz(6)
+  /// `sandbox` | `live`
+  mode            String   @db.VarChar(16)
+  /// `010` | `020` | `050` | `070` | `token`
+  operation       String   @db.VarChar(8)
+  method          String   @db.VarChar(8)
+  path            String   @db.VarChar(64)
+  /// 0: URSSAF could not be reached.
+  httpStatus      Int      @map("http_status")
+  /// `ok` | `failed`
+  outcome         String   @db.VarChar(16)
+  errorCode       String?  @map("error_code") @db.VarChar(64)
+  errorMessage    String?  @map("error_message") @db.VarChar(300)
+  durationMs      Int      @map("duration_ms")
+  /// HTTP attempts behind this call: a renewed token or a quota wait adds one.
+  attempts        Int      @default(1)
+  urssafRequestId String   @map("urssaf_request_id") @db.VarChar(64)
+  /// `requestId` of the HTTP request or job run (`job-…`) that made the call.
+  correlationId   String?  @map("correlation_id") @db.VarChar(64)
+  userId          String?  @map("user_id") @db.Uuid
+  paymentIds      String[] @default([]) @map("payment_ids") @db.Uuid
+
+  @@index([at], map: "ix_urssaf_calls_at")
+  @@index([userId, at], map: "ix_urssaf_calls_user")
+  @@index([paymentIds], map: "ix_urssaf_calls_payments", type: Gin)
+  @@map("urssaf_calls")
 }
 
 /// What a prestation left behind: plated dishes, labelled containers, the kitchen
