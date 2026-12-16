@@ -320,7 +320,7 @@ describe('UrssafPaymentRequestsService', () => {
           ...row('p1', 'dp-1'),
           metadata: {
             ...row('p1', 'dp-1').metadata,
-            urssafStatus: { code: '60', label: null, at: 'x' },
+            urssafLastStatus: { code: '60', label: null, at: 'x' },
             unpaid: { code: '60', at: 'x' },
           },
         },
@@ -385,7 +385,7 @@ describe('UrssafPaymentRequestsService', () => {
         where: { id: 'p1', status: 'pending' },
         data: {
           metadata: expect.objectContaining({
-            urssafStatus: { code: '20', label: 'En attente', at: expect.any(String) },
+            urssafLastStatus: { code: '20', label: 'En attente', at: expect.any(String) },
             urssafStatusHistory: [
               { code: '20', label: 'En attente', at: expect.any(String) },
             ],
@@ -408,7 +408,7 @@ describe('UrssafPaymentRequestsService', () => {
           ...row('p1', 'dp-1'),
           metadata: {
             ...row('p1', 'dp-1').metadata,
-            urssafStatus: { code: '20', label: 'En attente', at: 'x' },
+            urssafLastStatus: { code: '20', label: 'En attente', at: 'x' },
           },
         },
       ]);
