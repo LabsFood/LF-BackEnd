@@ -117,11 +117,19 @@ describe('envValidationSchema — URSSAF API modes', () => {
     expect(validate({ URSSAF_GATEWAY: 'sandbox', ...API }).error).toBeUndefined();
   });
 
-  it.each(Object.keys(API))('refuses sandbox without %s', (name) => {
-    const env: Record<string, string> = { URSSAF_GATEWAY: 'sandbox', ...API };
-    delete env[name];
-    expect(validate(env).error?.message).toMatch(new RegExp(name));
+  it('accepts sandbox without URSSAF_APPLICATION_ID', () => {
+    const { URSSAF_APPLICATION_ID: _, ...env } = API;
+    expect(validate({ URSSAF_GATEWAY: 'sandbox', ...env }).error).toBeUndefined();
   });
+
+  it.each(Object.keys(API).filter((k) => k !== 'URSSAF_APPLICATION_ID'))(
+    'refuses sandbox without %s',
+    (name) => {
+      const env: Record<string, string> = { URSSAF_GATEWAY: 'sandbox', ...API };
+      delete env[name];
+      expect(validate(env).error?.message).toMatch(new RegExp(name));
+    },
+  );
 
   it('refuses a SAS SAP number URSSAF would reject as the intervenant', () => {
     const { error } = validate({

@@ -59,6 +59,10 @@ export interface UrssafApiConfig {
   idTiersFacturation?: string;
 }
 
+/** `applicationId` stays optional: URSSAF's archive gives none (see `call`). */
+type ResolvedApiConfig = Omit<Required<UrssafApiConfig>, 'applicationId'> &
+  Pick<UrssafApiConfig, 'applicationId'>;
+
 /** A failed call. `code` is URSSAF's own (`ERR_CMPT_BLOQUE`…) or one of ours. */
 export class UrssafApiError extends Error {
   constructor(
@@ -78,10 +82,21 @@ export class UrssafApiError extends Error {
 }
 
 const SCOPE = 'homeplus.tiersprestations';
+const LOG_TEXT_MAX = 300;
 const TIMEOUT_MS = 15_000;
 const MAX_QUOTA_RETRIES = 2;
 /** A token is renewed a minute before it runs out. */
 const TOKEN_MARGIN_MS = 60_000;
+
+/** URSSAF's error text for the logs: no email, no long run of digits or letters+digits
+ * (IBAN, idClient, phone), cut to 300 characters. `undefined` stays out of the line. */
+export function scrubForLog(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  return text
+    .replace(/[\w.+%-]+@[\w-]+(\.[\w-]+)+/g, '[email]')
+    .replace(/\b(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,}\b/g, '[id]')
+    .slice(0, LOG_TEXT_MAX);
+}
 
 /**
  * The HTTP client of URSSAF's "tiers de prestation" API (OAuth2 client credentials).
@@ -132,7 +147,7 @@ export class UrssafApiClient {
     return this.call('POST', '/demandePaiement/rechercher', { body: search });
   }
 
-  private settings(): Required<UrssafApiConfig> {
+  private settings(): ResolvedApiConfig {
     const api = this.config.get<UrssafApiConfig>('urssaf.api') ?? {};
     const {
       baseUrl,
@@ -142,7 +157,7 @@ export class UrssafApiClient {
       applicationId,
       idTiersFacturation,
     } = api;
-    if (!baseUrl || !tokenUrl || !clientId || !clientSecret || !applicationId) {
+    if (!baseUrl || !tokenUrl || !clientId || !clientSecret) {
       throw new UrssafApiError(
         0,
         'URSSAF_NOT_CONFIGURED',
@@ -154,12 +169,12 @@ export class UrssafApiClient {
       tokenUrl,
       clientId,
       clientSecret,
-      applicationId,
+      applicationId: applicationId?.trim() || undefined,
       idTiersFacturation: idTiersFacturation ?? '',
     };
   }
 
-  private async accessToken(api: Required<UrssafApiConfig>): Promise<string> {
+  private async accessToken(api: ResolvedApiConfig): Promise<string> {
     if (this.token && Date.now() < this.token.expiresAt - TOKEN_MARGIN_MS) {
       return this.token.value;
     }
@@ -227,7 +242,9 @@ export class UrssafApiClient {
             Authorization: `Bearer ${token}`,
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            'recouv.application.id': api.applicationId,
+            // The bac-à-sable answers 500 ERREUR_TECHNIQUE when this header is sent
+            // (16/12/2026): only sent when URSSAF gives us a value.
+            ...(api.applicationId ? { 'recouv.application.id': api.applicationId } : {}),
             'x-request-id': requestId,
           },
           ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
@@ -295,7 +312,15 @@ export class UrssafApiClient {
     const first = (Array.isArray(body) ? body[0] : body) as
       { code?: string; message?: string; description?: string } | undefined;
     const code = first?.code ?? `HTTP_${status}`;
-    this.logger.warn({ event: 'urssaf.call_failed', status, code });
+    // URSSAF's own words are the only clue on a 500 `ERREUR_TECHNIQUE`: logged, scrubbed
+    // of anything that could be an address, an IBAN or an identifier.
+    this.logger.warn({
+      event: 'urssaf.call_failed',
+      status,
+      code,
+      message: scrubForLog(first?.message),
+      description: scrubForLog(first?.description),
+    });
     return new UrssafApiError(
       status,
       code,

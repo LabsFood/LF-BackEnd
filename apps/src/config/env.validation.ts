@@ -142,7 +142,8 @@ export const envValidationSchema = Joi.object({
   URSSAF_TOKEN_URL: urssafApiVar(Joi.string().uri({ scheme: 'https' })),
   URSSAF_CLIENT_ID: urssafApiVar(Joi.string().trim().min(1)),
   URSSAF_CLIENT_SECRET: urssafApiVar(Joi.string().trim().min(1)),
-  URSSAF_APPLICATION_ID: urssafApiVar(Joi.string().trim().min(1)),
+  /** Sent as `recouv.application.id` only when set: the bac-à-sable refuses it. */
+  URSSAF_APPLICATION_ID: Joi.string().trim().allow('').optional(),
   URSSAF_ID_TIERS_FACTURATION: urssafApiVar(Joi.string().trim().min(1).max(50)),
   /**
    * Where the test-book traces (request and response of each call) are written. It
