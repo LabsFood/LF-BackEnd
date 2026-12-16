@@ -181,6 +181,33 @@ describe('UrssafApiClient', () => {
     expect(JSON.parse(init.body as string)).toEqual({ numFactureTiers: ['F1'] });
   });
 
+  it('reads ERR_RECHERCHE_VIDE as an empty search, not a failure', async () => {
+    const { client } = setup([
+      token(),
+      json(400, [
+        {
+          code: 'ERR_RECHERCHE_VIDE',
+          message: 'Recherche vide',
+          description:
+            'Aucune demande de paiement ne correspond aux critères de recherche',
+        },
+      ]),
+    ]);
+    await expect(
+      client.searchPaymentRequests({ numFactureTiers: ['F1'] }),
+    ).resolves.toEqual({ infoDemandePaiements: [] });
+  });
+
+  it('still throws any other search error', async () => {
+    const { client } = setup([
+      token(),
+      json(400, [{ code: 'ERR_AUTRE', message: 'Autre' }]),
+    ]);
+    await expect(
+      client.searchPaymentRequests({ numFactureTiers: ['F1'] }),
+    ).rejects.toMatchObject({ code: 'ERR_AUTRE' });
+  });
+
   it('hands each exchange to the recorder without the token or the secret', async () => {
     const { client, exchanges } = setup([
       token('tok-secret'),
