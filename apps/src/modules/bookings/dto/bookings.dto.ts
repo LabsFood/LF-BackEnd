@@ -321,6 +321,26 @@ export class ChefUpdateBookingDto {
   status!: 'cancelled' | 'shopping' | 'cooking' | 'delivered' | 'completed';
 }
 
+/**
+ * Body of `PUT /chef/bookings/{id}/meals` (MajorD, 17/12): the batch cooker sets the
+ * dishes of a prestation, until the menu freezes. The client is told, not asked.
+ */
+export class ChefBookingMealsDto {
+  @ApiProperty({
+    type: [BookingMealDto],
+    description:
+      'The whole new list, 20 at most, published dishes of mine. `portions` is ' +
+      'ignored: a dish kept keeps its portions, a new one is cooked for the persons ' +
+      'booked (change them afterwards in the shopping list).',
+  })
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ArrayUnique((meal: BookingMealDto) => meal.mealId)
+  @ValidateNested({ each: true })
+  @Type(() => BookingMealDto)
+  meals!: BookingMealDto[];
+}
+
 export class AdminUpdateBookingDto extends PartialType(
   OmitType(NewBookingDto, ['serviceOfferId', 'consents', 'paymentMethod'] as const),
 ) {
