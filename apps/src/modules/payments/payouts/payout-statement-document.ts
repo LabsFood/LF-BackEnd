@@ -27,6 +27,8 @@ import { formatMoney } from '../payment-invoice-document';
 
 export interface PayoutStatementLine {
   bookingReference: string | null;
+  /** A late cancellation fee paid out like a prestation (CGV art. 16.6). */
+  cancellationFee?: boolean;
   method: 'cb' | 'cesu' | 'avance_immediate';
   receivedAt: string;
   amountTtcCents: number;
@@ -148,7 +150,9 @@ export function renderPayoutStatementPdf(s: PayoutStatementSnapshot): Promise<Bu
   doc.y += 6;
   panel(doc, COLOR.cream, COLOR.inkSoft, [
     ...s.lines.map((l) => ({
-      label: l.bookingReference ? `Réservation ${l.bookingReference}` : 'Réservation',
+      label:
+        (l.cancellationFee ? 'Frais d’annulation, réservation' : 'Réservation') +
+        (l.bookingReference ? ` ${l.bookingReference}` : ''),
       value: `Préparation de repas à domicile · ${money(l.netCents)}`,
     })),
     { label: 'Total HT', value: money(s.netCents) },

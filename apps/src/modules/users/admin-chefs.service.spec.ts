@@ -63,6 +63,7 @@ describe('AdminChefsService', () => {
     };
     user: { findUnique: jest.Mock };
     booking: { groupBy: jest.Mock };
+    bookingReschedule: { groupBy: jest.Mock };
     platformSetting: { findUnique: jest.Mock };
   };
   let audit: { record: jest.Mock };
@@ -90,6 +91,7 @@ describe('AdminChefsService', () => {
       },
       user: { findUnique: jest.fn().mockResolvedValue({ id: 'admin-1' }) },
       booking: { groupBy: jest.fn().mockResolvedValue([]) },
+      bookingReschedule: { groupBy: jest.fn().mockResolvedValue([]) },
       platformSetting: { findUnique: jest.fn().mockResolvedValue(null) },
     };
     audit = { record: jest.fn().mockResolvedValue(undefined) };

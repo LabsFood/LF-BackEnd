@@ -191,12 +191,28 @@ export class AdminChefsService {
         message: 'No batch cooker with this id.',
       });
     }
-    const [bookings, tierLabels] = await Promise.all([
+    const yearAgo = new Date(Date.now() - 365 * 24 * 3_600_000);
+    const [bookings, tierLabels, moves] = await Promise.all([
       this.bookingCounts([row.id]),
       chefTierLabels(this.prisma),
+      // The moves this batch cooker asked for over 12 months (MajorD 17/12): a
+      // counter for the team, no automatic sanction.
+      this.prisma.bookingReschedule.groupBy({
+        by: ['kind'],
+        where: {
+          proposedByRole: 'chef',
+          status: 'accepted',
+          decidedAt: { gte: yearAgo },
+          booking: { chefProfileId: row.id },
+        },
+        _count: { _all: true },
+      }),
     ]);
+    const movesOf = (kind: string) =>
+      moves.find((group) => group.kind === kind)?._count._all ?? 0;
     return {
       ...toItem(row, tierLabels, bookings.get(row.id)),
+      reschedules12Months: { standard: movesOf('standard'), late: movesOf('late') },
       bio: row.bio,
       serviceRadiusKm: row.serviceRadiusKm,
       sapPath: row.sapPath ? toWire(row.sapPath) : null,

@@ -594,6 +594,28 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
   hold job cancels it. Nothing is payable before the answer. A client booking with `paymentMethod` is a CGV V1 request instead:
   card saved, the batch cooker accepts within 48 h, charged after the session. See _Booking lifecycle_ in [`docs/architecture.md`](docs/architecture.md).
 
+- **Late cancellation** (CGV art. 16, MajorD 16/12 and 17/12; `domain/late-cancellation.rules.ts`,
+  `booking-cancellations.service.ts`, `payments/cancellation-fees.service.ts`). A confirmed
+  prestation the client cancels inside the 48 h before the start owes 50 % of its price (100 %
+  under 24 h); nothing before, nothing on a pending booking, nothing while the client can still
+  withdraw. **The batch cooker never pays the client** when they cancel (MajorD 17/12): their
+  cancellation owes nothing. An admin cancelling for the client passes
+  `cancelledOnBehalfOf: client` (terms read first with `GET /admin/bookings/:id/cancellation-terms`);
+  for the batch cooker or on Lab’s Food's own call nothing is owed. The client's screen reads
+  `GET /me/bookings/:id/cancellation-terms` (HT, VAT rate, TTC) and sends the amount back as
+  `acknowledgedCancellationCents` with `status: cancelled`, else `409
+  CANCELLATION_FEE_NOT_ACKNOWLEDGED`. The fee (`booking_cancellation_charges`, one per booking)
+  is written in the cancelling transaction and settled « comme une prestation » (payment
+  `purpose = cancellation_fee`, card on the SAS, VAT 10 %, invoice with no tax credit,
+  commission withheld, net paid out in the autofacture), charged on the saved card at once;
+  refused or no card: `POST /me/bookings/:id/cancellation-fee/checkout`. Never counted in what is
+  left to pay, the fiscal attestation or URSSAF. **Serious and legitimate reason** (art. 16.5,
+  MajorD 17/12): the client cancels with `seriousReason`, the fee is held 5 days
+  (`hold_until`, `claimed_reason`, bell `booking.cancellation_fee_on_hold`) while they send their
+  proof; `POST /admin/cancellation-charges/:id/waive` lifts it (a paid fee is refunded in full),
+  otherwise the hourly job (`chargeHeld`) charges the saved card. An admin cancelling for the
+  client may lift it at once with `cancellationFeeWaivedReason`.
+
 | Actor        | Routes                                                                                                                                             |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Public       | `GET /chefs/:chefProfileId/cesu-info`                                                                                                              |

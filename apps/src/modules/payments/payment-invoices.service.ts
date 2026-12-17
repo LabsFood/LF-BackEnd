@@ -152,7 +152,8 @@ export class PaymentInvoicesService {
         },
       },
     });
-    if (payment.purpose !== 'service') {
+    const fee = payment.purpose === 'cancellation_fee';
+    if (payment.purpose !== 'service' && !fee) {
       // The caller's bug, never the client's: a courses payment has no invoice A.
       throw new Error(
         `Payment ${payment.id} is a ${payment.purpose} payment: never invoiced.`,
@@ -179,17 +180,25 @@ export class PaymentInvoicesService {
       paidAt: paidAt.toISOString(),
       currency: payment.currency,
       amountTtcCents: payment.amountTtc,
-      lines: invoiceLines(
-        {
-          offerName: booking.serviceOffer.name,
-          amountTtcCents: booking.amountTtc ?? booking.priceCents,
-          shoppingFeeCents: booking.shoppingFeeCents,
-          extraPersonsCents: booking.extraPersonsCents,
-          extraMealsCents: booking.extraMealsCents,
-          extraPortionsCents: booking.extraPortionsCents,
-        },
-        payment.amountTtc,
-      ),
+      ...(fee && { cancellationFee: true }),
+      lines: fee
+        ? [
+            {
+              label: 'Frais d’annulation tardive (article 16 des CGV)',
+              amountCents: payment.amountTtc,
+            },
+          ]
+        : invoiceLines(
+            {
+              offerName: booking.serviceOffer.name,
+              amountTtcCents: booking.amountTtc ?? booking.priceCents,
+              shoppingFeeCents: booking.shoppingFeeCents,
+              extraPersonsCents: booking.extraPersonsCents,
+              extraMealsCents: booking.extraMealsCents,
+              extraPortionsCents: booking.extraPortionsCents,
+            },
+            payment.amountTtc,
+          ),
       ...(sas
         ? {
             issuer: 'sas' as const,

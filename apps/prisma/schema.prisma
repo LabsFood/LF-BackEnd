@@ -257,6 +257,9 @@ model Booking {
   listReminderClientAt      DateTime?               @map("list_reminder_client_at") @db.Timestamptz(6)
   listFrozenNotifiedAt      DateTime?               @map("list_frozen_notified_at") @db.Timestamptz(6)
   groceriesReminderAt       DateTime?               @map("groceries_reminder_at") @db.Timestamptz(6)
+  /// Kept when the prestation moved after its menu had frozen (reschedule, MajorD
+  /// 17/12): the dishes stay as they are whatever the new date.
+  menuFrozenAt              DateTime?               @map("menu_frozen_at") @db.Timestamptz(6)
   /// When the contract was concluded: the move to `confirmed` (full payment, or an
   /// accepted quote offer). The 14-day withdrawal period runs from here (CGV art. 15).
   concludedAt               DateTime?               @map("concluded_at") @db.Timestamptz(6)
@@ -324,6 +327,7 @@ model Booking {
   mealDateChanges           BookingMealDateChange[]
   reschedules               BookingReschedule[]
   issues                    BookingIssue[]
+  cancellationCharge        BookingCancellationCharge?
   review                    Review?
 
   @@index([clientId], map: "ix_bookings_client_id")
@@ -1424,6 +1428,7 @@ model Payment {
   invoice                 PaymentInvoice?
   /// Recettes lot 6: the courses hold this payment is, and the chargebacks on it.
   groceryRun              GroceryRun?      @relation("GroceryRunHold")
+  cancellationCharge      BookingCancellationCharge?
   groceryDisputes         GroceryDispute[]
 
   /// `uq_payments_live_cesu_booking_id` — a partial unique index on
@@ -1728,6 +1733,10 @@ enum PaymentMethod {
 enum PaymentPurpose {
   service
   courses
+  /// CGV art. 16: the fee a client pays for a late cancellation. Settled like a
+  /// prestation (VAT, commission, net to the batch cooker) but never counted in what
+  /// is left to pay, the fiscal attestation or URSSAF (MajorD, 16/12).
+  cancellation_fee
 
   @@map("payment_purpose")
 }
@@ -2034,14 +2043,22 @@ model ChefTimeBlock {
 model BookingReschedule {
   id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   bookingId        String    @map("booking_id") @db.Uuid
-  /// `client` | `chef`.
+  /// `client` | `chef` | `admin` (the team: as many moves as needed, already accepted).
   proposedByRole   String    @map("proposed_by_role") @db.VarChar(8)
   proposedByUserId String?   @map("proposed_by_user_id") @db.Uuid
   fromStartsAt     DateTime  @map("from_starts_at") @db.Timestamptz(6)
   toStartsAt       DateTime  @map("to_starts_at") @db.Timestamptz(6)
   /// `pending` | `accepted` | `declined` | `withdrawn` | `expired`.
   status           String    @default("pending") @db.VarChar(10)
-  /// 48 h after it is made, or 48 h before the booking's start, whichever is first.
+  /// `standard`: proposed more than 48 h before the start. `late`: inside them, until
+  /// 2 h before (lot 2, MajorD 17/12).
+  kind             String    @default("standard") @db.VarChar(8)
+  /// `health` | `family` | `travel` | `other`; null on proposals made before 17/12.
+  reason           String?   @db.VarChar(8)
+  /// What `other` means, in the proposer's words.
+  reasonNote       String?   @map("reason_note") @db.VarChar(300)
+  /// Standard: 48 h after it is made, or 48 h before the start. Late: 12 h, or 2 h
+  /// before the start. Whichever is first.
   expiresAt        DateTime  @map("expires_at") @db.Timestamptz(6)
   decidedAt        DateTime? @map("decided_at") @db.Timestamptz(6)
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -2051,6 +2068,57 @@ model BookingReschedule {
   @@index([bookingId, createdAt], map: "ix_booking_reschedules_booking_created_at")
   @@index([status, expiresAt], map: "ix_booking_reschedules_status_expires_at")
   @@map("booking_reschedules")
+}
+
+enum CancellationChargeStatus {
+  /// Owed and not settled: to charge, or for the client to pay.
+  due
+  /// A fee charge sent to Stripe, waiting for its answer.
+  processing
+  /// Settled: the fee was paid.
+  paid
+  /// The off-session charge was refused: the client pays it from their screen.
+  failed
+  /// Not due after all (force majeure, serious event): an admin's call.
+  waived
+
+  @@map("cancellation_charge_status")
+}
+
+/// Late cancellation (CGV art. 16, MajorD 16/12 and 17/12): the fee a client owes for
+/// cancelling a confirmed prestation inside the 48 h before it. A batch cooker who
+/// cancels owes nothing. One per booking, the amounts frozen when it is cancelled.
+model BookingCancellationCharge {
+  id                     String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId              String                   @unique(map: "uq_booking_cancellation_charges_booking_id") @map("booking_id") @db.Uuid
+  status                 CancellationChargeStatus @default(due)
+  /// 5000 between 48 h and 24 h before the start, 10000 under 24 h.
+  shareBps               Int                      @map("share_bps")
+  /// The prestation's price it is a share of, VAT included.
+  baseCents              Int                      @map("base_cents")
+  amountTtcCents         Int                      @map("amount_ttc_cents")
+  /// The prestation's VAT rate, frozen with the amount.
+  vatRateBps             Int                      @map("vat_rate_bps")
+  amountHtCents          Int                      @map("amount_ht_cents")
+  amountVatCents         Int                      @map("amount_vat_cents")
+  cancelledAt            DateTime                 @map("cancelled_at") @db.Timestamptz(6)
+  cancelledByUserId      String?                  @map("cancelled_by_user_id") @db.Uuid
+  /// The card payment that settles it (the last attempt).
+  paymentId              String?                  @unique(map: "uq_booking_cancellation_charges_payment_id") @map("payment_id") @db.Uuid
+  waivedAt               DateTime?                @map("waived_at") @db.Timestamptz(6)
+  waivedByUserId         String?                  @map("waived_by_user_id") @db.Uuid
+  waivedReason           String?                  @map("waived_reason") @db.VarChar(500)
+  /// The serious reason the client gave when cancelling (art. 16.5, MajorD 17/12).
+  claimedReason          String?                  @map("claimed_reason") @db.VarChar(500)
+  /// Nothing is charged before then: 5 days for the client to send their proof.
+  holdUntil              DateTime?                @map("hold_until") @db.Timestamptz(6)
+  createdAt              DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  booking                Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_booking_cancellation_charges_booking_id")
+  payment                Payment?                 @relation(fields: [paymentId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_booking_cancellation_charges_payment_id")
+
+  @@index([status], map: "ix_booking_cancellation_charges_status")
+  @@map("booking_cancellation_charges")
 }
 
 /// What a batch cooker reports about a prestation whose date has passed (06/12):
@@ -2162,6 +2230,9 @@ model GroceryRun {
   holdExpiresAt         DateTime?        @map("hold_expires_at") @db.Timestamptz(6)
   holdFailedAt          DateTime?        @map("hold_failed_at") @db.Timestamptz(6)
   holdFailureCode       String?          @map("hold_failure_code") @db.VarChar(64)
+  /// The prestation's start when the hold was placed: a move since (MajorD 17/12)
+  /// releases it, and a new one is placed at the new lock.
+  holdStartsAt          DateTime?        @map("hold_starts_at") @db.Timestamptz(6)
   /// The message before the groceries (art. 8): when the chef shops, the cancel deadline.
   shoppingAt            DateTime?        @map("shopping_at") @db.Timestamptz(6)
   cancelDeadline        DateTime?        @map("cancel_deadline") @db.Timestamptz(6)

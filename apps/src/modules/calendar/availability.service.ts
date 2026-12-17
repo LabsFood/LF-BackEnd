@@ -306,6 +306,68 @@ export class AvailabilityService {
   }
 
   /**
+   * The batch cooker's other prestations over a span, as bare times: what a new time
+   * for a move may not overlap (MajorD 17/12). No client, no detail.
+   */
+  async otherBookings(
+    chefProfileId: string,
+    from: Date,
+    to: Date,
+    ignoreBookingId: string,
+  ) {
+    const rows = await this.prisma.booking.findMany({
+      where: {
+        chefProfileId,
+        startsAt: { lt: to },
+        endsAt: { gt: from },
+        status: { in: [...HOLDS_SLOT] },
+        id: { not: ignoreBookingId },
+      },
+      orderBy: { startsAt: 'asc' },
+      select: { startsAt: true, endsAt: true },
+    });
+    return rows.map((row) => ({
+      startsAt: row.startsAt.toISOString(),
+      endsAt: row.endsAt.toISOString(),
+    }));
+  }
+
+  /**
+   * 409 `CHEF_ALREADY_BOOKED` when the batch cooker has another prestation over
+   * that time. Unlike `assertBookable`, the working hours and the chef's own
+   * blocks are not read: a moved prestation is agreed by both sides, at any hour
+   * (MajorD 17/12), but nobody cooks two prestations at once.
+   */
+  async assertNoOtherBooking(
+    chefProfileId: string,
+    startsAt: Date,
+    endsAt: Date,
+    ignoreBookingId: string,
+  ): Promise<void> {
+    const clash = await this.prisma.booking.findFirst({
+      where: {
+        chefProfileId,
+        startsAt: { lt: endsAt },
+        endsAt: { gt: startsAt },
+        status: { in: [...HOLDS_SLOT] },
+        id: { not: ignoreBookingId },
+      },
+      select: { id: true },
+    });
+    if (clash) {
+      this.logger.log({
+        event: 'availability.refused',
+        chefProfileId,
+        code: 'CHEF_ALREADY_BOOKED',
+      });
+      throw new ConflictException({
+        code: 'CHEF_ALREADY_BOOKED',
+        message: 'The batch cooker has another prestation at this time.',
+      });
+    }
+  }
+
+  /**
    * 409 `CHEF_CLOSED_ON_DATE` when the batch cooker took that whole day off. A
    * closed day is never shown as available, so a request for it is refused. Only
    * the day is checked: a request is a half-day the batch cooker answers.

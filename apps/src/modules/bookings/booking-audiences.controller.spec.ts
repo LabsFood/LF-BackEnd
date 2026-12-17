@@ -173,7 +173,7 @@ describe('Bookings by audience (routes)', () => {
     const proposed = await app.inject({
       method: 'POST',
       url: `/chef/bookings/${ID}/reschedule`,
-      payload: { startsAt: '2030-03-20T08:00:00.000Z' },
+      payload: { startsAt: '2030-03-20T08:00:00.000Z', reason: 'health' },
     });
     const answered = await app.inject({
       method: 'PATCH',
@@ -186,7 +186,10 @@ describe('Bookings by audience (routes)', () => {
       'chef',
       'user_1',
       ID,
-      new Date('2030-03-20T08:00:00.000Z'),
+      expect.objectContaining({
+        startsAt: new Date('2030-03-20T08:00:00.000Z'),
+        reason: 'health',
+      }),
     );
     expect(answered.statusCode).toBe(200);
     expect(reschedules.decide).toHaveBeenCalledWith('client', 'user_1', ID, 'accepted');
