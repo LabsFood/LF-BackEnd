@@ -3,13 +3,15 @@ import { ConflictException, Logger } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AvailabilityService } from '../calendar/availability.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from '../users/users.service';
 import { BookingReschedulesService } from './booking-reschedules.service';
 import { BookingsMailer } from './bookings.mailer';
 
 const HOUR = 3_600_000;
 // One instant for every fixture, so times read twice are equal to the millisecond.
-const NOW = Date.now();
+// On the hour: a new time must start on the hour.
+const NOW = Math.floor(Date.now() / HOUR) * HOUR;
 const hoursAhead = (h: number) => new Date(NOW + h * HOUR);
 
 const booking = (over: Record<string, unknown> = {}) => {
@@ -21,9 +23,15 @@ const booking = (over: Record<string, unknown> = {}) => {
     chefProfileId: 'chef-1',
     startsAt,
     endsAt: new Date(startsAt.getTime() + 3 * HOUR),
+    concludedAt: null,
+    createdAt: hoursAhead(-30 * 24),
+    menuFrozenAt: null,
+    groceriesValidatedAt: null,
+    clientId: 'client-1',
     client: { email: 'sophie@example.com', fullName: 'Sophie Marchand' },
     chefProfile: {
       displayName: 'Chez Marie',
+      userId: 'chef-user',
       user: { email: 'marie@example.com', fullName: 'Marie Durand' },
     },
     ...over,
@@ -36,8 +44,12 @@ const proposal = (over: Record<string, unknown> = {}) => ({
   fromStartsAt: booking().startsAt,
   toStartsAt: hoursAhead(8 * 24),
   status: 'pending',
+  kind: 'standard',
+  reason: 'health',
+  reasonNote: null,
   expiresAt: hoursAhead(40),
   decidedAt: null,
+  createdAt: hoursAhead(-1),
   ...over,
 });
 
@@ -46,8 +58,9 @@ const p2 = (code: string) =>
 
 describe('BookingReschedulesService', () => {
   let prisma: Record<string, Record<string, jest.Mock>> & { $transaction: jest.Mock };
-  let availability: { assertBookable: jest.Mock };
+  let availability: { assertNoOtherBooking: jest.Mock };
   let mailer: { rescheduleProposed: jest.Mock; rescheduleAnswered: jest.Mock };
+  let notifications: { notify: jest.Mock };
   let service: BookingReschedulesService;
   let current: ReturnType<typeof booking>;
 
@@ -66,18 +79,21 @@ describe('BookingReschedulesService', () => {
           ...data,
         })),
         findFirst: jest.fn().mockResolvedValue(proposal()),
+        findMany: jest.fn().mockResolvedValue([]),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
+      bookingMeal: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       $transaction: jest.fn(),
     } as never;
     prisma.$transaction.mockImplementation((work: (tx: unknown) => unknown) =>
       work(prisma),
     );
-    availability = { assertBookable: jest.fn().mockResolvedValue(undefined) };
+    availability = { assertNoOtherBooking: jest.fn().mockResolvedValue(undefined) };
     mailer = {
       rescheduleProposed: jest.fn().mockResolvedValue(undefined),
       rescheduleAnswered: jest.fn().mockResolvedValue(undefined),
     };
+    notifications = { notify: jest.fn().mockResolvedValue({}) };
     const users = {
       ensurePersistedFromClerk: jest.fn().mockResolvedValue({ id: 'client-1' }),
       chefIdentity: jest
@@ -89,6 +105,7 @@ describe('BookingReschedulesService', () => {
       users as unknown as UsersService,
       availability as unknown as AvailabilityService,
       mailer as unknown as BookingsMailer,
+      notifications as unknown as NotificationsService,
     );
   });
 
@@ -98,13 +115,16 @@ describe('BookingReschedulesService', () => {
     it('lets either side propose, keeps the duration, and asks the other side', async () => {
       const to = hoursAhead(8 * 24);
 
-      const view = await service.propose('client', 'clerk_1', 'b1', to);
+      const view = await service.propose('client', 'clerk_1', 'b1', {
+        startsAt: to,
+        reason: 'health',
+      });
 
       expect(prisma.booking.findFirst.mock.calls[0][0].where).toEqual({
         id: 'b1',
         clientId: 'client-1',
       });
-      expect(availability.assertBookable).toHaveBeenCalledWith(
+      expect(availability.assertNoOtherBooking).toHaveBeenCalledWith(
         'chef-1',
         to,
         new Date(to.getTime() + 3 * HOUR),
@@ -130,7 +150,10 @@ describe('BookingReschedulesService', () => {
     });
 
     it('scopes a batch cooker to their own prestations', async () => {
-      await service.propose('chef', 'clerk_2', 'b1', hoursAhead(8 * 24));
+      await service.propose('chef', 'clerk_2', 'b1', {
+        startsAt: hoursAhead(8 * 24),
+        reason: 'health',
+      });
 
       expect(prisma.booking.findFirst.mock.calls[0][0].where).toEqual({
         id: 'b1',
@@ -144,49 +167,133 @@ describe('BookingReschedulesService', () => {
         endsAt: hoursAhead(63),
       });
 
-      const view = await service.propose('chef', 'clerk_2', 'b1', hoursAhead(100));
+      const view = await service.propose('chef', 'clerk_2', 'b1', {
+        startsAt: hoursAhead(100),
+        reason: 'health',
+      });
 
       expect(view.expiresAt.getTime()).toBeCloseTo(hoursAhead(12).getTime(), -4);
     });
 
-    it('freezes the last 48 h, and anything not confirmed', async () => {
-      current = booking({ startsAt: hoursAhead(47), endsAt: hoursAhead(50) });
+    it('stops 2 h before the start, and moves only a confirmed prestation', async () => {
+      current = booking({ startsAt: hoursAhead(1), endsAt: hoursAhead(4) });
       await expect(
-        service.propose('client', 'clerk_1', 'b1', hoursAhead(100)),
-      ).rejects.toMatchObject({ response: { code: 'BOOKING_NOT_RESCHEDULABLE' } });
+        service.propose('client', 'clerk_1', 'b1', {
+          startsAt: hoursAhead(100),
+          reason: 'health',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'RESCHEDULE_TOO_LATE' } });
 
       current = booking();
       await expect(
-        service.propose('client', 'clerk_1', 'b1', hoursAhead(47)),
+        service.propose('client', 'clerk_1', 'b1', {
+          startsAt: hoursAhead(47),
+          reason: 'health',
+        }),
       ).rejects.toMatchObject({ response: { code: 'BOOKING_NOT_RESCHEDULABLE' } });
 
       current = booking({ status: 'pending' });
       await expect(
-        service.propose('client', 'clerk_1', 'b1', hoursAhead(100)),
+        service.propose('client', 'clerk_1', 'b1', {
+          startsAt: hoursAhead(100),
+          reason: 'health',
+        }),
       ).rejects.toMatchObject({ response: { code: 'BOOKING_NOT_RESCHEDULABLE' } });
       expect(prisma.bookingReschedule.create).not.toHaveBeenCalled();
     });
 
-    it('refuses a time the batch cooker is not free', async () => {
-      availability.assertBookable.mockRejectedValue(
-        new ConflictException({ code: 'SLOT_UNAVAILABLE', message: 'busy' }),
+    it('makes a late move inside the 48 h: 12 h to answer, its own bell', async () => {
+      current = booking({ startsAt: hoursAhead(30), endsAt: hoursAhead(33) });
+
+      const view = await service.propose('chef', 'clerk_2', 'b1', {
+        startsAt: hoursAhead(5 * 24),
+        reason: 'health',
+      });
+
+      expect(prisma.bookingReschedule.create.mock.calls[0][0].data).toMatchObject({
+        kind: 'late',
+        reason: 'health',
+      });
+      expect(view.expiresAt.getTime()).toBeCloseTo(Date.now() + 12 * HOUR, -4);
+      expect(notifications.notify).toHaveBeenCalledWith(
+        'client-1',
+        'booking.reschedule_proposed_late',
+        { type: 'booking', id: 'b1' },
+      );
+    });
+
+    it('refuses a second move by the same side, and a date past 30 days', async () => {
+      prisma.bookingReschedule.findMany.mockResolvedValue([
+        { proposedByRole: 'client', kind: 'standard', fromStartsAt: hoursAhead(5 * 24) },
+      ]);
+      await expect(
+        service.propose('client', 'clerk_1', 'b1', {
+          startsAt: hoursAhead(8 * 24),
+          reason: 'travel',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'RESCHEDULE_LIMIT_REACHED' } });
+
+      prisma.bookingReschedule.findMany.mockResolvedValue([]);
+      await expect(
+        service.propose('client', 'clerk_1', 'b1', {
+          startsAt: hoursAhead(40 * 24),
+          reason: 'travel',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'RESCHEDULE_OUT_OF_WINDOW' } });
+    });
+
+    it('keeps the note only for another reason', async () => {
+      await service.propose('client', 'clerk_1', 'b1', {
+        startsAt: hoursAhead(8 * 24),
+        reason: 'other',
+        reasonNote: '  Travaux dans la cuisine ',
+      });
+
+      expect(prisma.bookingReschedule.create.mock.calls[0][0].data).toMatchObject({
+        reason: 'other',
+        reasonNote: 'Travaux dans la cuisine',
+      });
+    });
+
+    it('refuses a time that does not start on the hour', async () => {
+      await expect(
+        service.propose('client', 'clerk_1', 'b1', {
+          startsAt: new Date(hoursAhead(8 * 24).getTime() + 30 * 60_000),
+          reason: 'health',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'VALIDATION_FAILED' } });
+      expect(availability.assertNoOtherBooking).not.toHaveBeenCalled();
+    });
+
+    it('refuses a time the batch cooker has another prestation', async () => {
+      availability.assertNoOtherBooking.mockRejectedValue(
+        new ConflictException({ code: 'CHEF_ALREADY_BOOKED', message: 'busy' }),
       );
 
       await expect(
-        service.propose('client', 'clerk_1', 'b1', hoursAhead(8 * 24)),
-      ).rejects.toMatchObject({ response: { code: 'SLOT_UNAVAILABLE' } });
+        service.propose('client', 'clerk_1', 'b1', {
+          startsAt: hoursAhead(8 * 24),
+          reason: 'health',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'CHEF_ALREADY_BOOKED' } });
     });
 
     it('keeps one open proposal per booking', async () => {
       prisma.bookingReschedule.create.mockRejectedValue(p2('P2002'));
 
       await expect(
-        service.propose('client', 'clerk_1', 'b1', hoursAhead(8 * 24)),
+        service.propose('client', 'clerk_1', 'b1', {
+          startsAt: hoursAhead(8 * 24),
+          reason: 'health',
+        }),
       ).rejects.toMatchObject({ response: { code: 'RESCHEDULE_PENDING' } });
     });
 
     it('lets a lapsed proposal go before making a new one', async () => {
-      await service.propose('client', 'clerk_1', 'b1', hoursAhead(8 * 24));
+      await service.propose('client', 'clerk_1', 'b1', {
+        startsAt: hoursAhead(8 * 24),
+        reason: 'health',
+      });
 
       expect(prisma.bookingReschedule.updateMany.mock.calls[0][0]).toMatchObject({
         where: { bookingId: 'b1', status: 'pending' },
@@ -204,7 +311,10 @@ describe('BookingReschedulesService', () => {
       mailer.rescheduleProposed.mockRejectedValue(new Error('brevo down'));
 
       await expect(
-        service.propose('client', 'clerk_1', 'b1', hoursAhead(8 * 24)),
+        service.propose('client', 'clerk_1', 'b1', {
+          startsAt: hoursAhead(8 * 24),
+          reason: 'health',
+        }),
       ).resolves.toMatchObject({ status: 'pending' });
       const written = JSON.stringify(calls);
       for (const value of [
@@ -220,12 +330,12 @@ describe('BookingReschedulesService', () => {
   });
 
   describe('decide', () => {
-    it('moves the prestation when the other side confirms: the four time fields only', async () => {
+    it('moves the prestation when the other side confirms, and resets its reminders', async () => {
       const to = proposal().toStartsAt;
 
       await service.decide('client', 'clerk_1', 'b1', 'accepted');
 
-      expect(availability.assertBookable).toHaveBeenCalledWith(
+      expect(availability.assertNoOtherBooking).toHaveBeenCalledWith(
         'chef-1',
         to,
         new Date(to.getTime() + 3 * HOUR),
@@ -238,9 +348,27 @@ describe('BookingReschedulesService', () => {
         startsAt: current.startsAt,
       });
       expect(Object.keys(update.data).sort()).toEqual(
-        ['bookingDate', 'endsAt', 'startsAt', 'timeSlot'].sort(),
+        [
+          'bookingDate',
+          'endsAt',
+          'startsAt',
+          'timeSlot',
+          'listReminderChefAt',
+          'listReminderClientAt',
+          'listFrozenNotifiedAt',
+          'groceriesReminderAt',
+        ].sort(),
       );
       expect(update.data.startsAt).toEqual(to);
+      expect(prisma.bookingMeal.updateMany).toHaveBeenCalledWith({
+        where: { bookingId: 'b1', eatBefore: { not: null } },
+        data: { eatBefore: null, eatBeforeSetAt: null, eatBeforeSetByUserId: null },
+      });
+      expect(notifications.notify).toHaveBeenCalledWith(
+        'chef-user',
+        'booking.reschedule_accepted',
+        { type: 'booking', id: 'b1' },
+      );
       expect(mailer.rescheduleAnswered).toHaveBeenCalledWith(
         expect.objectContaining({
           accepted: true,
@@ -248,6 +376,23 @@ describe('BookingReschedulesService', () => {
           recipient: expect.objectContaining({ side: 'chef' }),
         }),
       );
+    });
+
+    it('keeps a frozen menu frozen after a late move', async () => {
+      current = booking({ startsAt: hoursAhead(30), endsAt: hoursAhead(33) });
+      prisma.bookingReschedule.findFirst.mockResolvedValue(
+        proposal({
+          fromStartsAt: current.startsAt,
+          toStartsAt: hoursAhead(6 * 24),
+          kind: 'late',
+          expiresAt: hoursAhead(10),
+        }),
+      );
+
+      await service.decide('client', 'clerk_1', 'b1', 'accepted');
+
+      const { data } = prisma.booking.update.mock.calls[0][0];
+      expect(data.menuFrozenAt).toEqual(hoursAhead(30 - 72));
     });
 
     it('never lets the proposer confirm their own', async () => {
@@ -306,14 +451,20 @@ describe('BookingReschedulesService', () => {
     });
   });
 
-  it('lets unanswered proposals lapse every hour', async () => {
+  it('lets unanswered proposals lapse and tells both sides', async () => {
     const now = new Date('2030-03-10T12:00:00Z');
-    prisma.bookingReschedule.updateMany.mockResolvedValue({ count: 3 });
+    prisma.bookingReschedule.findMany.mockResolvedValue([
+      {
+        id: 'r1',
+        booking: { id: 'b1', clientId: 'client-1', chefProfile: { userId: 'chef-user' } },
+      },
+    ]);
 
-    await expect(service.expireDue(now)).resolves.toBe(3);
+    await expect(service.expireDue(now)).resolves.toBe(1);
     expect(prisma.bookingReschedule.updateMany).toHaveBeenCalledWith({
-      where: { status: 'pending', expiresAt: { lte: now } },
+      where: { id: 'r1', status: 'pending' },
       data: { status: 'expired', decidedAt: now },
     });
+    expect(notifications.notify).toHaveBeenCalledTimes(2);
   });
 });

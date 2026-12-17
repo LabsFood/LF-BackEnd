@@ -48,6 +48,7 @@ import {
   NewBookingDto,
   ReplaceMealDto,
   RescheduleAnswerDto,
+  RescheduleBusyQueryDto,
   RescheduleDto,
   UpdateBookingDto,
 } from './dto/bookings.dto';
@@ -427,6 +428,35 @@ export class MeBookingsController {
     return this.bookings.replaceConflictingMeal('client', user.userId, id, body);
   }
 
+  @Get(':id/reschedule/busy')
+  @ApiOperation({
+    summary: 'The batch cooker’s other prestations, to choose a new time',
+    description:
+      'Bare times over `from`–`to` (31 days at most): a new start may not overlap ' +
+      'them (`CHEF_ALREADY_BOOKED`). Any other hour can be proposed; the other side ' +
+      'accepts or not.',
+  })
+  @ApiBookingId()
+  @ApiOkResponse({
+    description: 'The busy spans.',
+    example: {
+      busy: [
+        { startsAt: '2027-01-23T13:00:00.000Z', endsAt: '2027-01-23T16:00:00.000Z' },
+      ],
+    },
+  })
+  @ApiNotFoundResponse({
+    description: '`BOOKING_NOT_FOUND`: no such booking, or not mine.',
+  })
+  @ApiClerkAuthResponses()
+  busy(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: RescheduleBusyQueryDto,
+  ) {
+    return this.reschedules.busy('client', user.userId, id, query.from, query.to);
+  }
+
   @Post(':id/reschedule')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Propose a new time', description: RESCHEDULE_HELP })
@@ -442,7 +472,7 @@ export class MeBookingsController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: RescheduleDto,
   ) {
-    return this.reschedules.propose('client', user.userId, id, body.startsAt);
+    return this.reschedules.propose('client', user.userId, id, body);
   }
 
   @Patch(':id/reschedule')

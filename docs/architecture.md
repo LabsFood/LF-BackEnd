@@ -142,12 +142,34 @@ from any status but `cancelled`, and closes it to `completed` or `cancelled`. Me
 
 Clients and batch cookers report a dispute through the support thread.
 
-A `confirmed` booking moves when one side proposes a new start (`POST /me|chef/bookings/:id/reschedule`)
-and the other confirms it (`PATCH …/reschedule`):
-- Nothing moves inside the last 48 h: both the current and the new start must be further away.
-- The other side has 48 h to answer, cut short to 48 h before the start; unanswered, the booking keeps its time.
-- One proposal is open at a time. The time is checked when proposed and when confirmed.
-- Only the four time fields change; the price and the payments stay.
+A `confirmed` booking moves when one side proposes a new start with a reason (`POST /me|chef/bookings/:id/reschedule`,
+`health`, `family`, `travel` or `other` with a note) and the other confirms it (`PATCH …/reschedule`). Rules in
+`domain/reschedule.rules.ts` (`rescheduleCheck`, MajorD 17/12):
+- **Ordinary move** (`standard`, more than 48 h before): the new start more than 48 h away and at most 30 days after the
+  first date; one accepted move per side; 48 h to answer, cut short to 48 h before the start.
+- **Late move** (`late`, an unforeseen event inside the 48 h, until 2 h before): the new start at least 2 h away and at
+  most 14 days after the first date, 3 once the groceries are bought; one late move per prestation; 12 h to answer,
+  never past 2 h before the start. The hourly expiry runs every 10 minutes.
+- Unanswered, the booking keeps its time and both sides are told. One proposal is open at a time. The new start is
+  free, on the hour (MajorD 17/12): the batch cooker's working hours and blocks are not read, since the other side
+  accepts or not; only another prestation of the batch cooker at that time refuses it (`CHEF_ALREADY_BOOKED`), checked
+  when proposed and when confirmed. Bells: `booking.reschedule_proposed[_late]`, `_accepted`, `_declined`, `_expired`.
+- Accepted: the time fields change, the price and the payments stay; the list and groceries reminders run again; the
+  « à manger avant » dates set by hand go; a menu already frozen stays frozen (`bookings.menu_frozen_at`); a groceries
+  hold not yet spent is released and placed again at the new lock (`GroceriesService.realignMoved`, via
+  `grocery_runs.hold_starts_at`), bought groceries are captured as planned.
+- **The team moves it as often as needed** (MajorD 17/12): `PATCH /admin/bookings/:id` with a new `startsAt`
+  (and `rescheduleReason`, `rescheduleReasonNote`) on a pending or confirmed booking applies at once, with the same
+  effects, closes a waiting proposal, writes an accepted row by `admin` in the history and tells both sides
+  (`booking.rescheduled_by_team`). It never uses up a side's move; the window counts again from the date it set.
+- **No double booking** (MajorD 17/12): besides the API's checks, the exclusion constraint
+  `ex_bookings_chef_no_overlap` (btree_gist) refuses two prestations of one batch cooker over the same time in a
+  `HOLDS_SLOT` status, whatever the route, the console's included. Hit in the same instant, the second write answers
+  `409` (`SLOT_UNAVAILABLE` on a new booking, `CHEF_ALREADY_BOOKED` on a move or an accepted offer:
+  `domain/booking-overlap.ts`).
+- The console filters `GET /admin/bookings?reschedule=pending|late`, reads the history on the booking
+  (`rescheduleHistory`, `rescheduleAllowance`) and the moves of a batch cooker over 12 months
+  (`GET /admin/chefs/:id` → `reschedules12Months`). No automatic sanction.
 
 ## Data model direction
 

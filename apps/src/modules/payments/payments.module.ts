@@ -19,6 +19,7 @@ import { FiscalAttestationsService } from './fiscal-attestations.service';
 import { PaymentInvoicesController } from './payment-invoices.controller';
 import { PaymentInvoicesService } from './payment-invoices.service';
 import { PaymentsController } from './payments.controller';
+import { CancellationFeesService } from './cancellation-fees.service';
 import { PaymentsService } from './payments.service';
 import {
   AdminChefPayoutsController,
@@ -92,6 +93,7 @@ import { SessionInvoicesService } from './session-invoices.service';
   ],
   providers: [
     PaymentsService,
+    CancellationFeesService,
     BookingPaymentsService,
     UrssafApiClient,
     UrssafCallJournal,
@@ -117,6 +119,7 @@ import { SessionInvoicesService } from './session-invoices.service';
   ],
   exports: [
     PaymentsService,
+    CancellationFeesService,
     BookingPaymentsService,
     CesuPaymentsService,
     CommissionDebitsService,

@@ -4,6 +4,7 @@ import type { StripeService } from '../../integrations/stripe.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { UsersService } from '../users/users.service';
 import type { PaymentInvoicesService } from './payment-invoices.service';
+import type { CancellationFeesService } from './cancellation-fees.service';
 import { PaymentsService } from './payments.service';
 import type { ChefPayoutsService } from './payouts/chef-payouts.service';
 
@@ -29,6 +30,7 @@ function setup(attempts: object[]) {
     {} as UsersService,
     {} as PaymentInvoicesService,
     {} as ChefPayoutsService,
+    {} as unknown as CancellationFeesService,
   );
   return { service, client, tx };
 }

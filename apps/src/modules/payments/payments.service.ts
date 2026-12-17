@@ -22,6 +22,7 @@ import {
 } from './dto/payment.dto';
 import { assertPayable, commissionBlockApplies, CONTRACT_SELECT } from './payment-rules';
 import { assertOwnSiteUrl } from './own-site-url';
+import { CancellationFeesService } from './cancellation-fees.service';
 import { PaymentInvoicesService } from './payment-invoices.service';
 import { ChefPayoutsService } from './payouts/chef-payouts.service';
 import { withheldCommission } from './payouts/net-price';
@@ -57,6 +58,7 @@ export class PaymentsService {
     private readonly users: UsersService,
     private readonly invoices: PaymentInvoicesService,
     private readonly payouts: ChefPayoutsService,
+    private readonly cancellationFees: CancellationFeesService,
   ) {}
 
   /**
@@ -697,6 +699,10 @@ export class PaymentsService {
     if (payment.status === PaymentStatus.succeeded) {
       return;
     }
+    if (payment.purpose === 'cancellation_fee') {
+      await this.cancellationFees.handleSucceeded(payment, intent);
+      return;
+    }
     if (payment.purpose !== 'service') {
       // A courses capture covers no part of the prestation, has no commission and no
       // invoice A: never settled here.
@@ -750,6 +756,10 @@ export class PaymentsService {
     }
     // A late failure event must never undo a payment Stripe already settled.
     if (payment.status !== PaymentStatus.pending) {
+      return;
+    }
+    if (payment.purpose === 'cancellation_fee') {
+      await this.cancellationFees.handleFailed(payment, intent);
       return;
     }
 

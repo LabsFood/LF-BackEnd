@@ -169,7 +169,8 @@ export class ChefPayoutsService {
   async sync(): Promise<number> {
     const received = await this.prisma.payment.findMany({
       where: {
-        purpose: 'service',
+        // A late cancellation fee is paid out like a prestation (MajorD, 16/12).
+        purpose: { in: ['service', 'cancellation_fee'] },
         status: 'succeeded',
         method: { in: PAYOUT_METHODS },
         chefPayout: null,
@@ -539,7 +540,11 @@ export class ChefPayoutsService {
       this.prisma.$transaction(async (tx) => {
         const payouts = await tx.chefPayout.findMany({
           where: { id: { in: payoutIds }, chefProfileId, status: 'payable' },
-          include: { payment: { select: { booking: { select: { reference: true } } } } },
+          include: {
+            payment: {
+              select: { purpose: true, booking: { select: { reference: true } } },
+            },
+          },
           orderBy: { receivedAt: 'asc' },
         });
         if (payouts.length === 0) {

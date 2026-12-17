@@ -7,6 +7,12 @@ import { PaymentsModule } from '../payments/payments.module';
 import { ShoppingListsModule } from '../shopping-lists/shopping-lists.module';
 import { UsersModule } from '../users/users.module';
 import { AdminBookingsController } from './admin-bookings.controller';
+import {
+  AdminCancellationChargesController,
+  AdminCancellationTermsController,
+  MeCancellationController,
+} from './cancellation-charges.controller';
+import { BookingCancellationsService } from './booking-cancellations.service';
 import { BookingAlertsService } from './booking-alerts.service';
 import { BookingDocumentsService } from './booking-documents.service';
 import { BookingIssuesService } from './booking-issues.service';
@@ -31,7 +37,14 @@ import { MeBookingsController } from './me-bookings.controller';
     PaymentsModule,
     MessagingModule,
   ],
-  controllers: [MeBookingsController, ChefBookingsController, AdminBookingsController],
+  controllers: [
+    MeBookingsController,
+    ChefBookingsController,
+    AdminBookingsController,
+    MeCancellationController,
+    AdminCancellationChargesController,
+    AdminCancellationTermsController,
+  ],
   providers: [
     BookingsService,
     BookingDocumentsService,
@@ -42,6 +55,7 @@ import { MeBookingsController } from './me-bookings.controller';
     BookingsMailer,
     BookingAlertsService,
     BookingIssuesService,
+    BookingCancellationsService,
   ],
   // Recettes lot 6: the grocery flow keeps the SHA-256 of the mandate PDF as proof.
   // The critical alerts (MajorD 06/12): the grocery flow sends them too.

@@ -4,6 +4,7 @@ import { StripeService } from '../../integrations/stripe.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 import { PaymentInvoicesService } from './payment-invoices.service';
+import type { CancellationFeesService } from './cancellation-fees.service';
 import { PaymentsService } from './payments.service';
 import type { ChefPayoutsService } from './payouts/chef-payouts.service';
 
@@ -105,6 +106,7 @@ function setup(booking: object = DONE_BOOKING) {
       archive: jest.fn(),
     } as unknown as PaymentInvoicesService,
     { payCardNow: jest.fn() } as unknown as ChefPayoutsService,
+    {} as unknown as CancellationFeesService,
   );
   return { service, prisma, tx, sessions };
 }
