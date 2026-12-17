@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -43,6 +44,7 @@ import { BookingsService } from './bookings.service';
 import {
   BookingPhotoConfirmDto,
   ChefBookingsQueryDto,
+  ChefBookingMealsDto,
   ChefUpdateBookingDto,
   NewBookingForClientDto,
   RefuseBookingDto,
@@ -229,6 +231,34 @@ export class ChefBookingsController {
     @Body() body: ChefUpdateBookingDto,
   ) {
     return this.bookings.update('chef', user.userId, id, body);
+  }
+
+  @Put(':id/meals')
+  @ApiOperation({
+    summary: 'Set the dishes of one of my prestations',
+    description:
+      'MajorD, 17/12: a pending or confirmed prestation, until the menu freezes ' +
+      '(72 h before, `MENU_FROZEN`). My published dishes only, as many as the offer ' +
+      'includes (`MEAL_COUNT_MISMATCH`). A dish holding an allergen the client ' +
+      'declared, or whose allergens are not verified, is refused: only the client ' +
+      'accepts it. A dish kept keeps its portions; the price does not move. The ' +
+      'client is notified (`booking.meals_changed`), not asked.',
+  })
+  @ApiBookingId()
+  @ApiOkResponse({ description: 'The prestation.', example: BOOKING_DETAIL_EXAMPLE })
+  @ApiNotFoundResponse({ description: NO_CHEF })
+  @ApiConflictResponse({
+    description:
+      '`BOOKING_LOCKED` (not pending or confirmed), `MENU_FROZEN`, ' +
+      '`ALLERGEN_CONFLICT`, `ALLERGENS_UNVERIFIED` or `CHANGED_MEANWHILE`.',
+  })
+  @ApiClerkAuthResponses()
+  setMeals(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: ChefBookingMealsDto,
+  ) {
+    return this.bookings.chefSetMeals(user.userId, id, body.meals);
   }
 
   @Post(':id/meals/replace')

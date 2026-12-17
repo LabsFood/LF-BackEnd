@@ -264,6 +264,11 @@ fact. Module: `modules/dishes/`. Spec:
   The allergy-conflict replacement still goes through; an admin may still
   change them (`menuFrozenOverride` in the audit log); the chef's re-pin is
   refused, and checks the client's allergies again before the freeze.
+- **The batch cooker sets the dishes** (MajorD, 17/12): `PUT /chef/bookings/:id/meals`,
+  on a pending or confirmed prestation until the freeze, their published dishes, the
+  offer's count. The client is notified (`booking.meals_changed`), not asked; a dish
+  in allergy conflict or unverified stays the client's to accept. The price does not
+  move, and a dish kept keeps the portions set in the shopping list (any role).
 - **Late confirmation** (MajorD, 15/12): a prestation confirmed late
   (`concluded_at`, else `created_at`) is not frozen on arrival. Its dishes keep
   24 h after the confirmation and its shopping list 12 h, never past 12 h before

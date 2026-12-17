@@ -537,6 +537,8 @@ export class BookingsService {
     clerkUserId: string,
     id: string,
     dto: AdminUpdateBookingDto,
+    /** `chefSetMeals`: the batch cooker sets the dishes, on a confirmed one too. */
+    opts: { chefMeals?: boolean } = {},
   ) {
     const caller = await this.caller(role, clerkUserId);
     const booking = await this.prisma.booking.findFirst({
@@ -571,7 +573,9 @@ export class BookingsService {
       meals !== undefined ||
       startsAt !== undefined ||
       Object.values(fields).some((value) => value !== undefined);
-    if (changesDetails && !admin && booking.status !== 'pending') {
+    // MajorD 17/12: the batch cooker sets the dishes of a confirmed prestation too.
+    const chefMealsOpen = opts.chefMeals === true && booking.status === 'confirmed';
+    if (changesDetails && !admin && booking.status !== 'pending' && !chefMealsOpen) {
       throw new ConflictException({
         code: 'BOOKING_LOCKED',
         message: 'Only a pending booking can be changed. Cancel it, or ask Lab’s Food.',
@@ -667,7 +671,11 @@ export class BookingsService {
     let repriced: ReturnType<typeof reprice> | undefined;
     const extraMeals = fields.extraMeals ?? booking.extraMeals;
     const extraMealsChanged = extraMeals !== booking.extraMeals;
-    if (shoppingSwitched || personsChanged || extraMealsChanged || meals !== undefined) {
+    // A batch cooker changing the dishes never moves the price (MajorD 17/12).
+    if (
+      !opts.chefMeals &&
+      (shoppingSwitched || personsChanged || extraMealsChanged || meals !== undefined)
+    ) {
       const next = supplementsFor(
         {
           persons,
@@ -701,6 +709,9 @@ export class BookingsService {
       });
     }
 
+    const keptPortions = new Map(
+      booking.bookingMeals.map((line) => [line.mealId, line.portions]),
+    );
     await this.prisma
       .$transaction(async (tx) => {
         if (meals) {
@@ -709,7 +720,12 @@ export class BookingsService {
             data: meals.map((meal) => ({
               bookingId: id,
               mealId: meal.mealId,
-              portions: meal.portions ?? portions,
+              // A dish kept keeps the portions the batch cooker set in the shopping
+              // list (MajorD 17/12), unless the persons change with it.
+              portions:
+                meal.portions ??
+                (personsChanged ? undefined : keptPortions.get(meal.mealId)) ??
+                portions,
               ...(acks.has(meal.mealId) && { allergyAckAt: acks.get(meal.mealId) }),
             })),
           });
@@ -768,6 +784,17 @@ export class BookingsService {
     // Custom requests (15/11): the express dishes cooked here can now be kept or dropped.
     if (moving && status === 'delivered') await this.askExpressDecision(id);
     if (meals) await this.refreshList(id, booking);
+    // MajorD 17/12: the client is told when the batch cooker changes the dishes.
+    if (opts.chefMeals) {
+      await this.notifications
+        .notify(booking.clientId, 'booking.meals_changed', { type: 'booking', id })
+        .catch((error: unknown) =>
+          this.logger.error(
+            { event: 'booking.meals_changed_not_notified', bookingId: id },
+            stackOf(error),
+          ),
+        );
+    }
     if ([...acks.values()].includes(now)) await this.recordAllergyAck(caller.userId, id);
     if (admin) {
       await this.audit.record({
@@ -786,6 +813,23 @@ export class BookingsService {
       });
     }
     return this.view(caller, id);
+  }
+
+  /**
+   * `PUT /chef/bookings/{id}/meals` (MajorD, 17/12): the batch cooker sets the dishes
+   * of a pending or confirmed prestation, until the menu freezes, through the same
+   * checks as the client (published dishes of theirs, the offer's count, allergies:
+   * a conflict or an unverified dish only the client accepts). The price does not
+   * move; the client is notified.
+   */
+  chefSetMeals(clerkUserId: string, id: string, meals: BookingMealDto[]) {
+    return this.update(
+      'chef',
+      clerkUserId,
+      id,
+      { meals: meals.map(({ mealId }) => ({ mealId })) },
+      { chefMeals: true },
+    );
   }
 
   /**

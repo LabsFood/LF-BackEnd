@@ -1075,6 +1075,82 @@ describe('BookingsService', () => {
     });
   });
 
+  describe('the batch cooker sets the dishes (MajorD 17/12)', () => {
+    beforeEach(() => {
+      prisma.meal.count.mockResolvedValue(2);
+      prisma.clientProfile.findUnique.mockResolvedValue(DECLARED);
+      prisma.meal.findMany.mockResolvedValue([
+        { id: 'meal-1', allergens: [], allergensNone: true, allergensVerifiedAt: START },
+        { id: 'meal-2', allergens: [], allergensNone: true, allergensVerifiedAt: START },
+      ]);
+    });
+
+    it('changes the dishes of a confirmed prestation, tells the client, keeps the price', async () => {
+      prisma.booking.findFirst.mockResolvedValueOnce(
+        row({
+          status: 'confirmed',
+          bookingMeals: [
+            { mealId: 'meal-1', portions: 7, allergyAckAt: null, allergensSnapshot: [] },
+          ],
+        }),
+      );
+
+      await service.chefSetMeals('clerk_1', 'booking-1', [
+        { mealId: 'meal-1', portions: 40 },
+        { mealId: 'meal-2' },
+      ]);
+
+      // The dish kept keeps the portions set in the shopping list; `portions` sent is ignored.
+      const created = prisma.bookingMeal.createMany.mock.calls[0][0].data;
+      expect(created[0]).toMatchObject({ mealId: 'meal-1', portions: 7 });
+      expect(created[1].mealId).toBe('meal-2');
+      expect(created[1].portions).not.toBe(7);
+      expect(prisma.booking.update.mock.calls[0][0].data).not.toHaveProperty('amountTtc');
+      expect(notifications.notify).toHaveBeenCalledWith(
+        'client-1',
+        'booking.meals_changed',
+        {
+          type: 'booking',
+          id: 'booking-1',
+        },
+      );
+    });
+
+    it('refuses once the menu is frozen, and writes nothing', async () => {
+      prisma.booking.findFirst.mockResolvedValue(
+        row({
+          status: 'confirmed',
+          startsAt: new Date(Date.now() + 48 * 3_600_000),
+          createdAt: new Date(Date.now() - 7 * 24 * 3_600_000),
+        }),
+      );
+
+      await expect(
+        service.chefSetMeals('clerk_1', 'booking-1', [{ mealId: 'meal-2' }]),
+      ).rejects.toMatchObject({ response: { code: 'MENU_FROZEN' } });
+      expect(prisma.bookingMeal.createMany).not.toHaveBeenCalled();
+      expect(notifications.notify).not.toHaveBeenCalled();
+    });
+
+    it('refuses a prestation already under way', async () => {
+      prisma.booking.findFirst.mockResolvedValue(row({ status: 'shopping' }));
+
+      await expect(
+        service.chefSetMeals('clerk_1', 'booking-1', [{ mealId: 'meal-2' }]),
+      ).rejects.toMatchObject({ response: { code: 'BOOKING_LOCKED' } });
+    });
+
+    it('leaves the client their own rule: a confirmed booking stays locked for them', async () => {
+      prisma.booking.findFirst.mockResolvedValue(row({ status: 'confirmed' }));
+
+      await expect(
+        service.update('client', 'clerk_1', 'booking-1', {
+          meals: [{ mealId: 'meal-2' }],
+        }),
+      ).rejects.toMatchObject({ response: { code: 'BOOKING_LOCKED' } });
+    });
+  });
+
   describe('the shopping step', () => {
     it('is refused to the batch cooker when the client does the shopping', async () => {
       prisma.booking.findFirst.mockResolvedValue(
