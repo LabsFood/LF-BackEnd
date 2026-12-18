@@ -37,10 +37,6 @@ export function demoQuoteReference(index: number): string {
   return `DEMO-QT-${pad(index)}`;
 }
 
-export function demoFormuleId(index: number): string {
-  return `demo-seed-f${pad(index)}`;
-}
-
 export function demoMealName(index: number): string {
   return `[demo] Meal ${pad(index)}`;
 }

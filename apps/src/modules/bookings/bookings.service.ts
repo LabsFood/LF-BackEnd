@@ -285,8 +285,8 @@ export class BookingsService {
    * state, over the whole base, so each choice of the console's filters shows its count.
    */
   async adminCounts() {
-    const [total, byStatus, byRequest] = await Promise.all([
-      this.prisma.booking.count(),
+    // The total is the sum of the statuses: one pass over the table instead of two.
+    const [byStatus, byRequest] = await Promise.all([
       this.prisma.booking.groupBy({ by: ['status'], _count: { _all: true } }),
       Promise.all(
         REQUEST_STATES.map((state) =>
@@ -298,6 +298,7 @@ export class BookingsService {
       Object.values(BookingStatus).map((s) => [s, 0]),
     ) as Record<BookingStatus, number>;
     for (const g of byStatus) status[g.status] = g._count._all;
+    const total = byStatus.reduce((sum, g) => sum + g._count._all, 0);
     const request = Object.fromEntries(
       REQUEST_STATES.map((state, i) => [state, byRequest[i]]),
     ) as Record<RequestState, number>;
