@@ -330,8 +330,11 @@ model Booking {
   cancellationCharge        BookingCancellationCharge?
   review                    Review?
 
-  @@index([clientId], map: "ix_bookings_client_id")
-  @@index([chefProfileId], map: "ix_bookings_chef_profile_id")
+  @@index([clientId, startsAt], map: "ix_bookings_client_starts_at")
+  @@index([chefProfileId, startsAt], map: "ix_bookings_provider_starts_at")
+  @@index([status, startsAt], map: "ix_bookings_status_starts_at")
+  @@index([startsAt, id], map: "ix_bookings_starts_at_id")
+  @@index([serviceOfferId], map: "ix_bookings_service_offer_id")
   @@map("bookings")
 }
 
@@ -519,6 +522,7 @@ model MenuWeekMeal {
   menuWeek   MenuWeek @relation(fields: [menuWeekId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "menu_week_meals_menu_week_id_fkey")
 
   @@id([menuWeekId, mealId])
+  @@index([mealId], map: "ix_menu_week_meals_meal_id")
   @@map("menu_week_meals")
 }
 
@@ -718,6 +722,7 @@ model QuoteOffer {
 
   @@index([quoteId, createdAt], map: "ix_quote_offers_quote_created_at")
   @@index([status, validUntil], map: "ix_quote_offers_status_valid_until")
+  @@index([chefProfileId], map: "ix_quote_offers_chef_profile_id")
   @@map("quote_offers")
 }
 
@@ -736,6 +741,7 @@ model QuoteOfferDish {
 
   @@id([offerId, mealId])
   @@index([mealId], map: "ix_quote_offer_dishes_meal_id")
+  @@index([menuId], map: "ix_quote_offer_dishes_menu_id")
   @@map("quote_offer_dishes")
 }
 
@@ -1343,6 +1349,7 @@ model MessageAttachment {
   uploader     User?        @relation("MessageAttachmentUploader", fields: [uploaderUserId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_message_attachments_uploader_user_id")
 
   @@index([messageId], map: "ix_message_attachments_message_id")
+  @@index([conversationId], map: "ix_message_attachments_conversation_id")
   @@map("message_attachments")
 }
 
@@ -1896,6 +1903,7 @@ model UrssafLink {
 
   @@unique([clientId, chefProfileId], map: "uq_urssaf_links_client_chef")
   @@index([status], map: "ix_urssaf_links_status")
+  @@index([chefProfileId], map: "ix_urssaf_links_chef_profile_id")
   @@map("urssaf_links")
 }
 
@@ -2325,6 +2333,7 @@ model GroceryLine {
   receipt          GroceryReceipt?         @relation(fields: [receiptId], references: [id], onDelete: SetNull, map: "fk_grocery_lines_receipt_id")
 
   @@index([groceryRunId], map: "ix_grocery_lines_run_id")
+  @@index([receiptId], map: "ix_grocery_lines_receipt_id")
   @@map("grocery_lines")
 }
 
@@ -2356,6 +2365,7 @@ model GroceryDispute {
   payment           Payment              @relation(fields: [paymentId], references: [id], onDelete: Restrict, map: "fk_grocery_disputes_payment_id")
 
   @@index([groceryRunId], map: "ix_grocery_disputes_run_id")
+  @@index([paymentId], map: "ix_grocery_disputes_payment_id")
   @@map("grocery_disputes")
 }
 
@@ -2605,6 +2615,7 @@ model Review {
 
   @@index([chefProfileId, status, createdAt], map: "ix_reviews_chef_status_created_at")
   @@index([reportedAt], map: "ix_reviews_reported_at")
+  @@index([authorId], map: "ix_reviews_author_id")
   @@map("reviews")
 }
 

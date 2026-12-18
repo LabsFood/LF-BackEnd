@@ -286,7 +286,10 @@ describe('BookingsService', () => {
       prisma.booking.count.mockResolvedValue(3);
       (prisma.booking as Record<string, jest.Mock>).groupBy = jest
         .fn()
-        .mockResolvedValue([{ status: 'confirmed', _count: { _all: 2 } }]);
+        .mockResolvedValue([
+          { status: 'confirmed', _count: { _all: 2 } },
+          { status: 'cancelled', _count: { _all: 1 } },
+        ]);
 
       const counts = await service.adminCounts();
 
