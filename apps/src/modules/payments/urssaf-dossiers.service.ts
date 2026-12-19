@@ -172,7 +172,6 @@ export class UrssafDossiersService {
    * to enter on the intermediary's space. Every reveal is audited.
    */
   async reveal(adminClerkUserId: string, linkId: string, requestId?: string) {
-    const admin = await this.users.ensurePersistedFromClerk(adminClerkUserId);
     const link = await this.prisma.urssafLink.findUnique({
       where: { id: linkId },
       select: {
@@ -183,29 +182,10 @@ export class UrssafDossiersService {
       },
     });
     if (!link) throw new NotFoundException('No enrolment with this id.');
-    const row = await this.prisma.urssafClientDossier.findUnique({
-      where: { userId: link.clientId },
-    });
-    if (!row) {
-      throw new NotFoundException({
-        code: 'URSSAF_DOSSIER_MISSING',
-        message: 'This client has not filled the URSSAF dossier yet.',
-      });
-    }
-    const dossier = await this.read(link.clientId, row.storagePath);
-
-    await this.audit.record({
-      actorType: 'admin',
-      actorUserId: admin.id,
-      action: 'urssaf.dossier_revealed',
+    const revealed = await this.revealOf(adminClerkUserId, link.clientId, {
       subjectType: 'urssaf_link',
       subjectId: link.id,
       requestId,
-    });
-    this.logger.log({
-      event: 'urssaf.dossier_revealed',
-      linkId: link.id,
-      adminId: admin.id,
     });
     return {
       linkId: link.id,
@@ -213,6 +193,60 @@ export class UrssafDossiersService {
       chefProfileId: link.chefProfileId,
       // Dossier check only: the request is entered under `sapDeclarationNumber`.
       chefNovaCode: link.chefProfile.sapProfile?.novaCode ?? null,
+      ...revealed,
+    };
+  }
+
+  /**
+   * `GET /admin/urssaf/clients/{userId}/dossier`: the same reveal, from the client.
+   * A client fills the dossier from their account before choosing any batch cooker,
+   * so it has no enrolment yet (MajorD, 19/12). Audited on the client.
+   */
+  async revealForClient(adminClerkUserId: string, userId: string, requestId?: string) {
+    const revealed = await this.revealOf(adminClerkUserId, userId, {
+      subjectType: 'user',
+      subjectId: userId,
+      requestId,
+    });
+    return {
+      linkId: null,
+      clientId: userId,
+      chefProfileId: null,
+      chefNovaCode: null,
+      ...revealed,
+    };
+  }
+
+  private async revealOf(
+    adminClerkUserId: string,
+    clientId: string,
+    subject: { subjectType: string; subjectId: string; requestId?: string },
+  ) {
+    const admin = await this.users.ensurePersistedFromClerk(adminClerkUserId);
+    const row = await this.prisma.urssafClientDossier.findUnique({
+      where: { userId: clientId },
+    });
+    if (!row) {
+      throw new NotFoundException({
+        code: 'URSSAF_DOSSIER_MISSING',
+        message: 'This client has not filled the URSSAF dossier yet.',
+      });
+    }
+    const dossier = await this.read(clientId, row.storagePath);
+
+    await this.audit.record({
+      actorType: 'admin',
+      actorUserId: admin.id,
+      action: 'urssaf.dossier_revealed',
+      ...subject,
+    });
+    this.logger.log({
+      event: 'urssaf.dossier_revealed',
+      subjectType: subject.subjectType,
+      subjectId: subject.subjectId,
+      adminId: admin.id,
+    });
+    return {
       /** The SAS SAP declaration the request is entered under (MajorD 26/11). */
       sapDeclarationNumber: sasIdentity().sapDeclarationNumber,
       filledAt: row.filledAt,

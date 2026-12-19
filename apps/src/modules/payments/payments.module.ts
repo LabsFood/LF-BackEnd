@@ -48,6 +48,7 @@ import { UrssafGateway } from './urssaf.gateway';
 import { UrssafPaymentRequestsService } from './urssaf-payment-requests.service';
 import { UrssafRegistrationService } from './urssaf-registration.service';
 import {
+  AdminUrssafClientDossiersController,
   AdminUrssafDossiersController,
   UrssafDossiersController,
 } from './urssaf-dossiers.controller';
@@ -75,6 +76,7 @@ import { SessionInvoicesService } from './session-invoices.service';
     AdminUrssafController,
     UrssafDossiersController,
     AdminUrssafDossiersController,
+    AdminUrssafClientDossiersController,
     AdminChefTransactionsController,
     PublicCesuController,
     CesuPaymentsController,
