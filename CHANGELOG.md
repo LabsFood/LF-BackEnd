@@ -1,3 +1,25 @@
+## [2.14.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.13.0...v2.14.0) (2026-12-19)
+
+### Features
+
+* **messagerie:** marquer un fil support comme non lu ([#166](https://github.com/LabsFood/LF-BackEnd/issues/166)) ([00fcf8a](https://github.com/LabsFood/LF-BackEnd/commit/00fcf8a67175ce2ae01f302e7138b8d85af61bbe))
+* **paiement:** cases du contrat dans payment-options, texte d'exécution anticipée raccourci ([#171](https://github.com/LabsFood/LF-BackEnd/issues/171)) ([99cdfac](https://github.com/LabsFood/LF-BackEnd/commit/99cdfac3f009b5afeadfba8ade5799e73982cbd8))
+* **prestations:** frais d'annulation tardive, reports, aucune double réservation ([#174](https://github.com/LabsFood/LF-BackEnd/issues/174)) ([f96b237](https://github.com/LabsFood/LF-BackEnd/commit/f96b237aff5b4d94fedb1df6bce40fbd68efe4e0))
+* **prestations:** le batch cooker change les plats jusqu'au gel du menu ([#173](https://github.com/LabsFood/LF-BackEnd/issues/173)) ([0ddec4c](https://github.com/LabsFood/LF-BackEnd/commit/0ddec4c825b2b916616a101ccc4c0cc42fa35789))
+* **urssaf:** endpoints de la page URSSAF de la console ([#169](https://github.com/LabsFood/LF-BackEnd/issues/169)) ([e5d20f9](https://github.com/LabsFood/LF-BackEnd/commit/e5d20f94ae1ddd34f7c5d264f75d5951cac3ad9a))
+* **urssaf:** journal des appels URSSAF et traçage de bout en bout ([#168](https://github.com/LabsFood/LF-BackEnd/issues/168)) ([d4418c3](https://github.com/LabsFood/LF-BackEnd/commit/d4418c35dcf34ee911feb15fa960902c54f88604))
+
+### Bug Fixes
+
+* **deps:** bump node from 24.22.3-alpine3.24 to 24.23.0-alpine3.24 in /apps ([#164](https://github.com/LabsFood/LF-BackEnd/issues/164)) ([acb5db6](https://github.com/LabsFood/LF-BackEnd/commit/acb5db60b6b3bd46ea4fe0b6610ff39281fa9891))
+* **urssaf:** heure réelle de la séance et date d'acceptation du 020 ([#172](https://github.com/LabsFood/LF-BackEnd/issues/172)) ([129d8b3](https://github.com/LabsFood/LF-BackEnd/commit/129d8b3fb2955fd74efa374ae23a4f4beb51d8f9))
+* **urssaf:** recouv.application.id facultatif et message d'erreur journalisé ([#167](https://github.com/LabsFood/LF-BackEnd/issues/167)) ([cb9dea8](https://github.com/LabsFood/LF-BackEnd/commit/cb9dea840c89ed99aa8632c0f3c81c1cc9fea0cc))
+* **urssaf:** une recherche 070 vide n'est pas un échec ([#170](https://github.com/LabsFood/LF-BackEnd/issues/170)) ([0cb3e6e](https://github.com/LabsFood/LF-BackEnd/commit/0cb3e6e8cdd4a68e571a74e60a4529362aee45ae))
+
+### Performance Improvements
+
+* **db:** index des requêtes et suppression des tables inutilisées ([#175](https://github.com/LabsFood/LF-BackEnd/issues/175)) ([0cd95f4](https://github.com/LabsFood/LF-BackEnd/commit/0cd95f47a001bb6ae25903f05f16870767ed9a4c))
+
 ## [2.13.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.12.0...v2.13.0) (2026-12-15)
 
 ### Features
