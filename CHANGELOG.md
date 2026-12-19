@@ -1,3 +1,9 @@
+## [2.15.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.14.0...v2.15.0) (2026-12-19)
+
+### Features
+
+* **urssaf:** lire le dossier URSSAF d'un client sans rattachement ([ca0372c](https://github.com/LabsFood/LF-BackEnd/commit/ca0372cffb70eee64544427c106f5b11e47828de))
+
 ## [2.14.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.13.0...v2.14.0) (2026-12-19)
 
 ### Features
