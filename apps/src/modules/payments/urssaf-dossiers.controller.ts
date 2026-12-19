@@ -183,3 +183,56 @@ export class AdminUrssafDossiersController {
     return this.dossiers.reveal(user.userId, id, requestId(req));
   }
 }
+
+/**
+ * The same reveal, from the client: a dossier filled from the account, before any
+ * batch cooker is chosen, has no enrolment to open it from (MajorD, 19/12).
+ */
+@ApiTags(TAGS.payments)
+@ApiBearerAuth()
+@UseGuards(ClerkAuthGuard, AdminGuard)
+@Controller('admin/urssaf/clients')
+export class AdminUrssafClientDossiersController {
+  constructor(private readonly dossiers: UrssafDossiersService) {}
+
+  @Get(':userId/dossier')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({
+    summary: 'Reveal a client’s URSSAF dossier',
+    description:
+      'Everything, IBAN included, as `GET /admin/urssaf-links/{id}/dossier` gives it, ' +
+      'for a client with or without an enrolment (`linkId`, `chefProfileId` and ' +
+      '`chefNovaCode` are then null). Every call is audited (`urssaf.dossier_revealed` ' +
+      'on the user).',
+  })
+  @ApiParam({
+    name: 'userId',
+    description: 'The client’s account id, as `GET /admin/urssaf/clients` gives it.',
+    example: '3b1ebc99-9c0b-4ef8-bb6d-6bb9bd380a66',
+  })
+  @ApiOkResponse({
+    description: 'The dossier.',
+    example: {
+      linkId: null,
+      clientId: '3b1ebc99-9c0b-4ef8-bb6d-6bb9bd380a66',
+      chefProfileId: null,
+      chefNovaCode: null,
+      sapDeclarationNumber: 'SAP100715036',
+      filledAt: '2026-11-16T10:00:00.000Z',
+      updatedAt: '2026-11-16T10:00:00.000Z',
+      dossier: { ...DOSSIER_EXAMPLE, iban: 'FR7630006000011234567890189' },
+    },
+  })
+  @ApiNotFoundResponse({ description: '`URSSAF_DOSSIER_MISSING`.' })
+  @ApiServiceUnavailableResponse({
+    description: '`KYC_STORAGE_UNAVAILABLE`: the dossier cannot be read right now.',
+  })
+  @ApiAdminAuthResponses()
+  reveal(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Req() req: { id?: unknown },
+  ) {
+    return this.dossiers.revealForClient(user.userId, userId, requestId(req));
+  }
+}

@@ -230,6 +230,27 @@ describe('UrssafDossiersService', () => {
     });
   });
 
+  it('reveals the dossier of a client with no enrolment, audited on the client', async () => {
+    const { service, audit } = setup({ existing: { storagePath: 'clients/u1/a.enc' } });
+    const revealed = await service.revealForClient('admin-clerk', 'u1');
+    expect(revealed.dossier.iban).toBe(IBAN);
+    expect(revealed).toMatchObject({ linkId: null, clientId: 'u1', chefNovaCode: null });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'urssaf.dossier_revealed',
+        subjectType: 'user',
+        subjectId: 'u1',
+      }),
+    );
+  });
+
+  it('answers 404 URSSAF_DOSSIER_MISSING for a client without a dossier', async () => {
+    const { service } = setup();
+    await expect(service.revealForClient('admin-clerk', 'u1')).rejects.toMatchObject({
+      response: { code: 'URSSAF_DOSSIER_MISSING' },
+    });
+  });
+
   it('removes the row and the object', async () => {
     const { service, storage, prisma } = setup({
       existing: { storagePath: 'clients/u1/a.enc' },
