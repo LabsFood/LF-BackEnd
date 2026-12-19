@@ -1,7 +1,7 @@
 /**
  * Inserts ~10 rows per application table for local/staging exploration.
  * All rows are tagged (clerk ids, references, slugs, meal names) so
- * `npm run db:unseed:demo` can remove them without touching migration formules.
+ * `npm run db:unseed:demo` can remove them without touching anything else.
  */
 import {
   BookingStatus,
@@ -23,7 +23,6 @@ import {
   demoChefEmail,
   demoClientClerkId,
   demoClientEmail,
-  demoFormuleId,
   demoMealName,
   demoQuoteReference,
 } from '../src/common/demo-seed-constants';
@@ -89,23 +88,6 @@ async function main(): Promise<void> {
   }
 
   await prisma.$transaction(async (tx) => {
-    for (let i = 1; i <= DEMO_COUNT; i++) {
-      await tx.formule.create({
-        data: {
-          id: demoFormuleId(i),
-          name: `Demo formule ${i}`,
-          priceTtc: 12000 + i * 100,
-          priceAfterTax: 10000 + i * 100,
-          duration: '3h',
-          mealsCount: 3 + (i % 4),
-          persons: '2-6',
-          features: ['demo'],
-          popular: i === 2,
-          active: true,
-        },
-      });
-    }
-
     const clientUsers = await Promise.all(
       Array.from({ length: DEMO_COUNT }, (_, idx) => {
         const i = idx + 1;
@@ -238,25 +220,6 @@ async function main(): Promise<void> {
       }),
     );
 
-    await Promise.all(
-      chefProfiles.map((chef, idx) => {
-        const i = idx + 1;
-        const starts = new Date();
-        starts.setDate(starts.getDate() + i);
-        starts.setHours(10, 0, 0, 0);
-        const ends = new Date(starts);
-        ends.setHours(13, 0, 0, 0);
-        return tx.availabilitySlot.create({
-          data: {
-            chefProfileId: chef.id,
-            startsAt: starts,
-            endsAt: ends,
-            isBooked: i % 3 === 0,
-          },
-        });
-      }),
-    );
-
     const bookings = await Promise.all(
       Array.from({ length: DEMO_COUNT }, (_, idx) => {
         const i = idx + 1;
@@ -271,7 +234,6 @@ async function main(): Promise<void> {
             clientId: clientUsers[idx].id,
             chefProfileId: chefProfiles[idx].id,
             serviceOfferId: offers[idx].id,
-            formuleId: demoFormuleId(i),
             bookingDate: starts,
             timeSlot: '18:00-21:00',
             persons: 4,

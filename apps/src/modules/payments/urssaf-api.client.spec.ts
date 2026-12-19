@@ -1,7 +1,8 @@
 import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 
-import { UrssafApiClient, UrssafApiError } from './urssaf-api.client';
+import { scrubForLog, UrssafApiClient, UrssafApiError } from './urssaf-api.client';
+import type { UrssafCallJournal } from './urssaf-call-journal';
 
 const API = {
   baseUrl: 'https://api.example.test/atp/v1/tiersPrestations',
@@ -24,13 +25,17 @@ function setup(responses: Response[]) {
   const fetchMock = jest.fn();
   for (const r of responses) fetchMock.mockResolvedValueOnce(r);
   jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
-  const client = new UrssafApiClient({
-    get: (key: string) => (key === 'urssaf.api' ? API : undefined),
-  } as unknown as ConfigService);
+  const journal = { record: jest.fn().mockResolvedValue(undefined) };
+  const client = new UrssafApiClient(
+    {
+      get: (key: string) => (key === 'urssaf.api' ? API : undefined),
+    } as unknown as ConfigService,
+    journal as unknown as UrssafCallJournal,
+  );
   client.sleep = () => Promise.resolve();
   const exchanges: unknown[] = [];
   client.onExchange = (e) => exchanges.push(e);
-  return { client, fetchMock, exchanges };
+  return { client, fetchMock, exchanges, journal };
 }
 
 beforeEach(() => {
@@ -176,6 +181,33 @@ describe('UrssafApiClient', () => {
     expect(JSON.parse(init.body as string)).toEqual({ numFactureTiers: ['F1'] });
   });
 
+  it('reads ERR_RECHERCHE_VIDE as an empty search, not a failure', async () => {
+    const { client } = setup([
+      token(),
+      json(400, [
+        {
+          code: 'ERR_RECHERCHE_VIDE',
+          message: 'Recherche vide',
+          description:
+            'Aucune demande de paiement ne correspond aux critères de recherche',
+        },
+      ]),
+    ]);
+    await expect(
+      client.searchPaymentRequests({ numFactureTiers: ['F1'] }),
+    ).resolves.toEqual({ infoDemandePaiements: [] });
+  });
+
+  it('still throws any other search error', async () => {
+    const { client } = setup([
+      token(),
+      json(400, [{ code: 'ERR_AUTRE', message: 'Autre' }]),
+    ]);
+    await expect(
+      client.searchPaymentRequests({ numFactureTiers: ['F1'] }),
+    ).rejects.toMatchObject({ code: 'ERR_AUTRE' });
+  });
+
   it('hands each exchange to the recorder without the token or the secret', async () => {
     const { client, exchanges } = setup([
       token('tok-secret'),
@@ -195,11 +227,126 @@ describe('UrssafApiClient', () => {
     expect(text).not.toContain(API.clientSecret);
   });
 
+  it('journals each call, without its body, with who it was about', async () => {
+    const { client, journal, fetchMock } = setup([
+      token(),
+      json(200, { idClient: 'c1' }),
+    ]);
+    await client.registerClient({ nomNaissance: 'Marchand' } as never, { userId: 'u1' });
+
+    const sentId = (fetchMock.mock.calls[1] as [string, RequestInit])[1]
+      .headers as Record<string, string>;
+    expect(journal.record).toHaveBeenCalledWith({
+      at: expect.any(Date),
+      operation: '010',
+      method: 'POST',
+      path: '/particulier',
+      httpStatus: 200,
+      errorCode: undefined,
+      errorMessage: undefined,
+      durationMs: expect.any(Number),
+      attempts: 1,
+      urssafRequestId: sentId['x-request-id'],
+      subject: { userId: 'u1' },
+    });
+    expect(JSON.stringify(journal.record.mock.calls)).not.toContain('Marchand');
+  });
+
+  it('journals a refusal with its scrubbed message and the attempts behind it', async () => {
+    const { client, journal } = setup([
+      token(),
+      json(401, {}),
+      token('tok-2'),
+      json(429, {}, { 'retry-after': '1' }),
+      json(400, { code: 'ERR_CMPT_BLOQUE', message: 'Compte 11000000000104 bloqué' }),
+    ]);
+    await expect(
+      client.transmitPaymentRequests([], { paymentIds: ['p1'] }),
+    ).rejects.toMatchObject({ code: 'ERR_CMPT_BLOQUE' });
+    expect(journal.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: '050',
+        httpStatus: 400,
+        errorCode: 'ERR_CMPT_BLOQUE',
+        errorMessage: 'Compte [id] bloqué',
+        attempts: 3,
+        subject: { paymentIds: ['p1'] },
+      }),
+    );
+  });
+
+  it('journals a call URSSAF could not be reached for', async () => {
+    const { client, journal, fetchMock } = setup([token()]);
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
+    await expect(client.transmissionStatus({ idClient: 'c1' })).rejects.toMatchObject({
+      code: 'URSSAF_UNREACHABLE',
+    });
+    expect(journal.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: '020',
+        httpStatus: 0,
+        errorCode: 'URSSAF_UNREACHABLE',
+      }),
+    );
+  });
+
   it('refuses to start a call when the API variables are missing', async () => {
     jest.spyOn(globalThis, 'fetch').mockImplementation(jest.fn());
     const client = new UrssafApiClient({ get: () => ({}) } as unknown as ConfigService);
     await expect(client.registerClient({} as never)).rejects.toMatchObject({
       code: 'URSSAF_NOT_CONFIGURED',
     });
+  });
+});
+
+describe('scrubForLog', () => {
+  it('keeps the words, drops addresses and identifiers', () => {
+    expect(
+      scrubForLog(
+        'Client 11000000000104 inconnu (jeanne+x@exemple.fr, FR7630006000011234567890189)',
+      ),
+    ).toBe('Client [id] inconnu ([email], [id])');
+    expect(scrubForLog('Erreur technique')).toBe('Erreur technique');
+    expect(scrubForLog(undefined)).toBeUndefined();
+    expect(scrubForLog('x'.repeat(400))).toHaveLength(300);
+  });
+
+  it("logs URSSAF's message with the failed call", async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const { client } = setup([
+      token(),
+      json(500, { code: 'ERREUR_TECHNIQUE', message: 'Format de date invalide' }),
+    ]);
+    await expect(client.registerClient({} as never)).rejects.toBeInstanceOf(
+      UrssafApiError,
+    );
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'urssaf.call_failed',
+        code: 'ERREUR_TECHNIQUE',
+        message: 'Format de date invalide',
+      }),
+    );
+  });
+});
+
+describe('recouv.application.id', () => {
+  it('is left out when no application id is set', async () => {
+    const fetchMock = jest.fn();
+    fetchMock
+      .mockResolvedValueOnce(token())
+      .mockResolvedValueOnce(json(200, { idClient: 'c1' }));
+    jest.spyOn(globalThis, 'fetch').mockImplementation(fetchMock);
+    const client = new UrssafApiClient(
+      {
+        get: (key: string) =>
+          key === 'urssaf.api' ? { ...API, applicationId: '' } : undefined,
+      } as unknown as ConfigService,
+      { record: jest.fn().mockResolvedValue(undefined) } as unknown as UrssafCallJournal,
+    );
+    await client.registerClient({} as never);
+    const headers = (fetchMock.mock.calls[1] as [string, RequestInit])[1]
+      .headers as Record<string, string>;
+    expect(headers).not.toHaveProperty('recouv.application.id');
   });
 });

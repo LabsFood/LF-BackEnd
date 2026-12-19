@@ -39,6 +39,21 @@ const PROBLEM_MESSAGES: Record<string, string> = {
   INVALID_BIC: 'A BIC of 8 or 11 characters.',
 };
 
+type DossierRow = {
+  filledAt: Date;
+  updatedAt: Date;
+  ibanLast4: string;
+  urssafClientId?: string | null;
+  transmissionState?: string | null;
+  transmissionSince?: Date | null;
+};
+
+/** `GET /me/urssaf-dossier` → `advance`. */
+export interface ClientAdvance {
+  state: 'to_register' | 'pending' | 'active' | 'blocked';
+  since: Date | null;
+}
+
 /**
  * The client's URSSAF dossier for the immediate advance, manual route: collected
  * here, entered by an admin on the intermediary's space.
@@ -129,6 +144,7 @@ export class UrssafDossiersService {
         updatedAt: null,
         ibanLast4: null,
         dossier: null,
+        advance: this.advance(null),
       };
     }
     return this.view(row, await this.read(user.id, row.storagePath));
@@ -205,10 +221,7 @@ export class UrssafDossiersService {
     };
   }
 
-  private view(
-    row: { filledAt: Date; updatedAt: Date; ibanLast4: string },
-    dossier: UrssafDossier,
-  ) {
+  private view(row: DossierRow, dossier: UrssafDossier) {
     const { iban: _iban, ...rest } = dossier;
     return {
       filled: true,
@@ -216,7 +229,26 @@ export class UrssafDossiersService {
       updatedAt: row.updatedAt,
       ibanLast4: row.ibanLast4,
       dossier: rest,
+      advance: this.advance(row),
     };
+  }
+
+  /**
+   * Where the client's immediate advance stands with URSSAF, from the last 010 and
+   * 020 answers: `to_register` (no `idClient` yet), `pending` (the client has not
+   * confirmed URSSAF's email), `active` (with `since`, the acceptance read from the
+   * 020) or `blocked`. `null` outside the API modes (`sandbox`, `live`), where
+   * nobody asks URSSAF.
+   */
+  private advance(row: DossierRow | null): ClientAdvance | null {
+    const mode = this.config.get<string>('urssaf.gateway', 'disabled');
+    if (mode !== 'sandbox' && mode !== 'live') return null;
+    if (!row?.urssafClientId) return { state: 'to_register', since: null };
+    if (row.transmissionState === 'active') {
+      return { state: 'active', since: row.transmissionSince ?? null };
+    }
+    if (row.transmissionState === 'blocked') return { state: 'blocked', since: null };
+    return { state: 'pending', since: null };
   }
 
   /**

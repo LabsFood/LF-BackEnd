@@ -723,6 +723,7 @@ export class GroceriesService {
             status: 'hold_placed',
             holdPaymentId: payment.id,
             holdPlacedAt: now,
+            holdStartsAt: booking.startsAt,
             holdExpiresAt: holdExpiry(now, result.captureBefore),
             holdFailedAt: null,
             holdFailureCode: null,
@@ -993,7 +994,10 @@ export class GroceriesService {
     return fee;
   }
 
-  private async releaseHold(run: GroceryRun) {
+  private async releaseHold(
+    run: Pick<GroceryRun, 'id' | 'holdPaymentId'>,
+    reason = 'Hold released: groceries cancelled.',
+  ) {
     if (!run.holdPaymentId) return;
     const payment = await this.prisma.payment.findUnique({
       where: { id: run.holdPaymentId },
@@ -1003,7 +1007,7 @@ export class GroceriesService {
       await this.stripe.cancelHold(payment.stripePaymentIntentId, run.id);
       await this.prisma.payment.update({
         where: { id: payment.id },
-        data: { status: 'failed', failureReason: 'Hold released: groceries cancelled.' },
+        data: { status: 'failed', failureReason: reason },
       });
     } catch (error) {
       this.logger.error(
@@ -1547,6 +1551,10 @@ export class GroceriesService {
       run?.status === 'hold_failed'
     ) {
       const now = new Date();
+      const held = await this.prisma.booking.findUniqueOrThrow({
+        where: { id: payment.bookingId },
+        select: { startsAt: true },
+      });
       await this.prisma.$transaction([
         this.prisma.payment.update({
           where: { id: payment.id },
@@ -1558,6 +1566,7 @@ export class GroceriesService {
             status: 'hold_placed',
             holdPaymentId: payment.id,
             holdPlacedAt: now,
+            holdStartsAt: held.startsAt,
             holdExpiresAt: holdExpiry(now),
             holdFailedAt: null,
             holdFailureCode: null,
@@ -1743,6 +1752,79 @@ export class GroceriesService {
       if ((await this.placeHold(run.id, now)) === 'placed') placed += 1;
     }
     return placed;
+  }
+
+  /**
+   * A prestation moved after its hold was placed (reschedule, MajorD 17/12), the
+   * groceries not bought yet: the hold is released and the run goes back to
+   * `card_saved`, so a new hold is placed at the new lock and a new message sent.
+   * Bought groceries stay as they are: the receipts are captured as planned.
+   */
+  async realignMoved(now: Date) {
+    const runs = await this.prisma.groceryRun.findMany({
+      where: {
+        status: { in: ['hold_placed', 'notice_sent', 'awaiting_client', 'confirmed'] },
+        holdStartsAt: { not: null },
+        receiptsSubmittedAt: null,
+        booking: {
+          status: { in: ['confirmed', 'shopping'] },
+          groceriesValidatedAt: null,
+        },
+      },
+      select: {
+        id: true,
+        status: true,
+        holdPaymentId: true,
+        holdStartsAt: true,
+        booking: {
+          select: {
+            id: true,
+            startsAt: true,
+            clientId: true,
+            chefProfile: { select: { userId: true } },
+          },
+        },
+      },
+      take: 200,
+    });
+    let moved = 0;
+    for (const run of runs) {
+      if (run.holdStartsAt!.getTime() === run.booking.startsAt.getTime()) continue;
+      const claimed = await this.prisma.groceryRun.updateMany({
+        where: { id: run.id, status: run.status, holdStartsAt: run.holdStartsAt },
+        data: {
+          status: 'card_saved',
+          holdPaymentId: null,
+          holdClaimedAt: null,
+          holdPlacedAt: null,
+          holdExpiresAt: null,
+          holdStartsAt: null,
+          shoppingAt: null,
+          cancelDeadline: null,
+          noticeSentAt: null,
+          noticeNotificationId: null,
+          emailMessageId: null,
+          emailDeliveredAt: null,
+          emailBouncedAt: null,
+          emailLastEvent: null,
+          deadlineHandledAt: null,
+          confirmedAt: null,
+          confirmedBy: null,
+        },
+      });
+      if (claimed.count !== 1) continue;
+      await this.releaseHold(run, 'Hold released: the prestation moved.');
+      moved += 1;
+      await this.tell(run.booking.clientId, 'groceries.moved', run.booking.id);
+      await this.tell(run.booking.chefProfile.userId, 'groceries.moved', run.booking.id);
+      this.logger.log({
+        event: 'groceries.hold_moved',
+        groceryRunId: run.id,
+        bookingId: run.booking.id,
+        at: now.toISOString(),
+      });
+    }
+    return moved;
   }
 
   /** The cancel deadline passed: the click, or the silence, or « en attente du client ». */

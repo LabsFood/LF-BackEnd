@@ -26,6 +26,8 @@ export class GroceriesCron {
   })
   async open(now: Date = new Date()) {
     return this.steps('groceries_open', [
+      // A moved prestation first, so its new hold can be placed in the same run.
+      ['moved', () => this.groceries.realignMoved(now)],
       ['opened', () => this.groceries.openDueRuns(now)],
       ['holds', () => this.groceries.placeDueHolds(now)],
     ]);

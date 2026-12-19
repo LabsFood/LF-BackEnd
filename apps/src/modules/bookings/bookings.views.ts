@@ -1,4 +1,8 @@
 import { proposalState } from './domain/proposal.rules';
+import {
+  CANCELLATION_CHARGE_VIEW,
+  toCancellationChargeView,
+} from './booking-cancellations.service';
 import { chefShops } from './domain/contract.rules';
 import { chargeDueAt, requestState } from './domain/booking-request.rules';
 import { ymd } from '../../common/paris-time';
@@ -16,6 +20,11 @@ import { ACCEPTED_OFFER } from '../payments/commission-policy';
 import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.views';
 import { bookingEarnings, type EarningsRates } from './domain/earnings';
 import { menuFreeze } from './domain/menu-freeze.rules';
+import {
+  rescheduleWindow,
+  type RescheduleKind,
+  type RescheduleReason,
+} from './domain/reschedule.rules';
 import { withdrawalFor, type WithdrawableBooking } from './domain/withdrawal.rules';
 import { ISSUE_REASON_LABELS, type IssueReason } from './dto/report-issue.dto';
 
@@ -45,6 +54,12 @@ export const BOOKING_LIST_INCLUDE = {
   },
   chefProfile: { select: CHEF_CESU_INFO_SELECT },
   serviceOffer: { select: { id: true, name: true, shoppingIncluded: true } },
+  // A new time waiting for an answer: lists show it, late ones first in the console.
+  reschedules: {
+    where: { status: 'pending' },
+    take: 1,
+    select: { status: true, kind: true, expiresAt: true },
+  },
   // Money that came in, or a declaration waiting for its answer.
   // Recettes lot 6: the service only; groceries are paid apart.
   payments: {
@@ -83,8 +98,12 @@ export const RESCHEDULE_VIEW = {
   fromStartsAt: true,
   toStartsAt: true,
   status: true,
+  kind: true,
+  reason: true,
+  reasonNote: true,
   expiresAt: true,
   decidedAt: true,
+  createdAt: true,
 } as const satisfies Prisma.BookingRescheduleSelect;
 
 export type RescheduleRow = Prisma.BookingRescheduleGetPayload<{
@@ -94,13 +113,42 @@ export type RescheduleRow = Prisma.BookingRescheduleGetPayload<{
 /** A proposal to move a prestation, as both sides and admins see it. */
 export const toRescheduleView = (row: RescheduleRow) => ({
   id: row.id,
-  proposedBy: row.proposedByRole as 'client' | 'chef',
+  proposedBy: row.proposedByRole as 'client' | 'chef' | 'admin',
   from: row.fromStartsAt,
   to: row.toStartsAt,
   status: row.status,
+  /** `late`: inside the 48 h before the start (lot 2): 12 h to answer. */
+  kind: row.kind as RescheduleKind,
+  reason: row.reason as RescheduleReason | null,
+  reasonNote: row.reasonNote,
   expiresAt: row.expiresAt,
   decidedAt: row.decidedAt,
+  proposedAt: row.createdAt,
 });
+
+/**
+ * Which moves are still possible (MajorD 17/12): one accepted ordinary move per
+ * side, one late move per prestation. The rest (dates, status) is checked when
+ * proposing.
+ */
+export const rescheduleAllowance = (history: readonly RescheduleRow[]) => {
+  // The team's moves (`admin`) never use up a side's.
+  const accepted = history.filter(
+    (row) => row.status === 'accepted' && row.proposedByRole !== 'admin',
+  );
+  const standardUsed = (side: 'client' | 'chef') =>
+    accepted.some((row) => row.kind === 'standard' && row.proposedByRole === side);
+  return {
+    client: !standardUsed('client'),
+    chef: !standardUsed('chef'),
+    late: !accepted.some((row) => row.kind === 'late'),
+  };
+};
+
+const pendingOf = (rows: readonly RescheduleRow[]) => {
+  const pending = rows.find((row) => row.status === 'pending');
+  return pending ? toRescheduleView(pending) : null;
+};
 
 export const BOOKING_DETAIL_INCLUDE = {
   ...BOOKING_LIST_INCLUDE,
@@ -112,7 +160,10 @@ export const BOOKING_DETAIL_INCLUDE = {
   },
   photos: { orderBy: { takenAt: 'asc' } },
   // A new time waiting for an answer: one at most.
-  reschedules: { where: { status: 'pending' }, take: 1, select: RESCHEDULE_VIEW },
+  // Every move asked for, newest first: the pending one, the history, the limits.
+  reschedules: { orderBy: { createdAt: 'desc' }, take: 20, select: RESCHEDULE_VIEW },
+  // A late cancellation (CGV art. 16 and 17, MajorD 16/12): what is owed, by whom.
+  cancellationCharge: { select: CANCELLATION_CHARGE_VIEW },
   // « Signaler un problème » (MajorD 06/12): the last report, open or settled.
   issues: {
     orderBy: { createdAt: 'desc' },
@@ -158,8 +209,12 @@ export function toBookingListItem(
 ) {
   const paid = booking.payments.filter((payment) => payment.status === 'succeeded');
   const check = checkOf(booking);
+  const move = booking.reschedules.find((row) => row.status === 'pending');
   return {
     id: booking.id,
+    pendingReschedule: move
+      ? { kind: move.kind as RescheduleKind, expiresAt: move.expiresAt }
+      : null,
     reference: booking.reference,
     status: booking.status,
     startsAt: booking.startsAt,
@@ -299,7 +354,21 @@ export function toBookingDetail(
       caption: photo.caption,
       takenAt: photo.takenAt,
     })),
-    reschedule: booking.reschedules[0] ? toRescheduleView(booking.reschedules[0]) : null,
+    reschedule: pendingOf(booking.reschedules),
+    rescheduleHistory: booking.reschedules.map(toRescheduleView),
+    rescheduleAllowance: rescheduleAllowance(booking.reschedules),
+    /** The days a new start may take now (`kind`, `earliest`, `latest`); null: no move. */
+    rescheduleWindow: rescheduleWindow({
+      status: booking.status,
+      currentStart: booking.startsAt,
+      now: new Date(),
+      // Newest first in the history: the window counts from the oldest.
+      accepted: booking.reschedules.filter((row) => row.status === 'accepted').reverse(),
+      groceriesBought: booking.groceriesValidatedAt !== null,
+    }),
+    cancellationCharge: booking.cancellationCharge
+      ? toCancellationChargeView(booking.cancellationCharge, audience)
+      : null,
     /**
      * Dishes holding one of the client's allergens: to replace (`…/meals/replace`),
      * unless the client booked them knowingly (`acknowledged`).

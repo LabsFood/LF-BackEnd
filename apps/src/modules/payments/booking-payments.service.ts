@@ -23,7 +23,12 @@ import { cesuCollector } from './cesu-collector';
 import { advanceAccepted, cesuAccepted, sasCollects, sasSapSet } from './chef-cesu-info';
 import { commissionForPayment } from './commission-policy';
 import { commissionDueAutomatically } from './domain/urssaf-mode.rules';
-import { assertPayable, CONTRACT_SELECT, paymentPhase } from './payment-rules';
+import {
+  assertPayable,
+  paymentConsentGaps,
+  CONTRACT_SELECT,
+  paymentPhase,
+} from './payment-rules';
 import {
   assertNoPendingCesu,
   bookingCoverage,
@@ -56,7 +61,8 @@ export type UrssafReasonCode =
   | 'URSSAF_LINK_NONE'
   | 'URSSAF_LINK_PENDING'
   | 'URSSAF_LINK_REFUSED'
-  | 'URSSAF_DOSSIER_MISSING';
+  | 'URSSAF_DOSSIER_MISSING'
+  | 'URSSAF_SESSION_BEFORE_LINK';
 
 /** Why a method is blocked: the advance's own codes, or a CESU declaration under way. */
 export type MethodReasonCode = UrssafReasonCode | 'CESU_PENDING' | 'PAYMENT_MIX';
@@ -72,6 +78,8 @@ const URSSAF_REASON: Record<UrssafReasonCode, string> = {
   URSSAF_LINK_REFUSED: 'L’URSSAF a refusé le rattachement à ce batch cooker.',
   URSSAF_DOSSIER_MISSING:
     'L’avance immédiate demande d’abord votre dossier URSSAF (identité, coordonnées bancaires), à remplir une fois.',
+  URSSAF_SESSION_BEFORE_LINK:
+    'L’avance immédiate vaut pour les séances qui ont lieu après votre inscription. Celle-ci se règle par carte ou par CESU ; les prochaines pourront passer par l’avance.',
 };
 
 const REASONS: Record<MethodReasonCode, string> = {
@@ -207,19 +215,26 @@ export class BookingPaymentsService {
             NOT: { method: 'cb', status: 'pending' },
           },
         })) > 0;
+      // URSSAF refuses a session that started before the client accepted the
+      // registration (`ERR_LIEN_PARTICULIER_PRESTATAIRE`): not offered, then.
+      const beforeLink =
+        link?.status === 'active' &&
+        (await this.sessionBeforeLink(client.id, booking.startsAt));
       const reasonCode: MethodReasonCode | null = cesuPending
         ? 'CESU_PENDING'
         : otherPaid
           ? 'PAYMENT_MIX'
-          : link?.status === 'active'
-            ? null
-            : dossierMissing
-              ? 'URSSAF_DOSSIER_MISSING'
-              : link?.status === 'pending'
-                ? 'URSSAF_LINK_PENDING'
-                : link?.status === 'refused'
-                  ? 'URSSAF_LINK_REFUSED'
-                  : 'URSSAF_LINK_NONE';
+          : beforeLink
+            ? 'URSSAF_SESSION_BEFORE_LINK'
+            : link?.status === 'active'
+              ? null
+              : dossierMissing
+                ? 'URSSAF_DOSSIER_MISSING'
+                : link?.status === 'pending'
+                  ? 'URSSAF_LINK_PENDING'
+                  : link?.status === 'refused'
+                    ? 'URSSAF_LINK_REFUSED'
+                    : 'URSSAF_LINK_NONE';
       methods.push({
         id: 'urssaf',
         available: reasonCode === null,
@@ -277,6 +292,13 @@ export class BookingPaymentsService {
         currency: booking.currency.toLowerCase(),
       },
       methods,
+      /**
+       * The booking boxes still to tick before paying (`CGV`, `DEBOURS_MANDATE`,
+       * `EARLY_EXECUTION`), shown beside the pay button. Ticked through
+       * `POST /me/bookings/{id}/consents`, or the payment answers 409
+       * `CONTRACT_CONSENT_REQUIRED`.
+       */
+      consentGaps: paymentConsentGaps(booking),
       /** CGV V1 (decision of 2026-11-19): the method chosen at booking, preselected. */
       chosenMethod:
         booking.paymentMethod === 'cb'
@@ -387,6 +409,12 @@ export class BookingPaymentsService {
         message: 'The client is not enrolled with this batch cooker at URSSAF.',
       });
     }
+    if (await this.sessionBeforeLink(client.id, booking.startsAt)) {
+      throw new ConflictException({
+        code: 'URSSAF_SESSION_BEFORE_LINK',
+        message: REASONS.URSSAF_SESSION_BEFORE_LINK,
+      });
+    }
 
     await assertNoPendingCesu(this.prisma, booking.id);
     // Last, once every other check passed: a card page opened then left (07/12/2026)
@@ -450,6 +478,7 @@ export class BookingPaymentsService {
         const reference = await this.requests.transmit(paymentId, {
           clientId: client.id,
           serviceDate: booking.startsAt,
+          serviceEndsAt: booking.endsAt,
           amountTtcCents: amountTtc,
           ids: urssafIds,
         });
@@ -1058,6 +1087,19 @@ export class BookingPaymentsService {
   }
 
   // ── Shared ──
+
+  /**
+   * The session started before the client accepted the URSSAF registration (date
+   * read from method 020): URSSAF would refuse it. Unknown date: not blocked.
+   */
+  private async sessionBeforeLink(clientId: string, startsAt: Date): Promise<boolean> {
+    const dossier = await this.prisma.urssafClientDossier.findUnique({
+      where: { userId: clientId },
+      select: { transmissionSince: true },
+    });
+    const since = dossier?.transmissionSince;
+    return !!since && startsAt.getTime() < since.getTime();
+  }
 
   private async ownBooking(clerkUserId: string, bookingId: string) {
     const client = await this.users.ensurePersistedFromClerk(clerkUserId);

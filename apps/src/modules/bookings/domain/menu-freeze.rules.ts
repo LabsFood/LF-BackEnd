@@ -49,7 +49,17 @@ const HOUR_MS = 3_600_000;
  * concluded, else its creation). A bare date is a start with no confirmation known.
  */
 export type Timeline =
-  Date | { startsAt: Date; concludedAt?: Date | null; createdAt?: Date | null };
+  | Date
+  | {
+      startsAt: Date;
+      concludedAt?: Date | null;
+      createdAt?: Date | null;
+      /**
+       * Kept when the prestation moved after its menu had frozen (reschedule,
+       * MajorD 17/12): the dishes stay as they are whatever the new date.
+       */
+      menuFrozenAt?: Date | null;
+    };
 
 const startOf = (t: Timeline) => (t instanceof Date ? t : t.startsAt);
 const confirmedOf = (t: Timeline) =>
@@ -68,12 +78,19 @@ export function lateDeadline(t: Timeline, usual: Date, graceHours: number): Date
   return new Date(Math.max(usual.getTime(), grace));
 }
 
+/** The earlier of a computed deadline and one kept across a move. */
+export const keptFreeze = (computed: Date, kept: Date | null | undefined): Date =>
+  kept && kept.getTime() < computed.getTime() ? kept : computed;
+
 /** When the menu of a prestation freezes. */
 export const frozenSince = (t: Timeline): Date =>
-  lateDeadline(
-    t,
-    new Date(startOf(t).getTime() - delays.menuFreezeHours * HOUR_MS),
-    delays.lateMenuGraceHours,
+  keptFreeze(
+    lateDeadline(
+      t,
+      new Date(startOf(t).getTime() - delays.menuFreezeHours * HOUR_MS),
+      delays.lateMenuGraceHours,
+    ),
+    t instanceof Date ? null : t.menuFrozenAt,
   );
 
 /** True from `frozenSince`: the dishes no longer change (`MENU_FROZEN`). */

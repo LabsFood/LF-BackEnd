@@ -7,7 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 
-import type { Prisma } from '../../../generated/prisma/client';
+import type { PaymentPurpose, Prisma } from '../../../generated/prisma/client';
 import { SupabaseService } from '../../../integrations/supabase.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { EInvoicingService } from '../../einvoicing/einvoicing.service';
@@ -47,7 +47,7 @@ export interface StatementPayout {
   cesuFeeBps: number;
   cesuFeeCents: number;
   netCents: number;
-  payment: { booking: { reference: string | null } };
+  payment: { purpose?: PaymentPurpose; booking: { reference: string | null } };
 }
 
 /**
@@ -129,6 +129,7 @@ export class PayoutStatementsService {
       buyer: sasIdentity(),
       lines: input.payouts.map((p) => ({
         bookingReference: p.payment.booking.reference,
+        cancellationFee: p.payment.purpose === 'cancellation_fee',
         method: p.method,
         receivedAt: p.receivedAt.toISOString(),
         amountTtcCents: p.amountTtcCents,

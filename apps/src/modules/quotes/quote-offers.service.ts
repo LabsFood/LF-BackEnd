@@ -38,6 +38,7 @@ import {
   contractGaps,
   type ConsentsInput,
 } from '../bookings/domain/contract.rules';
+import { chefAlreadyBooked, isChefOverlap } from '../bookings/domain/booking-overlap';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_VALIDITY_DAYS = 7;
@@ -317,6 +318,8 @@ export class QuoteOffersService {
         return booking.id;
       });
     } catch (error) {
+      // The batch cooker already has a prestation then (MajorD 17/12): no double booking.
+      if (isChefOverlap(error)) throw chefAlreadyBooked();
       if (!isUniqueViolation(error)) throw error;
       throw new ConflictException({
         code: 'OFFER_NOT_ACTIVE',

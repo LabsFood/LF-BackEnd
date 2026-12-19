@@ -264,6 +264,11 @@ fact. Module: `modules/dishes/`. Spec:
   The allergy-conflict replacement still goes through; an admin may still
   change them (`menuFrozenOverride` in the audit log); the chef's re-pin is
   refused, and checks the client's allergies again before the freeze.
+- **The batch cooker sets the dishes** (MajorD, 17/12): `PUT /chef/bookings/:id/meals`,
+  on a pending or confirmed prestation until the freeze, their published dishes, the
+  offer's count. The client is notified (`booking.meals_changed`), not asked; a dish
+  in allergy conflict or unverified stays the client's to accept. The price does not
+  move, and a dish kept keeps the portions set in the shopping list (any role).
 - **Late confirmation** (MajorD, 15/12): a prestation confirmed late
   (`concluded_at`, else `created_at`) is not frozen on arrival. Its dishes keep
   24 h after the confirmation and its shopping list 12 h, never past 12 h before
@@ -415,7 +420,7 @@ Lab's Food team. In-house (Stream was dropped): module `modules/messaging/`.
 | Actor                    | Routes                                                                                                                                                                              |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Client or batch cooker   | `GET\|POST /me/conversations`, `POST /me/conversations/support`, `GET .../unread-count`, `GET .../:id`, `GET\|POST .../:id/messages`, `POST .../:id/read`, `.../:id/attachments/…` |
-| Admin                    | `GET /admin/conversations[?type=&filter=unread\|flagged]`, `GET .../counts`, `POST .../support`, `GET .../:id`, `GET\|POST .../:id/messages`, `POST .../:id/read`, `.../dismiss-flag` |
+| Admin                    | `GET /admin/conversations[?type=&filter=unread\|flagged]`, `GET .../counts`, `POST .../support`, `GET .../:id`, `GET\|POST .../:id/messages`, `POST .../:id/read\|unread`, `.../dismiss-flag` |
 
 ### Batch cookers in the back office (LF-0164)
 
@@ -589,12 +594,34 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
   hold job cancels it. Nothing is payable before the answer. A client booking with `paymentMethod` is a CGV V1 request instead:
   card saved, the batch cooker accepts within 48 h, charged after the session. See _Booking lifecycle_ in [`docs/architecture.md`](docs/architecture.md).
 
+- **Late cancellation** (CGV art. 16, MajorD 16/12 and 17/12; `domain/late-cancellation.rules.ts`,
+  `booking-cancellations.service.ts`, `payments/cancellation-fees.service.ts`). A confirmed
+  prestation the client cancels inside the 48 h before the start owes 50 % of its price (100 %
+  under 24 h); nothing before, nothing on a pending booking, nothing while the client can still
+  withdraw. **The batch cooker never pays the client** when they cancel (MajorD 17/12): their
+  cancellation owes nothing. An admin cancelling for the client passes
+  `cancelledOnBehalfOf: client` (terms read first with `GET /admin/bookings/:id/cancellation-terms`);
+  for the batch cooker or on Lab’s Food's own call nothing is owed. The client's screen reads
+  `GET /me/bookings/:id/cancellation-terms` (HT, VAT rate, TTC) and sends the amount back as
+  `acknowledgedCancellationCents` with `status: cancelled`, else `409
+  CANCELLATION_FEE_NOT_ACKNOWLEDGED`. The fee (`booking_cancellation_charges`, one per booking)
+  is written in the cancelling transaction and settled « comme une prestation » (payment
+  `purpose = cancellation_fee`, card on the SAS, VAT 10 %, invoice with no tax credit,
+  commission withheld, net paid out in the autofacture), charged on the saved card at once;
+  refused or no card: `POST /me/bookings/:id/cancellation-fee/checkout`. Never counted in what is
+  left to pay, the fiscal attestation or URSSAF. **Serious and legitimate reason** (art. 16.5,
+  MajorD 17/12): the client cancels with `seriousReason`, the fee is held 5 days
+  (`hold_until`, `claimed_reason`, bell `booking.cancellation_fee_on_hold`) while they send their
+  proof; `POST /admin/cancellation-charges/:id/waive` lifts it (a paid fee is refunded in full),
+  otherwise the hourly job (`chargeHeld`) charges the saved card. An admin cancelling for the
+  client may lift it at once with `cancellationFeeWaivedReason`.
+
 | Actor        | Routes                                                                                                                                             |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Public       | `GET /chefs/:chefProfileId/cesu-info`                                                                                                              |
 | Client       | `GET /me/bookings/:id/payment-options`, `GET …/payment-status`, `POST /payments/checkout-session`, `POST /payments/intent`, `POST /payments/cesu`, `POST /bookings/:id/settle`, `GET\|POST /me/urssaf-links`, `GET\|PUT\|DELETE /me/urssaf-dossier` (manual mode), `GET /me/fiscal-attestations/:year` |
 | Batch cooker | `GET /me/chef/cesu-payments`, `POST …/:id/confirm\|reject`, `GET /me/chef/commission-invoices`, `…/stripe-connect/*`, `…/sepa-mandate*`, `GET\|PATCH /me/chef-profile/sap` |
-| Admin        | `GET /admin/urssaf-links`, `POST …/:id/decision`, `GET …/:id/dossier` (audited), `GET /admin/urssaf-payments`, `POST …/:id/transmitted` (manual mode), `POST …/:id/outcome`, `/admin/cesu-payments*`, `/admin/commission-invoices*`, `/admin/fiscal-attestations*`, `PATCH /admin/chefs/:id/sap-external-status`, `GET /admin/chefs/:id/transactions`, `POST /admin/chefs/:id/commissions/collect` |
+| Admin        | `GET /admin/urssaf/{overview,clients,requests[/:paymentId],calls}`, `POST /admin/urssaf/refresh` (console's URSSAF page), `GET /admin/urssaf-links`, `POST …/:id/decision`, `GET …/:id/dossier` (audited), `GET /admin/urssaf-payments`, `POST …/:id/transmitted` (manual mode), `POST …/:id/outcome`, `/admin/cesu-payments*`, `/admin/commission-invoices*`, `/admin/fiscal-attestations*`, `PATCH /admin/chefs/:id/sap-external-status`, `GET /admin/chefs/:id/transactions`, `POST /admin/chefs/:id/commissions/collect` |
 | Stripe       | `POST /webhooks/stripe`                                                                                                                            |
 
 ### Contact forms
@@ -641,6 +668,24 @@ Who does what between PostHog, Sentry, Railway logs and `audit_log`, the KPIs to
 ```sql
 SELECT created_at, actor_type, action, outcome, metadata
 FROM audit_log WHERE subject_id = '<application uuid>' ORDER BY created_at;
+```
+
+- **Cron jobs carry an id too** (`runInJobContext`): `job-<name>-<8 hex>` is the
+  `requestId` of every log line, audit row and URSSAF journal row of one run.
+- **URSSAF** (`urssaf_calls`): every call to the API (010, 020, 050, 070, a refused
+  token), answered or not, without its body: HTTP status, URSSAF's code and its
+  message scrubbed of emails and identifiers, duration, attempts (renewed token,
+  quota waits), `urssaf_request_id` (the `x-request-id` URSSAF's support asks for),
+  `correlation_id` (the request or job run), the client and the payments it was
+  about. Each call is also a Sentry breadcrumb. Kept 180 days. A request's status
+  changes are on the payment (`metadata.urssafLastStatus`, `urssafStatusHistory`) and audited
+  (`urssaf.payment_status`), its retries counted (`metadata.transmitAttempts`);
+  a client's last 020 answer is on the dossier (`transmission_state`) and each
+  change audited (`urssaf.transmission_status`).
+
+```sql
+SELECT at, operation, http_status, error_code, error_message, attempts, urssaf_request_id
+FROM urssaf_calls WHERE '<payment uuid>' = ANY(payment_ids) ORDER BY at;
 ```
 
 ### Legacy tables renamed aside

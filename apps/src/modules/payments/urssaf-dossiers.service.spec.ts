@@ -38,7 +38,16 @@ const DOSSIER: UrssafDossier = {
   accountHolder: 'Sophie Marchand',
 };
 
-function setup(opts: { key?: string; existing?: { storagePath: string } | null } = {}) {
+type Existing = {
+  storagePath: string;
+  urssafClientId?: string;
+  transmissionState?: string;
+  transmissionSince?: Date;
+};
+
+function setup(
+  opts: { key?: string; gateway?: string; existing?: Existing | null } = {},
+) {
   const stored = new Map<string, Buffer>();
   const row = (storagePath: string) => ({
     id: 'd1',
@@ -56,7 +65,9 @@ function setup(opts: { key?: string; existing?: { storagePath: string } | null }
     urssafClientDossier: {
       findUnique: jest
         .fn()
-        .mockResolvedValue(existing ? row(existing.storagePath) : null),
+        .mockResolvedValue(
+          existing ? { ...row(existing.storagePath), ...existing } : null,
+        ),
       upsert: jest.fn(({ create }: { create: { storagePath: string } }) =>
         Promise.resolve(row(create.storagePath)),
       ),
@@ -83,7 +94,12 @@ function setup(opts: { key?: string; existing?: { storagePath: string } | null }
   const audit = { record: jest.fn() };
   const users = { ensurePersistedFromClerk: jest.fn().mockResolvedValue({ id: 'u1' }) };
   const config = {
-    get: () => ('key' in opts ? opts.key : KEY.toString('base64')),
+    get: (name: string) =>
+      name === 'urssaf.gateway'
+        ? (opts.gateway ?? 'sandbox')
+        : 'key' in opts
+          ? opts.key
+          : KEY.toString('base64'),
   };
   const geo = { assertCommune: jest.fn().mockResolvedValue(undefined) };
   const service = new UrssafDossiersService(
@@ -158,6 +174,27 @@ describe('UrssafDossiersService', () => {
     expect(view.ibanLast4).toBe('0189');
     expect(JSON.stringify(view)).not.toContain(IBAN);
     expect(view.dossier?.birthName).toBe('Marchand');
+  });
+
+  it('tells the client where the immediate advance stands', async () => {
+    const since = new Date('2026-12-16T15:58:00Z');
+    const { service } = setup({
+      existing: {
+        storagePath: 'clients/u1/a.enc',
+        urssafClientId: 'idc',
+        transmissionState: 'active',
+        transmissionSince: since,
+      },
+    });
+    expect((await service.mine('clerk')).advance).toEqual({ state: 'active', since });
+  });
+
+  it('says to register while URSSAF has no idClient, nothing outside the API', async () => {
+    expect((await setup().service.mine('clerk')).advance).toEqual({
+      state: 'to_register',
+      since: null,
+    });
+    expect((await setup({ gateway: 'manual' }).service.mine('clerk')).advance).toBeNull();
   });
 
   it('says so when there is no dossier', async () => {

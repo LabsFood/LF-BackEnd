@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiNoContentResponse,
   ApiNotFoundResponse,
@@ -211,6 +212,29 @@ export class AdminConversationsController {
   @ApiAdminAuthResponses()
   markRead(@Param('id', ParseUUIDPipe) id: string) {
     return this.admin.markRead(id);
+  }
+
+  @Post(':id/unread')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiConversationIdParam()
+  @ApiOperation({
+    summary: 'Mark a support conversation as unread',
+    description:
+      'For the whole team: puts the thread back among the unread ones, so that ' +
+      'someone answers it later. Nothing changes if it is already unread.',
+  })
+  @ApiNoContentResponse({ description: 'The conversation counts as unread again.' })
+  @ApiNotFoundResponse({ description: NOT_FOUND })
+  @ApiConflictResponse({
+    description: 'Only a support conversation has an unread state for the team.',
+    example: errorExample(
+      'NOT_A_SUPPORT_CONVERSATION',
+      'Only a support conversation can be marked as unread.',
+    ),
+  })
+  @ApiAdminAuthResponses()
+  markUnread(@Param('id', ParseUUIDPipe) id: string) {
+    return this.admin.markUnread(id);
   }
 
   @Post(':id/dismiss-flag')

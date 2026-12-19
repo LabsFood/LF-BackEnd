@@ -126,25 +126,38 @@ export const RESCHEDULE_EXAMPLE = {
   from: '2026-10-21T07:00:00.000Z',
   to: '2026-10-28T08:00:00.000Z',
   status: 'pending',
+  kind: 'standard',
+  reason: 'health',
+  reasonNote: null,
   expiresAt: '2026-10-17T09:30:00.000Z',
   decidedAt: null,
+  proposedAt: '2026-10-15T09:30:00.000Z',
 };
 
 export const RESCHEDULE_HELP =
-  'A confirmed prestation moves when one side proposes a new start and the other ' +
-  'confirms it; the duration, price and payments stay. Nothing moves inside the ' +
-  'last 48 h: both the current and the new start must be more than 48 h away. The ' +
-  'other side has 48 h to answer, cut short to 48 h before the start (`expiresAt`); ' +
-  'unanswered, the prestation keeps its time. The new time is checked when ' +
-  'proposed and again when confirmed. The other side gets an email.';
+  'A confirmed prestation moves when one side proposes a new start, with a reason, ' +
+  'and the other confirms it; the duration, price and payments stay. More than 48 h ' +
+  'before the start (`standard`): the new start more than 48 h away and at most 30 ' +
+  'days after the first date, one accepted move per side, 48 h to answer cut short ' +
+  'to 48 h before the start. Inside the 48 h, until 2 h before (`late`, an unforeseen ' +
+  'event): the new start at least 2 h away and at most 14 days after the first date ' +
+  '(3 once the groceries are bought), one late move per prestation, 12 h to answer, ' +
+  'never past 2 h before the start. Unanswered, the prestation keeps its time. The ' +
+  'dishes frozen stay frozen; a groceries hold not yet spent is placed again at the ' +
+  'new lock. The other side gets an email and a bell.';
 
 export const RESCHEDULE_PROPOSE_CONFLICTS =
-  '`BOOKING_NOT_RESCHEDULABLE`: not confirmed, or a start within 48 h. ' +
+  '`BOOKING_NOT_RESCHEDULABLE`: not confirmed, or a new start too close. ' +
+  '`RESCHEDULE_TOO_LATE`: less than 2 h before the start. ' +
+  '`RESCHEDULE_LIMIT_REACHED`: this side already moved it once (or a late move was ' +
+  'made). `RESCHEDULE_OUT_OF_WINDOW`: too far after the first date. ' +
   '`RESCHEDULE_PENDING`: a new time already waits for an answer. ' +
-  '`SLOT_UNAVAILABLE`: the batch cooker is not free then.';
+  '`CHEF_ALREADY_BOOKED`: the batch cooker has another prestation then (their ' +
+  'working hours are not read: the other side accepts or not). A new time starts ' +
+  'on the hour, else `422 VALIDATION_FAILED`.';
 
 export const RESCHEDULE_DECIDE_CONFLICTS =
   '`RESCHEDULE_OWN_PROPOSAL`: the proposer cannot confirm or decline their own. ' +
   '`RESCHEDULE_NOT_YOURS`: only the proposer withdraws. `RESCHEDULE_EXPIRED`: too ' +
   'late, the prestation keeps its time. `BOOKING_NOT_RESCHEDULABLE`, ' +
-  '`SLOT_UNAVAILABLE` or `CHANGED_MEANWHILE` on confirming.';
+  '`CHEF_ALREADY_BOOKED` or `CHANGED_MEANWHILE` on confirming.';

@@ -16,6 +16,8 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 
@@ -23,6 +25,7 @@ import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
 import type { BookingStatus, PaymentMethod } from '../../../generated/prisma/client';
 import { PhotoConfirmDto } from '../../dishes/dto/photo.dto';
 import { REQUEST_STATES, type RequestState } from '../domain/booking-request.rules';
+import { RESCHEDULE_REASONS, type RescheduleReason } from '../domain/reschedule.rules';
 import { BOOKING_STATUSES } from '../domain/booking-status';
 
 export class BookingsQueryDto extends PaginationQueryDto {
@@ -75,6 +78,16 @@ export class AdminBookingsQueryDto extends ChefBookingsQueryDto {
   @IsOptional()
   @IsIn(REQUEST_STATES)
   request?: RequestState;
+
+  @ApiPropertyOptional({
+    enum: ['pending', 'late'],
+    description:
+      'A new time waiting for an answer: any (`pending`), or a late one only, inside ' +
+      'the 48 h before the start (`late`).',
+  })
+  @IsOptional()
+  @IsIn(['pending', 'late'])
+  reschedule?: 'pending' | 'late';
 
   @ApiPropertyOptional({
     minLength: 2,
@@ -308,6 +321,34 @@ export class UpdateBookingDto extends PartialType(
   @IsOptional()
   @IsIn(['cancelled', 'completed'])
   status?: 'cancelled' | 'completed';
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    description:
+      'With `cancelled` inside the 48 h before the start (CGV art. 16 and 17): the late ' +
+      'cancellation amount the screen showed, in cents, read from ' +
+      '`GET …/cancellation-terms`. Refused with `CANCELLATION_FEE_NOT_ACKNOWLEDGED` ' +
+      '(the terms attached) when missing or different.',
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  acknowledgedCancellationCents?: number;
+
+  @ApiPropertyOptional({
+    minLength: 5,
+    maxLength: 500,
+    description:
+      'With a late `cancelled`: the serious and legitimate reason the client gives (CGV ' +
+      'art. 16.5). The fee is then held 5 days, not charged, while the client sends ' +
+      'their proof to the team; waived by the team, it is never charged, otherwise it ' +
+      'goes on the saved card when the 5 days are over.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(5)
+  @MaxLength(500)
+  seriousReason?: string;
 }
 
 /** A batch cooker moves the prestation along; the details are the client's. */
@@ -319,6 +360,26 @@ export class ChefUpdateBookingDto {
   })
   @IsIn(['cancelled', 'shopping', 'cooking', 'delivered', 'completed'])
   status!: 'cancelled' | 'shopping' | 'cooking' | 'delivered' | 'completed';
+}
+
+/**
+ * Body of `PUT /chef/bookings/{id}/meals` (MajorD, 17/12): the batch cooker sets the
+ * dishes of a prestation, until the menu freezes. The client is told, not asked.
+ */
+export class ChefBookingMealsDto {
+  @ApiProperty({
+    type: [BookingMealDto],
+    description:
+      'The whole new list, 20 at most, published dishes of mine. `portions` is ' +
+      'ignored: a dish kept keeps its portions, a new one is cooked for the persons ' +
+      'booked (change them afterwards in the shopping list).',
+  })
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ArrayUnique((meal: BookingMealDto) => meal.mealId)
+  @ValidateNested({ each: true })
+  @Type(() => BookingMealDto)
+  meals!: BookingMealDto[];
 }
 
 export class AdminUpdateBookingDto extends PartialType(
@@ -333,6 +394,54 @@ export class AdminUpdateBookingDto extends PartialType(
   @IsOptional()
   @IsIn(BOOKING_STATUSES)
   status?: BookingStatus;
+
+  @ApiPropertyOptional({
+    enum: ['client', 'chef'],
+    description:
+      'With `cancelled`: whose cancellation it is, when Lab’s Food records it for one ' +
+      'side. `client` inside the 48 h before the start: the client’s late fee applies ' +
+      '(CGV art. 16), read first from `GET /admin/bookings/:id/cancellation-terms`. ' +
+      '`chef`, or left out: nothing is owed (the batch cooker never pays the client).',
+  })
+  @IsOptional()
+  @IsIn(['client', 'chef'])
+  cancelledOnBehalfOf?: 'client' | 'chef';
+
+  @ApiPropertyOptional({
+    minLength: 5,
+    maxLength: 500,
+    description:
+      'With `cancelled` and `cancelledOnBehalfOf: client`: the client has a serious and ' +
+      'legitimate reason (CGV art. 16.5, 20), so the late fee is recorded as waived and ' +
+      'never charged. The reason is kept on the fee and in the audit log.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(5)
+  @MaxLength(500)
+  cancellationFeeWaivedReason?: string;
+
+  @ApiPropertyOptional({
+    enum: RESCHEDULE_REASONS,
+    description:
+      'With a new `startsAt` on a booking that is not over: why the team moves it. ' +
+      'As many times as needed, no window, no answer awaited (MajorD 17/12); kept in ' +
+      'the history (`rescheduleHistory`, by `admin`), never counted in a side’s ' +
+      'allowance, and both sides are told. Default `other`.',
+  })
+  @IsOptional()
+  @IsIn(RESCHEDULE_REASONS)
+  rescheduleReason?: RescheduleReason;
+
+  @ApiPropertyOptional({
+    maxLength: 300,
+    description: 'What the reason means, for both sides.',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(3)
+  @MaxLength(300)
+  rescheduleReasonNote?: string;
 
   @ApiPropertyOptional({ minimum: 0, description: 'Cents.' })
   @IsOptional()
@@ -367,13 +476,33 @@ export class RescheduleDto {
     type: String,
     format: 'date-time',
     description:
-      'The new start; the duration stays. More than 48 h away, as the current start ' +
-      'must be, and free in the batch cooker’s agenda.',
+      'The new start, on the hour; the duration stays. Any hour the batch cooker has no other prestation. More than ' +
+      '48 h before the start: more than 48 h away and at most 30 days after the ' +
+      'prestation’s first date. Inside them (until 2 h before): at least 2 h away and ' +
+      'at most 14 days after it, 3 once the groceries are bought.',
     example: '2026-10-28T08:00:00.000Z',
   })
   @Type(() => Date)
   @IsDate()
   startsAt!: Date;
+
+  @ApiProperty({
+    enum: RESCHEDULE_REASONS,
+    description: 'Why: shown to the other side and to the team.',
+    example: 'health',
+  })
+  @IsIn(RESCHEDULE_REASONS)
+  reason!: RescheduleReason;
+
+  @ApiPropertyOptional({
+    maxLength: 300,
+    description: 'In the proposer’s words; required with `other`.',
+  })
+  @ValidateIf((dto: RescheduleDto) => dto.reason === 'other')
+  @IsString()
+  @MinLength(3)
+  @MaxLength(300)
+  reasonNote?: string;
 }
 
 export class RescheduleAnswerDto {
@@ -433,4 +562,17 @@ export class BookingCardConfirmDto {
   @IsString()
   @MaxLength(255)
   sessionId!: string;
+}
+
+/** `GET …/:id/reschedule/busy`: the span to read, at most 31 days. */
+export class RescheduleBusyQueryDto {
+  @ApiProperty({ type: String, format: 'date-time', example: '2027-01-23T00:00:00.000Z' })
+  @Type(() => Date)
+  @IsDate()
+  from!: Date;
+
+  @ApiProperty({ type: String, format: 'date-time', example: '2027-01-24T00:00:00.000Z' })
+  @Type(() => Date)
+  @IsDate()
+  to!: Date;
 }

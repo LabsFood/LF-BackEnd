@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { stackOf } from '../../common/logging/app-logger';
+import { currentRequest, runInJobContext } from '../../common/logging/request-context';
 import { parisToday, ymd } from '../../common/paris-time';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -37,6 +38,8 @@ export interface UrssafRequestToSend {
   /** Our user: their links close on a refusal about their URSSAF account. */
   clientId: string;
   serviceDate: Date;
+  /** The session's end; the start is `serviceDate`. */
+  serviceEndsAt?: Date;
   amountTtcCents: number;
   ids: UrssafClientIds;
 }
@@ -50,6 +53,12 @@ export type SettleUrssafRequest = (
 /** Requests checked per run. Method 070 takes 10 ids a call. */
 const BATCH = 100;
 const SEARCH_CHUNK = 10;
+/** Status changes kept on a payment. */
+const STATUS_HISTORY = 20;
+
+/** Attempts at sending a request the job made so far (the first one included). */
+const attemptsOf = (metadata: Record<string, unknown>): number =>
+  typeof metadata.transmitAttempts === 'number' ? metadata.transmitAttempts : 1;
 
 /**
  * Method 050 (send a payment request) and 070 (its status), in `sandbox` and `live`.
@@ -113,6 +122,8 @@ export class UrssafPaymentRequestsService {
       invoiceNumber: invoice.invoiceNumber,
       invoiceDate: ymd(parisToday(invoice.issuedAt)),
       serviceDate: ymd(parisToday(request.serviceDate)),
+      serviceStartsAt: request.serviceDate.toISOString(),
+      serviceEndsAt: request.serviceEndsAt?.toISOString(),
       chefNovaCode: sasIdentity().sapDeclarationNumber ?? '',
       totalTtcCents: request.amountTtcCents,
       totalHtCents: htOf(request.amountTtcCents, SERVICE_VAT_RATE_BPS),
@@ -131,9 +142,10 @@ export class UrssafPaymentRequestsService {
       this.config.get<UrssafApiConfig>('urssaf.api')?.idTiersFacturation ?? '';
     let answer;
     try {
-      [answer] = await this.client.transmitPaymentRequests([
-        toPaymentRequestBody(input, idTiersFacturation),
-      ]);
+      [answer] = await this.client.transmitPaymentRequests(
+        [toPaymentRequestBody(input, idTiersFacturation)],
+        { userId: request.clientId, paymentIds: [paymentId] },
+      );
     } catch (error) {
       if (!(error instanceof UrssafApiError)) throw error;
       if (error.retryable) {
@@ -175,11 +187,23 @@ export class UrssafPaymentRequestsService {
    * One run of the job: sends again what was deferred, then reads the status of what
    * URSSAF holds and settles it through `settle` (`recordUrssafOutcome`).
    */
-  async refreshPending(
+  refreshPending(
     settle: SettleUrssafRequest,
     bookingId?: string,
   ): Promise<Record<string, number>> {
-    if (!this.urssaf.callsApi) return { skipped: 1 };
+    if (!this.urssaf.callsApi) return Promise.resolve({ skipped: 1 });
+    // Inside an HTTP request (an invoice upload) the request's id already ties it together.
+    return currentRequest()
+      ? this.refreshRun(settle, bookingId)
+      : runInJobContext('urssaf-payments-refresh', () =>
+          this.refreshRun(settle, bookingId),
+        );
+  }
+
+  private async refreshRun(
+    settle: SettleUrssafRequest,
+    bookingId?: string,
+  ): Promise<Record<string, number>> {
     const started = Date.now();
     const counts: Record<string, number> = {};
     const count = (key: string) => (counts[key] = (counts[key] ?? 0) + 1);
@@ -200,6 +224,7 @@ export class UrssafPaymentRequestsService {
             select: {
               clientId: true,
               startsAt: true,
+              endsAt: true,
               sessionInvoice: { select: { invoiceNumber: true } },
             },
           },
@@ -225,10 +250,12 @@ export class UrssafPaymentRequestsService {
         try {
           const id = await this.resume(p.id, invoiceNumber, {
             serviceDate: p.booking.startsAt,
+            serviceEndsAt: p.booking.endsAt,
             amountTtcCents: p.amountTtc,
             clientId: p.booking.clientId,
           });
           if (!id) {
+            await this.noteDeferral(p.id, metadata);
             count('deferred');
             continue;
           }
@@ -239,6 +266,7 @@ export class UrssafPaymentRequestsService {
                 ...metadata,
                 urssafReference: id,
                 transmittedAt: new Date().toISOString(),
+                transmitAttempts: attemptsOf(metadata) + 1,
               },
             },
           });
@@ -263,13 +291,16 @@ export class UrssafPaymentRequestsService {
 
       const ids = [...sent.keys()];
       for (let i = 0; i < ids.length; i += SEARCH_CHUNK) {
-        const found = await this.client.searchPaymentRequests({
-          idDemandePaiements: ids.slice(i, i + SEARCH_CHUNK),
-        });
+        const chunk = ids.slice(i, i + SEARCH_CHUNK);
+        const found = await this.client.searchPaymentRequests(
+          { idDemandePaiements: chunk },
+          { paymentIds: chunk.map((id) => sent.get(id)!.id) },
+        );
         for (const info of found.infoDemandePaiements ?? []) {
           const held = sent.get(info.idDemandePaiement);
           if (!held) continue;
           const paymentId = held.id;
+          held.metadata = await this.noteStatus(paymentId, held.metadata, info.statut);
           const outcome = requestOutcome(info);
           if (outcome.unpaid && !held.metadata.unpaid) {
             await this.flagUnpaid(paymentId, held.metadata, info.statut?.code ?? '');
@@ -293,6 +324,68 @@ export class UrssafPaymentRequestsService {
       this.logger.error({ event: 'job.urssaf_payments_refresh_failed' }, stackOf(error));
       return counts;
     }
+  }
+
+  /**
+   * Keeps URSSAF's status of the request on the payment (`urssafLastStatus`; `urssafStatus` is the admin's reprise, 120) and its
+   * changes (`urssafStatusHistory`, the last 20), audited as `urssaf.payment_status`.
+   * Returns the metadata as written, for the next write of this run.
+   */
+  private async noteStatus(
+    paymentId: string,
+    metadata: Record<string, unknown>,
+    statut: { code: string; libelle?: string } | undefined,
+  ): Promise<Record<string, unknown>> {
+    if (!statut?.code) return metadata;
+    const previous = metadata.urssafLastStatus as { code?: string } | undefined;
+    if (previous?.code === statut.code) return metadata;
+    const at = new Date().toISOString();
+    const entry = { code: statut.code, label: statut.libelle ?? null, at };
+    const history = Array.isArray(metadata.urssafStatusHistory)
+      ? (metadata.urssafStatusHistory as Array<typeof entry>)
+      : [];
+    const next = {
+      ...metadata,
+      urssafLastStatus: entry,
+      urssafStatusHistory: [...history, entry].slice(-STATUS_HISTORY),
+    };
+    await this.prisma.payment.updateMany({
+      where: { id: paymentId, status: 'pending' },
+      data: { metadata: next },
+    });
+    await this.audit.record({
+      actorType: 'system',
+      action: 'urssaf.payment_status',
+      subjectType: 'payment',
+      subjectId: paymentId,
+      metadata: { mode: this.urssaf.mode, from: previous?.code ?? null, to: statut.code },
+    });
+    this.logger.log({
+      event: 'urssaf.payment_status',
+      paymentId,
+      from: previous?.code ?? null,
+      to: statut.code,
+    });
+    return next;
+  }
+
+  /** A deferred attempt: counted on the payment, so the console shows the retries. */
+  private async noteDeferral(
+    paymentId: string,
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    const attempts = attemptsOf(metadata) + 1;
+    await this.prisma.payment.updateMany({
+      where: { id: paymentId, status: 'pending' },
+      data: {
+        metadata: {
+          ...metadata,
+          transmitAttempts: attempts,
+          lastDeferredAt: new Date().toISOString(),
+        },
+      },
+    });
+    this.logger.warn({ event: 'urssaf.payment_retry_later', paymentId, attempts });
   }
 
   /**
@@ -346,18 +439,25 @@ export class UrssafPaymentRequestsService {
   private async resume(
     paymentId: string,
     invoiceNumber: string | undefined,
-    p: { serviceDate: Date; amountTtcCents: number; clientId: string },
+    p: {
+      serviceDate: Date;
+      serviceEndsAt?: Date;
+      amountTtcCents: number;
+      clientId: string;
+    },
   ): Promise<string | null> {
     if (invoiceNumber) {
-      const found = await this.client.searchPaymentRequests({
-        numFactureTiers: [invoiceNumber],
-      });
+      const found = await this.client.searchPaymentRequests(
+        { numFactureTiers: [invoiceNumber] },
+        { userId: p.clientId, paymentIds: [paymentId] },
+      );
       const id = found.infoDemandePaiements?.[0]?.idDemandePaiement;
       if (id) return id;
     }
     return this.transmit(paymentId, {
       clientId: p.clientId,
       serviceDate: p.serviceDate,
+      serviceEndsAt: p.serviceEndsAt,
       amountTtcCents: p.amountTtcCents,
       ids: await this.clientIds(p.clientId),
     });

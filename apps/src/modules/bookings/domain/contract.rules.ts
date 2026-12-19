@@ -16,12 +16,17 @@ export const CONTRACT_TERMS = {
     "J'accepte le mandat de débours : je charge LAB'S FOOD d'acheter mes courses en " +
     "mon nom, par l'intermédiaire du batch cooker que j'ai choisi, dans la limite de " +
     'mon budget. Les courses me sont refacturées au centime près, sans marge.',
-  /** CGV art. 15.3 and 15.4 (L.221-25, L.221-28 1°). */
+  /**
+   * CGV art. 15.3 and 15.4 (L.221-25, L.221-28 1°). Shortened for the payment summary
+   * (MajorD, 16/12): the express request and the waiver stay in the box, the rest is
+   * in `earlyExecutionHelp`, behind the ⓘ. The audit keeps the text ticked.
+   */
   earlyExecutionText:
     'Je demande que la prestation commence avant la fin de mon délai de rétractation ' +
-    'de 14 jours. Je reconnais que je perdrai mon droit de rétractation une fois la ' +
-    'prestation entièrement exécutée, et que si je me rétracte après son début, je ' +
-    'paierai la part déjà réalisée.',
+    'de 14 jours, et je renonce à me rétracter une fois la prestation réalisée.',
+  earlyExecutionHelp:
+    'Une fois la prestation entièrement réalisée, vous ne pourrez plus vous rétracter. ' +
+    'Si vous vous rétractez après son début, vous payez la part déjà réalisée.',
 } as const;
 
 /** The boxes as the client ticks them (`ContractConsentsDto`). */

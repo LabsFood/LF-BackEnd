@@ -19,6 +19,7 @@ import { FiscalAttestationsService } from './fiscal-attestations.service';
 import { PaymentInvoicesController } from './payment-invoices.controller';
 import { PaymentInvoicesService } from './payment-invoices.service';
 import { PaymentsController } from './payments.controller';
+import { CancellationFeesService } from './cancellation-fees.service';
 import { PaymentsService } from './payments.service';
 import {
   AdminChefPayoutsController,
@@ -40,6 +41,9 @@ import {
 } from './bank-accounts/chef-bank-accounts.controller';
 import { ChefBankAccountsService } from './bank-accounts/chef-bank-accounts.service';
 import { UrssafApiClient } from './urssaf-api.client';
+import { UrssafCallJournal } from './urssaf-call-journal';
+import { AdminUrssafTrackingController } from './urssaf-tracking.controller';
+import { UrssafTrackingService } from './urssaf-tracking.service';
 import { UrssafGateway } from './urssaf.gateway';
 import { UrssafPaymentRequestsService } from './urssaf-payment-requests.service';
 import { UrssafRegistrationService } from './urssaf-registration.service';
@@ -85,11 +89,15 @@ import { SessionInvoicesService } from './session-invoices.service';
     ChefOwnPayoutsController,
     ChefBankAccountController,
     AdminChefBankAccountController,
+    AdminUrssafTrackingController,
   ],
   providers: [
     PaymentsService,
+    CancellationFeesService,
     BookingPaymentsService,
     UrssafApiClient,
+    UrssafCallJournal,
+    UrssafTrackingService,
     UrssafGateway,
     UrssafDossiersService,
     UrssafRegistrationService,
@@ -111,6 +119,7 @@ import { SessionInvoicesService } from './session-invoices.service';
   ],
   exports: [
     PaymentsService,
+    CancellationFeesService,
     BookingPaymentsService,
     CesuPaymentsService,
     CommissionDebitsService,

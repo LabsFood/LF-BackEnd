@@ -6,7 +6,6 @@ import { createPrismaClient } from '../src/prisma/create-prisma-client';
 import {
   DEMO_MENU_YEAR,
   DEMO_SEED_TAG,
-  demoFormuleId,
   demoMealName,
 } from '../src/common/demo-seed-constants';
 
@@ -66,10 +65,6 @@ async function main(): Promise<void> {
     where: { clientId: { in: userIds } },
   });
 
-  const { count: slots } = await prisma.availabilitySlot.deleteMany({
-    where: { chefProfile: { userId: { in: userIds } } },
-  });
-
   const { count: offers } = await prisma.serviceOffer.deleteMany({
     where: { chefProfile: { userId: { in: userIds } } },
   });
@@ -91,11 +86,6 @@ async function main(): Promise<void> {
     where: { name: { startsWith: '[demo]' } },
   });
 
-  const formuleIds = Array.from({ length: 10 }, (_, i) => demoFormuleId(i + 1));
-  const { count: formules } = await prisma.formule.deleteMany({
-    where: { id: { in: formuleIds } },
-  });
-
   const { count: chefs } = await prisma.chefProfile.deleteMany({
     where: { userId: { in: userIds } },
   });
@@ -115,12 +105,10 @@ async function main(): Promise<void> {
     bookingMeals,
     bookings,
     quotes,
-    availabilitySlots: slots,
     serviceOffers: offers,
     menuWeekMeals: weekMeals,
     menuWeeks: weeks,
     meals,
-    formules,
     chefProfiles: chefs,
     clientProfiles: clients,
     users,

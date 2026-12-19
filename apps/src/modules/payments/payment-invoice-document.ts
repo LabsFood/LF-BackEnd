@@ -37,6 +37,8 @@ export interface PaymentInvoiceSnapshot {
    * (« prix net », 26/11/2026), whatever the payment method.
    */
   issuer?: 'chef' | 'sas';
+  /** A late cancellation fee (CGV art. 16): no tax credit (art. 16.6). */
+  cancellationFee?: boolean;
   /** `sas` only: the VAT the SAS charges (10 %, services à la personne). */
   vat?: { rateBps: number; htCents: number; vatCents: number };
   /** `sas` only: « carte bancaire », « CESU », « avance immédiate ». */
@@ -188,7 +190,18 @@ export function renderPaymentInvoicePdf(
     },
   ]);
 
-  if (sas) {
+  if (sas && snapshot.cancellationFee) {
+    section(
+      doc,
+      'Mentions',
+      'Frais d’annulation tardive dus au titre de l’article 16 des conditions générales ' +
+        'de vente, pour la réservation indiquée ci-dessus. Ils indemnisent le batch ' +
+        'cooker du créneau réservé et n’ouvrent pas droit au crédit d’impôt.' +
+        (seller.legalName
+          ? ` ${seller.displayName} est le nom commercial de ${seller.legalName}.`
+          : ''),
+    );
+  } else if (sas) {
     section(
       doc,
       'Mentions',

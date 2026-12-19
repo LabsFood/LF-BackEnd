@@ -10,7 +10,9 @@ import { AvailabilityService } from '../calendar/availability.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import { UsersService } from '../users/users.service';
+import type { CancellationFeesService } from '../payments/cancellation-fees.service';
 import { BookingAlertsService } from './booking-alerts.service';
+import { BookingCancellationsService } from './booking-cancellations.service';
 import { BookingsMailer } from './bookings.mailer';
 import { BookingsService, HOLD_MS, REMIND_AFTER_MS } from './bookings.service';
 
@@ -80,7 +82,12 @@ const row = (overrides: Record<string, unknown> = {}) => ({
     avatarUrl: null,
     clientProfile: { ...DECLARED, dietaryPreferences: ['halal'] },
   },
-  chefProfile: { id: 'chef-1', displayName: 'Chef Marie', sapProfile: null },
+  chefProfile: {
+    id: 'chef-1',
+    userId: 'chef-user',
+    displayName: 'Chef Marie',
+    sapProfile: null,
+  },
   serviceOffer: {
     id: 'offer-1',
     name: 'Session 3 h',
@@ -113,10 +120,11 @@ describe('BookingsService', () => {
   let prisma: Record<string, Record<string, jest.Mock>> & { $transaction: jest.Mock };
   let users: Record<string, jest.Mock>;
   let lists: Record<string, jest.Mock>;
-  let availability: { assertBookable: jest.Mock };
+  let availability: { assertBookable: jest.Mock; assertNoOtherBooking: jest.Mock };
   let audit: { record: jest.Mock };
   let notifications: { notify: jest.Mock };
   let alerts: { alert: jest.Mock };
+  let fees: { chargeSavedCard: jest.Mock };
   let mailer: { holdReminder: jest.Mock };
   /** The real address check, over a stubbed geo.api.gouv.fr. */
   const geo = Object.assign(new GeoService(CommunesCatalogService.withRows([])), {
@@ -160,6 +168,11 @@ describe('BookingsService', () => {
         delete: jest.fn(),
         create: jest.fn(),
         count: jest.fn().mockResolvedValue(0),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
+      bookingReschedule: {
+        create: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       $transaction: jest.fn(),
     } as never;
@@ -178,7 +191,10 @@ describe('BookingsService', () => {
       regenerateForBooking: jest.fn().mockResolvedValue({}),
       refreshAfterMenuChange: jest.fn().mockResolvedValue(null),
     };
-    availability = { assertBookable: jest.fn().mockResolvedValue(undefined) };
+    availability = {
+      assertBookable: jest.fn().mockResolvedValue(undefined),
+      assertNoOtherBooking: jest.fn().mockResolvedValue(undefined),
+    };
     audit = { record: jest.fn() };
     notifications = { notify: jest.fn().mockResolvedValue({}) };
     mailer = { holdReminder: jest.fn() };
@@ -193,6 +209,7 @@ describe('BookingsService', () => {
     };
 
     alerts = { alert: jest.fn().mockResolvedValue(undefined) };
+    fees = { chargeSavedCard: jest.fn().mockResolvedValue('charged') };
     service = new BookingsService(
       prisma as unknown as PrismaService,
       users as unknown as UsersService,
@@ -204,6 +221,13 @@ describe('BookingsService', () => {
       geo,
       notifications as unknown as NotificationsService,
       alerts as unknown as BookingAlertsService,
+      new BookingCancellationsService(
+        prisma as unknown as PrismaService,
+        users as unknown as UsersService,
+        fees as unknown as CancellationFeesService,
+        notifications as unknown as NotificationsService,
+        audit as unknown as AuditService,
+      ),
     );
   });
 
@@ -262,7 +286,10 @@ describe('BookingsService', () => {
       prisma.booking.count.mockResolvedValue(3);
       (prisma.booking as Record<string, jest.Mock>).groupBy = jest
         .fn()
-        .mockResolvedValue([{ status: 'confirmed', _count: { _all: 2 } }]);
+        .mockResolvedValue([
+          { status: 'confirmed', _count: { _all: 2 } },
+          { status: 'cancelled', _count: { _all: 1 } },
+        ]);
 
       const counts = await service.adminCounts();
 
@@ -809,6 +836,64 @@ describe('BookingsService', () => {
   });
 
   describe('update', () => {
+    it('lets the team move a confirmed prestation as often as needed, recorded and told', async () => {
+      const to = new Date(START.getTime() + 2 * 24 * 3_600_000);
+      for (let move = 0; move < 3; move++) {
+        prisma.booking.findFirst.mockResolvedValue(
+          row({ status: 'confirmed', reschedules: [] }),
+        );
+        await service.update('admin', 'clerk_1', 'booking-1', {
+          startsAt: to,
+          rescheduleReason: 'family',
+        });
+      }
+
+      expect(prisma.bookingReschedule.create).toHaveBeenCalledTimes(3);
+      expect(prisma.bookingReschedule.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          proposedByRole: 'admin',
+          status: 'accepted',
+          fromStartsAt: START,
+          toStartsAt: to,
+          reason: 'family',
+        }),
+      });
+      expect(prisma.bookingReschedule.updateMany).toHaveBeenCalledWith({
+        where: { bookingId: 'booking-1', status: 'pending' },
+        data: expect.objectContaining({ status: 'expired' }),
+      });
+      expect(prisma.booking.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ startsAt: to, listReminderChefAt: null }),
+        }),
+      );
+      expect(notifications.notify).toHaveBeenCalledWith(
+        'chef-user',
+        'booking.rescheduled_by_team',
+        { type: 'booking', id: 'booking-1' },
+      );
+      expect(availability.assertBookable).not.toHaveBeenCalled();
+      expect(availability.assertNoOtherBooking).toHaveBeenCalledWith(
+        'chef-1',
+        to,
+        new Date(to.getTime() + 3 * 3_600_000),
+        'booking-1',
+      );
+    });
+
+    it('answers 409 when the database refuses a double booking made meanwhile', async () => {
+      prisma.booking.findFirst.mockResolvedValue(row({ status: 'confirmed' }));
+      prisma.booking.update.mockRejectedValueOnce(
+        new Error('violates exclusion constraint "ex_bookings_chef_no_overlap"'),
+      );
+
+      await expect(
+        service.update('admin', 'clerk_1', 'booking-1', {
+          startsAt: new Date(START.getTime() + 24 * 3_600_000),
+        }),
+      ).rejects.toMatchObject({ response: { code: 'CHEF_ALREADY_BOOKED' } });
+    });
+
     it('locks the details once the booking is no longer pending', async () => {
       prisma.booking.findFirst.mockResolvedValue(row({ status: 'confirmed' }));
 
@@ -1075,6 +1160,82 @@ describe('BookingsService', () => {
     });
   });
 
+  describe('the batch cooker sets the dishes (MajorD 17/12)', () => {
+    beforeEach(() => {
+      prisma.meal.count.mockResolvedValue(2);
+      prisma.clientProfile.findUnique.mockResolvedValue(DECLARED);
+      prisma.meal.findMany.mockResolvedValue([
+        { id: 'meal-1', allergens: [], allergensNone: true, allergensVerifiedAt: START },
+        { id: 'meal-2', allergens: [], allergensNone: true, allergensVerifiedAt: START },
+      ]);
+    });
+
+    it('changes the dishes of a confirmed prestation, tells the client, keeps the price', async () => {
+      prisma.booking.findFirst.mockResolvedValueOnce(
+        row({
+          status: 'confirmed',
+          bookingMeals: [
+            { mealId: 'meal-1', portions: 7, allergyAckAt: null, allergensSnapshot: [] },
+          ],
+        }),
+      );
+
+      await service.chefSetMeals('clerk_1', 'booking-1', [
+        { mealId: 'meal-1', portions: 40 },
+        { mealId: 'meal-2' },
+      ]);
+
+      // The dish kept keeps the portions set in the shopping list; `portions` sent is ignored.
+      const created = prisma.bookingMeal.createMany.mock.calls[0][0].data;
+      expect(created[0]).toMatchObject({ mealId: 'meal-1', portions: 7 });
+      expect(created[1].mealId).toBe('meal-2');
+      expect(created[1].portions).not.toBe(7);
+      expect(prisma.booking.update.mock.calls[0][0].data).not.toHaveProperty('amountTtc');
+      expect(notifications.notify).toHaveBeenCalledWith(
+        'client-1',
+        'booking.meals_changed',
+        {
+          type: 'booking',
+          id: 'booking-1',
+        },
+      );
+    });
+
+    it('refuses once the menu is frozen, and writes nothing', async () => {
+      prisma.booking.findFirst.mockResolvedValue(
+        row({
+          status: 'confirmed',
+          startsAt: new Date(Date.now() + 48 * 3_600_000),
+          createdAt: new Date(Date.now() - 7 * 24 * 3_600_000),
+        }),
+      );
+
+      await expect(
+        service.chefSetMeals('clerk_1', 'booking-1', [{ mealId: 'meal-2' }]),
+      ).rejects.toMatchObject({ response: { code: 'MENU_FROZEN' } });
+      expect(prisma.bookingMeal.createMany).not.toHaveBeenCalled();
+      expect(notifications.notify).not.toHaveBeenCalled();
+    });
+
+    it('refuses a prestation already under way', async () => {
+      prisma.booking.findFirst.mockResolvedValue(row({ status: 'shopping' }));
+
+      await expect(
+        service.chefSetMeals('clerk_1', 'booking-1', [{ mealId: 'meal-2' }]),
+      ).rejects.toMatchObject({ response: { code: 'BOOKING_LOCKED' } });
+    });
+
+    it('leaves the client their own rule: a confirmed booking stays locked for them', async () => {
+      prisma.booking.findFirst.mockResolvedValue(row({ status: 'confirmed' }));
+
+      await expect(
+        service.update('client', 'clerk_1', 'booking-1', {
+          meals: [{ mealId: 'meal-2' }],
+        }),
+      ).rejects.toMatchObject({ response: { code: 'BOOKING_LOCKED' } });
+    });
+  });
+
   describe('the shopping step', () => {
     it('is refused to the batch cooker when the client does the shopping', async () => {
       prisma.booking.findFirst.mockResolvedValue(
@@ -1130,6 +1291,178 @@ describe('BookingsService', () => {
       await expect(
         service.update('client', 'clerk_1', 'booking-1', { status: 'cancelled' }),
       ).resolves.toBeDefined();
+    });
+  });
+
+  describe('a late cancellation (CGV art. 16, MajorD 16/12 and 17/12)', () => {
+    const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000);
+    // Concluded long ago: the withdrawal period is over.
+    const late = (hours: number) =>
+      row({
+        status: 'confirmed',
+        startsAt: inHours(hours),
+        endsAt: inHours(hours + 3),
+        concludedAt: new Date('2020-01-01T10:00:00.000Z'),
+        withdrawnAt: null,
+        earlyExecutionRequestedAt: null,
+      });
+    beforeEach(() => {
+      (prisma as unknown as Record<string, unknown>).bookingCancellationCharge = {
+        create: jest.fn().mockResolvedValue({ id: 'charge-1' }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          amountTtcCents: 10_000,
+          shareBps: 5000,
+          booking: { id: 'booking-1', clientId: 'client-1' },
+        }),
+      };
+    });
+    const charges = () =>
+      (prisma as unknown as { bookingCancellationCharge: { create: jest.Mock } })
+        .bookingCancellationCharge;
+
+    it('refuses until the client confirms the fee they were shown', async () => {
+      prisma.booking.findFirst.mockResolvedValue(late(30));
+
+      await expect(
+        service.update('client', 'clerk_1', 'booking-1', { status: 'cancelled' }),
+      ).rejects.toMatchObject({
+        response: {
+          code: 'CANCELLATION_FEE_NOT_ACKNOWLEDGED',
+          terms: { charge: true, shareBps: 5000, amountTtcCents: 10_000 },
+        },
+      });
+      expect(prisma.booking.update).not.toHaveBeenCalled();
+    });
+
+    it('records half the price and charges the saved card once confirmed', async () => {
+      prisma.booking.findFirst.mockResolvedValue(late(30));
+
+      await service.update('client', 'clerk_1', 'booking-1', {
+        status: 'cancelled',
+        acknowledgedCancellationCents: 10_000,
+      });
+
+      expect(charges().create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            bookingId: 'booking-1',
+            shareBps: 5000,
+            amountTtcCents: 10_000,
+            amountHtCents: 9_091,
+            amountVatCents: 909,
+          }),
+        }),
+      );
+      expect(fees.chargeSavedCard).toHaveBeenCalledWith('charge-1');
+    });
+
+    it('owes nothing when the batch cooker cancels, even under 24 h', async () => {
+      prisma.booking.findFirst.mockResolvedValue(late(10));
+
+      await service.update('chef', 'clerk_1', 'booking-1', { status: 'cancelled' });
+
+      expect(prisma.booking.update).toHaveBeenCalled();
+      expect(charges().create).not.toHaveBeenCalled();
+    });
+
+    it('charges the client’s fee when an admin cancels for the client', async () => {
+      prisma.booking.findFirst.mockResolvedValue(late(10));
+
+      await service.update('admin', 'clerk_1', 'booking-1', {
+        status: 'cancelled',
+        cancelledOnBehalfOf: 'client',
+      });
+
+      expect(charges().create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ shareBps: 10_000, amountTtcCents: 20_000 }),
+        }),
+      );
+      expect(fees.chargeSavedCard).toHaveBeenCalledWith('charge-1');
+    });
+
+    it('records the fee as waived, never charged, for a legitimate reason', async () => {
+      prisma.booking.findFirst.mockResolvedValue(late(10));
+
+      await service.update('admin', 'clerk_1', 'booking-1', {
+        status: 'cancelled',
+        cancelledOnBehalfOf: 'client',
+        cancellationFeeWaivedReason: 'Hospitalisation, certificat reçu',
+      });
+
+      expect(charges().create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            status: 'waived',
+            waivedReason: 'Hospitalisation, certificat reçu',
+          }),
+        }),
+      );
+      expect(fees.chargeSavedCard).not.toHaveBeenCalled();
+    });
+
+    it('holds the fee 5 days when the client gives a serious reason', async () => {
+      prisma.booking.findFirst.mockResolvedValue(late(30));
+      const findCharge = (
+        prisma as unknown as {
+          bookingCancellationCharge: { findUniqueOrThrow: jest.Mock };
+        }
+      ).bookingCancellationCharge.findUniqueOrThrow;
+      findCharge.mockResolvedValue({
+        amountTtcCents: 10_000,
+        shareBps: 5000,
+        holdUntil: new Date(Date.now() + 5 * 86_400_000),
+        booking: { id: 'booking-1', clientId: 'client-1' },
+      });
+
+      await service.update('client', 'clerk_1', 'booking-1', {
+        status: 'cancelled',
+        acknowledgedCancellationCents: 10_000,
+        seriousReason: 'Hospitalisation de mon fils',
+      });
+
+      expect(charges().create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            claimedReason: 'Hospitalisation de mon fils',
+            holdUntil: expect.any(Date),
+          }),
+        }),
+      );
+      expect(fees.chargeSavedCard).not.toHaveBeenCalled();
+      expect(notifications.notify).toHaveBeenCalledWith(
+        'client-1',
+        'booking.cancellation_fee_on_hold',
+        { type: 'booking', id: 'booking-1' },
+      );
+    });
+
+    it('owes nothing when an admin cancels for the batch cooker', async () => {
+      prisma.booking.findFirst.mockResolvedValue(late(10));
+
+      await service.update('admin', 'clerk_1', 'booking-1', {
+        status: 'cancelled',
+        cancelledOnBehalfOf: 'chef',
+      });
+
+      expect(charges().create).not.toHaveBeenCalled();
+    });
+
+    it('owes nothing when Lab’s Food cancels on its own call', async () => {
+      prisma.booking.findFirst.mockResolvedValue(late(10));
+
+      await service.update('admin', 'clerk_1', 'booking-1', { status: 'cancelled' });
+
+      expect(charges().create).not.toHaveBeenCalled();
+    });
+
+    it('costs nothing before the lock', async () => {
+      prisma.booking.findFirst.mockResolvedValue(late(60));
+
+      await service.update('client', 'clerk_1', 'booking-1', { status: 'cancelled' });
+
+      expect(charges().create).not.toHaveBeenCalled();
+      expect(fees.chargeSavedCard).not.toHaveBeenCalled();
     });
   });
 

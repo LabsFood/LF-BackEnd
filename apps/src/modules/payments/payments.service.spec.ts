@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 import { PaymentInvoicesService } from './payment-invoices.service';
 import type { ChefPayoutsService } from './payouts/chef-payouts.service';
+import type { CancellationFeesService } from './cancellation-fees.service';
 import { PaymentsService } from './payments.service';
 
 const CONNECT_READY_CHEF = {
@@ -161,6 +162,7 @@ describe('PaymentsService', () => {
       users as unknown as UsersService,
       invoices as unknown as PaymentInvoicesService,
       payouts as unknown as ChefPayoutsService,
+      {} as unknown as CancellationFeesService,
     );
   });
 
@@ -269,6 +271,7 @@ describe('PaymentsService', () => {
         users as unknown as UsersService,
         invoices as unknown as PaymentInvoicesService,
         payouts as unknown as ChefPayoutsService,
+        {} as unknown as CancellationFeesService,
       );
 
       await service.createIntentForBooking('clerk_1', 'booking-1');

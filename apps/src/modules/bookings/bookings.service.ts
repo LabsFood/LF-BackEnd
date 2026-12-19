@@ -53,6 +53,7 @@ import { shoppingDeadline } from '../shopping-lists/domain/shopping-list.rules';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import { UsersService } from '../users/users.service';
 import { BookingAlertsService } from './booking-alerts.service';
+import { BookingCancellationsService } from './booking-cancellations.service';
 import { BookingsMailer } from './bookings.mailer';
 import {
   Audience,
@@ -65,6 +66,9 @@ import { ARRIVAL_WINDOW_MS, canTransition } from './domain/booking-status';
 import { contractConsentRequired } from './domain/contract.errors';
 import type { EarningsRates } from './domain/earnings';
 import { frozenSince, isMenuFrozen } from './domain/menu-freeze.rules';
+import { overlapAs, overlapOrChangedMeanwhile } from './domain/booking-overlap';
+import { clearHandSetDates, moveEffects } from './domain/move-effects';
+import { RESCHEDULE_NOTICE_MS } from './domain/reschedule.rules';
 import { mealCountProblem } from './domain/meal-count.rules';
 import { proposalAcceptBy as proposalDeadline } from './domain/proposal.rules';
 import {
@@ -220,6 +224,7 @@ export class BookingsService {
     private readonly geo: GeoService,
     private readonly notifications: NotificationsService,
     private readonly alerts: BookingAlertsService,
+    private readonly cancellations: BookingCancellationsService,
   ) {}
 
   // ── By audience ───────────────────────────────────────────────────────────
@@ -242,6 +247,18 @@ export class BookingsService {
       AND: [
         ...(query.request ? [requestStateWhere(query.request)] : []),
         ...(query.q ? [bookingSearchWhere(query.q)] : []),
+        ...(query.reschedule
+          ? [
+              {
+                reschedules: {
+                  some: {
+                    status: 'pending',
+                    ...(query.reschedule === 'late' && { kind: 'late' }),
+                  },
+                },
+              },
+            ]
+          : []),
       ],
     };
     // The agenda reads forward; a client and the back office want the latest first.
@@ -268,8 +285,8 @@ export class BookingsService {
    * state, over the whole base, so each choice of the console's filters shows its count.
    */
   async adminCounts() {
-    const [total, byStatus, byRequest] = await Promise.all([
-      this.prisma.booking.count(),
+    // The total is the sum of the statuses: one pass over the table instead of two.
+    const [byStatus, byRequest] = await Promise.all([
       this.prisma.booking.groupBy({ by: ['status'], _count: { _all: true } }),
       Promise.all(
         REQUEST_STATES.map((state) =>
@@ -281,6 +298,7 @@ export class BookingsService {
       Object.values(BookingStatus).map((s) => [s, 0]),
     ) as Record<BookingStatus, number>;
     for (const g of byStatus) status[g.status] = g._count._all;
+    const total = byStatus.reduce((sum, g) => sum + g._count._all, 0);
     const request = Object.fromEntries(
       REQUEST_STATES.map((state, i) => [state, byRequest[i]]),
     ) as Record<RequestState, number>;
@@ -441,6 +459,7 @@ export class BookingsService {
         rules,
       ),
     );
+    // The database refuses an overlap the check above could not see (same instant).
     const { id } = await this.withReference(now, (reference) =>
       this.prisma.$transaction(async (tx) => {
         const created = await tx.booking.create({
@@ -479,7 +498,7 @@ export class BookingsService {
         if (dto.meals?.length) await this.lists.pinRecipes(created.id, { db: tx });
         return created;
       }),
-    );
+    ).catch(overlapAs('SLOT_UNAVAILABLE'));
 
     this.logger.log({
       event: 'booking.created',
@@ -536,7 +555,12 @@ export class BookingsService {
     role: Audience,
     clerkUserId: string,
     id: string,
-    dto: AdminUpdateBookingDto,
+    dto: AdminUpdateBookingDto & {
+      acknowledgedCancellationCents?: number;
+      seriousReason?: string;
+    },
+    /** `chefSetMeals`: the batch cooker sets the dishes, on a confirmed one too. */
+    opts: { chefMeals?: boolean } = {},
   ) {
     const caller = await this.caller(role, clerkUserId);
     const booking = await this.prisma.booking.findFirst({
@@ -552,6 +576,7 @@ export class BookingsService {
           },
         },
         quote: { select: { allergies: true } },
+        chefProfile: { select: { userId: true } },
         bookingMeals: {
           select: {
             mealId: true,
@@ -566,12 +591,26 @@ export class BookingsService {
 
     const admin = caller.role === 'admin';
     const now = new Date();
-    const { status, meals, startsAt, acknowledgedMealIds, ...fields } = dto;
+    const {
+      status,
+      meals,
+      startsAt,
+      acknowledgedMealIds,
+      acknowledgedCancellationCents,
+      cancelledOnBehalfOf,
+      cancellationFeeWaivedReason,
+      seriousReason,
+      rescheduleReason,
+      rescheduleReasonNote,
+      ...fields
+    } = dto;
     const changesDetails =
       meals !== undefined ||
       startsAt !== undefined ||
       Object.values(fields).some((value) => value !== undefined);
-    if (changesDetails && !admin && booking.status !== 'pending') {
+    // MajorD 17/12: the batch cooker sets the dishes of a confirmed prestation too.
+    const chefMealsOpen = opts.chefMeals === true && booking.status === 'confirmed';
+    if (changesDetails && !admin && booking.status !== 'pending' && !chefMealsOpen) {
       throw new ConflictException({
         code: 'BOOKING_LOCKED',
         message: 'Only a pending booking can be changed. Cancel it, or ask Lab’s Food.',
@@ -613,6 +652,24 @@ export class BookingsService {
 
     const moving = status !== undefined && status !== booking.status;
     if (moving) await this.assertMove(caller, booking, status, now);
+    // CGV art. 16 (MajorD 16/12, 17/12): a late cancellation by the client owes a
+    // share of the price; the screen confirms the amount it showed. The batch cooker
+    // never owes the client anything. An admin cancelling for the client applies the
+    // client's terms; on Lab’s Food's own call, nothing is owed.
+    const cancellingSide =
+      caller.role === 'admin' ? (cancelledOnBehalfOf ?? 'admin') : caller.role;
+    const lateTerms =
+      moving && status === 'cancelled'
+        ? this.cancellations.termsOf(booking, cancellingSide, now)
+        : null;
+    if (lateTerms && caller.role === 'client') {
+      this.cancellations.assertAcknowledged(
+        booking,
+        lateTerms,
+        acknowledgedCancellationCents,
+      );
+    }
+    let lateChargeId: string | null = null;
 
     let when: ReturnType<typeof schedule> | undefined;
     if (startsAt) {
@@ -631,6 +688,23 @@ export class BookingsService {
         );
       }
       when = schedule(startsAt, endsAt);
+    }
+    // The team moves a prestation as often as needed (MajorD 17/12): recorded like
+    // an accepted move, with the same effects, outside both sides' allowance.
+    const teamMove =
+      admin &&
+      when !== undefined &&
+      startsAt!.getTime() !== booking.startsAt.getTime() &&
+      ['pending', 'confirmed'].includes(booking.status) &&
+      !(moving && status === 'cancelled');
+    // Moved by the team at any hour, but never over another prestation.
+    if (teamMove) {
+      await this.availability.assertNoOtherBooking(
+        booking.chefProfileId,
+        startsAt!,
+        new Date(startsAt!.getTime() + booking.serviceOffer.durationMinutes * 60_000),
+        id,
+      );
     }
     const persons = fields.persons !== undefined ? fields.persons : booking.persons;
     const rules = offerRules(
@@ -667,7 +741,11 @@ export class BookingsService {
     let repriced: ReturnType<typeof reprice> | undefined;
     const extraMeals = fields.extraMeals ?? booking.extraMeals;
     const extraMealsChanged = extraMeals !== booking.extraMeals;
-    if (shoppingSwitched || personsChanged || extraMealsChanged || meals !== undefined) {
+    // A batch cooker changing the dishes never moves the price (MajorD 17/12).
+    if (
+      !opts.chefMeals &&
+      (shoppingSwitched || personsChanged || extraMealsChanged || meals !== undefined)
+    ) {
       const next = supplementsFor(
         {
           persons,
@@ -701,6 +779,9 @@ export class BookingsService {
       });
     }
 
+    const keptPortions = new Map(
+      booking.bookingMeals.map((line) => [line.mealId, line.portions]),
+    );
     await this.prisma
       .$transaction(async (tx) => {
         if (meals) {
@@ -709,7 +790,12 @@ export class BookingsService {
             data: meals.map((meal) => ({
               bookingId: id,
               mealId: meal.mealId,
-              portions: meal.portions ?? portions,
+              // A dish kept keeps the portions the batch cooker set in the shopping
+              // list (MajorD 17/12), unless the persons change with it.
+              portions:
+                meal.portions ??
+                (personsChanged ? undefined : keptPortions.get(meal.mealId)) ??
+                portions,
               ...(acks.has(meal.mealId) && { allergyAckAt: acks.get(meal.mealId) }),
             })),
           });
@@ -732,14 +818,55 @@ export class BookingsService {
               amountAfterTax: fields.amountAfterTax ?? repriced.amountAfterTax,
             }),
             ...when,
+            ...(teamMove && moveEffects(booking, now)),
             ...(moving && { status }),
             ...(moving &&
               status === 'cooking' &&
               !booking.arrivedAt && { arrivedAt: now }),
           },
         });
+        if (teamMove) {
+          await clearHandSetDates(tx, id);
+          // A proposal still waiting is overtaken by the team's choice.
+          await tx.bookingReschedule.updateMany({
+            where: { bookingId: id, status: 'pending' },
+            data: { status: 'expired', decidedAt: now },
+          });
+          await tx.bookingReschedule.create({
+            data: {
+              bookingId: id,
+              proposedByRole: 'admin',
+              proposedByUserId: caller.userId,
+              fromStartsAt: booking.startsAt,
+              toStartsAt: startsAt!,
+              status: 'accepted',
+              kind:
+                booking.startsAt.getTime() - now.getTime() > RESCHEDULE_NOTICE_MS
+                  ? 'standard'
+                  : 'late',
+              reason: rescheduleReason ?? 'other',
+              reasonNote: rescheduleReasonNote ?? null,
+              expiresAt: now,
+              decidedAt: now,
+            },
+          });
+        }
+        if (lateTerms) {
+          lateChargeId = await this.cancellations.record(
+            tx,
+            id,
+            lateTerms,
+            caller.userId,
+            now,
+            {
+              waivedReason:
+                caller.role === 'admin' ? cancellationFeeWaivedReason : undefined,
+              claimedReason: caller.role === 'client' ? seriousReason : undefined,
+            },
+          );
+        }
       })
-      .catch(changedMeanwhile);
+      .catch(overlapOrChangedMeanwhile);
 
     this.logger.log({
       event: moving && status === 'cancelled' ? 'booking.cancelled' : 'booking.updated',
@@ -754,6 +881,19 @@ export class BookingsService {
     });
     // A cancelled prestation: the other side must not miss it (MajorD 06/12).
     if (moving && status === 'cancelled') await this.alertCancelled(caller.role, id);
+    if (lateChargeId) await this.cancellations.afterCancel(lateChargeId);
+    if (teamMove) {
+      for (const userId of [booking.clientId, booking.chefProfile.userId]) {
+        await this.notifications
+          .notify(userId, 'booking.rescheduled_by_team', { type: 'booking', id })
+          .catch((error: unknown) =>
+            this.logger.error(
+              { event: 'booking.team_move_not_notified', bookingId: id },
+              stackOf(error),
+            ),
+          );
+      }
+    }
     // Recettes lot 3 (LF-0272): the dishes are home, the conservation sheet is ready.
     if (moving && status === 'delivered') {
       await this.notifications
@@ -768,6 +908,17 @@ export class BookingsService {
     // Custom requests (15/11): the express dishes cooked here can now be kept or dropped.
     if (moving && status === 'delivered') await this.askExpressDecision(id);
     if (meals) await this.refreshList(id, booking);
+    // MajorD 17/12: the client is told when the batch cooker changes the dishes.
+    if (opts.chefMeals) {
+      await this.notifications
+        .notify(booking.clientId, 'booking.meals_changed', { type: 'booking', id })
+        .catch((error: unknown) =>
+          this.logger.error(
+            { event: 'booking.meals_changed_not_notified', bookingId: id },
+            stackOf(error),
+          ),
+        );
+    }
     if ([...acks.values()].includes(now)) await this.recordAllergyAck(caller.userId, id);
     if (admin) {
       await this.audit.record({
@@ -786,6 +937,23 @@ export class BookingsService {
       });
     }
     return this.view(caller, id);
+  }
+
+  /**
+   * `PUT /chef/bookings/{id}/meals` (MajorD, 17/12): the batch cooker sets the dishes
+   * of a pending or confirmed prestation, until the menu freezes, through the same
+   * checks as the client (published dishes of theirs, the offer's count, allergies:
+   * a conflict or an unverified dish only the client accepts). The price does not
+   * move; the client is notified.
+   */
+  chefSetMeals(clerkUserId: string, id: string, meals: BookingMealDto[]) {
+    return this.update(
+      'chef',
+      clerkUserId,
+      id,
+      { meals: meals.map(({ mealId }) => ({ mealId })) },
+      { chefMeals: true },
+    );
   }
 
   /**
