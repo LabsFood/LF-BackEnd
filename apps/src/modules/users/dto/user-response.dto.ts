@@ -6,7 +6,8 @@ import {
   CLIENT_STATUS_HELP,
   CLIENT_STATUSES,
 } from './admin-client.dto';
-import { USER_ROLES } from './admin-user.dto';
+
+const USER_ROLES = ['client', 'chef', 'admin'] as const;
 
 /** Claims extracted from the Clerk session JWT (no database lookup). */
 export class ClerkJwtClaimsDto {
@@ -35,7 +36,7 @@ export class CurrentUserDto {
   @ApiProperty({
     format: 'uuid',
     description:
-      'Postgres primary key (`users.id`). Use this id for `PATCH /admin/users/:id/role`.',
+      'Postgres primary key (`users.id`). The id every `/admin/users/:id` route takes.',
     example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
   })
   id!: string;

@@ -235,6 +235,7 @@ export const envValidationSchema = Joi.object({
   BREVO_TPL_APPLICATION_REJECTED: Joi.number().optional(),
   BREVO_TPL_APPLICATION_APPROVED: Joi.number().optional(),
   BREVO_TPL_SIGN_IN_LINK: Joi.number().optional(),
+  BREVO_TPL_CLIENT_SIGN_IN_LINK: Joi.number().optional(),
   BREVO_TPL_DOCUMENT_EXPIRING: Joi.number().optional(),
   BREVO_TPL_CHEF_SUSPENDED: Joi.number().optional(),
   BREVO_TPL_SOURCE_CHANGED: Joi.number().optional(),

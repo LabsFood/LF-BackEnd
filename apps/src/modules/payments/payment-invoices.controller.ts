@@ -99,6 +99,26 @@ export class PaymentInvoicesController {
     return this.invoices.downloadUrl(user.userId, id);
   }
 
+  @Get('admin/payment-invoices/:id/download-url')
+  @UseGuards(AdminGuard)
+  @ApiOperation({
+    summary: "Admin: get a download link for a client's invoice",
+    description:
+      'An invoice the platform generated, as listed by `GET /admin/clients/{id}/overview` ' +
+      'with `source: payment`. A signed link valid 5 minutes. For an uploaded one: ' +
+      '`GET /admin/bookings/{id}/session-invoice/download-url`.',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: DocumentLinkDto })
+  @ApiNotFoundResponse({ description: '`INVOICE_NOT_FOUND`.' })
+  @ApiServiceUnavailableResponse({
+    description: '`DOCUMENT_STORAGE_UNAVAILABLE`: storage refused the file. Retry.',
+  })
+  @ApiAdminAuthResponses()
+  adminDownloadUrl(@Param('id', ParseUUIDPipe) id: string): Promise<DocumentLinkDto> {
+    return this.invoices.adminDownloadUrl(id);
+  }
+
   @Post('admin/payment-invoices/backfill')
   @UseGuards(AdminGuard)
   @HttpCode(HttpStatus.OK)

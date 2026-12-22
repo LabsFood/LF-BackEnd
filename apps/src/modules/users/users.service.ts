@@ -60,7 +60,6 @@ import {
   DORMANT_AFTER_DAYS,
   ListAdminClientsQueryDto,
 } from './dto/admin-client.dto';
-import type { AppUserRole } from './dto/admin-user.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
 import { cesuFeeBpsFor, cesuFeeRulesInForce } from '../platform-settings/cesu-fee';
@@ -88,14 +87,6 @@ export interface CreateWithRoleInput {
   email: string;
   fullName?: string | null;
   role: UserRole;
-}
-
-export interface ProvisionAdminUserInput {
-  email: string;
-  password?: string;
-  firstName?: string;
-  lastName?: string;
-  role?: UserRole;
 }
 
 export interface RegisterClientInput {
@@ -336,35 +327,18 @@ export class UsersService {
     });
   }
 
-  async updateRole(userId: string, role: UserRole): Promise<User> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      throw new NotFoundException(`User ${userId} not found.`);
-    }
-
-    const synced = await this.refreshFromClerk(user.clerkUserId);
-
-    const updated = await this.prisma.user.update({
-      where: { id: synced.id },
-      data: { role },
-    });
-
-    if (this.clerk.configured) {
-      await this.syncClerkPublicRole(user.clerkUserId, role);
-    }
-
-    return updated;
-  }
-
   /**
-   * Create a Clerk user via BAPI and persist in Postgres with the requested role.
-   * BAPI auto-verifies email addresses (Clerk limitation for server-side creation).
+   * Public self-service sign-up (`POST /auth/register`, form 1).
+   *
+   * The role is hard-coded to `client` and is never read from the request — chef and
+   * admin must not be self-assignable. Becoming a batch cooker goes through the
+   * candidature flow instead (`POST /chef-applications` then admin approval); there
+   * is no self-service promotion.
+   *
+   * Server-side creation establishes no browser session, so a short-lived sign-in
+   * ticket is returned for the frontend to redeem.
    */
-  private async createClerkUserAndPersist(
-    input: ProvisionAdminUserInput,
-    role: UserRole,
-    legalAcceptedAt?: Date,
-  ): Promise<User> {
+  async registerClient(input: RegisterClientInput): Promise<RegisterClientResult> {
     if (!this.clerk.configured) {
       throw new ServiceUnavailableException(
         'Clerk user creation requires a real CLERK_SECRET_KEY (not sk_test_placeholder).',
@@ -381,55 +355,26 @@ export class UsersService {
       throw new ConflictException(`Email ${input.email} is already registered.`);
     }
 
-    const clerk = this.clerk.getClient();
     let clerkUser;
     try {
-      clerkUser = await clerk.users.createUser({
+      // BAPI auto-verifies the address (Clerk limitation for server-side creation).
+      clerkUser = await this.clerk.getClient().users.createUser({
         emailAddress: [input.email],
-        ...(input.password ? { password: input.password } : {}),
-        firstName: input.firstName,
-        lastName: input.lastName,
-        skipPasswordRequirement: !input.password,
-        // Clerk's legal consent (CGU): when the person ticked the box, or no check for
-        // an account an admin opens on someone's behalf.
-        ...(legalAcceptedAt ? { legalAcceptedAt } : { skipLegalChecks: true }),
+        password: input.password,
+        skipPasswordRequirement: false,
+        // Clerk's legal consent (CGU): when the person ticked the box.
+        legalAcceptedAt: input.legalAcceptedAt,
       });
     } catch (error) {
       this.throwMappedClerkError(error);
     }
 
-    const fullName = [input.firstName, input.lastName].filter(Boolean).join(' ') || null;
-
-    return this.createWithRole({
+    const user = await this.createWithRole({
       clerkUserId: clerkUser.id,
       email: input.email,
-      fullName,
-      role,
+      fullName: null,
+      role: UserRole.client,
     });
-  }
-
-  /** Admin-driven provisioning. Role comes from the authenticated admin's request. */
-  provisionAdminUser(input: ProvisionAdminUserInput): Promise<User> {
-    return this.createClerkUserAndPersist(input, input.role ?? UserRole.client);
-  }
-
-  /**
-   * Public self-service sign-up (`POST /auth/register`, form 1).
-   *
-   * The role is hard-coded to `client` and is never read from the request — chef and
-   * admin must not be self-assignable. Becoming a batch cooker goes through the
-   * candidature flow instead (`POST /chef-applications` then admin approval); there
-   * is no self-service promotion.
-   *
-   * Server-side creation establishes no browser session, so a short-lived sign-in
-   * ticket is returned for the frontend to redeem.
-   */
-  async registerClient(input: RegisterClientInput): Promise<RegisterClientResult> {
-    const user = await this.createClerkUserAndPersist(
-      { email: input.email, password: input.password },
-      UserRole.client,
-      input.legalAcceptedAt,
-    );
 
     const expiresInSeconds = this.config.get<number>('clerk.signInTokenTtlSeconds', 3600);
     const { token } = await this.clerk.getClient().signInTokens.createSignInToken({
@@ -1583,10 +1528,6 @@ export class UsersService {
     }
   }
 
-  toUserRole(role: AppUserRole): UserRole {
-    return role as UserRole;
-  }
-
   private async resolveUpsertInput(
     clerkUserId: string,
     jwtHints: ClerkJwtHints,
@@ -1623,19 +1564,6 @@ export class UsersService {
       fullName: profile.fullName,
       phone: profile.phone,
     };
-  }
-
-  private async syncClerkPublicRole(clerkUserId: string, role: UserRole): Promise<void> {
-    try {
-      const clerk = this.clerk.getClient();
-      const clerkUser = await clerk.users.getUser(clerkUserId);
-      const existingMeta = (clerkUser.publicMetadata ?? {}) as Record<string, unknown>;
-      await clerk.users.updateUser(clerkUserId, {
-        publicMetadata: { ...existingMeta, role },
-      });
-    } catch {
-      // Postgres is the RBAC source of truth; Clerk metadata is optional visibility.
-    }
   }
 
   private throwMappedClerkError(error: unknown): never {

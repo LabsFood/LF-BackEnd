@@ -5,21 +5,18 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
-  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiConflictResponse,
-  ApiCreatedResponse,
   ApiExtraModels,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
-  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
@@ -40,7 +37,6 @@ import { ApiGeoResponses } from '../../common/swagger/geo-responses';
 import { TAGS } from '../../common/swagger/tags';
 import { UserRole } from '../../generated/prisma/client';
 import { ListAdminClientsQueryDto } from './dto/admin-client.dto';
-import { CreateAdminUserDto, UpdateUserRoleDto } from './dto/admin-user.dto';
 import { ChefLegalDto, UpdateChefLegalDto } from './dto/chef-legal.dto';
 import { UpdateChefZonesDto } from './dto/admin-chefs.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
@@ -58,7 +54,6 @@ import {
   ChefProfileDto,
   ClerkJwtClaimsDto,
   ClientProfileDto,
-  CurrentUserDto,
   MeResponseDto,
   PaginatedAdminClientsDto,
   PaginatedAdminUsersDto,
@@ -528,64 +523,6 @@ export class UsersController {
   @ApiAdminAuthResponses()
   listUsers(@Query() query: PaginationQueryDto) {
     return this.users.listUsers(query);
-  }
-
-  @Post('admin/users')
-  @ApiTags(TAGS.adminUsers)
-  @UseGuards(AdminGuard)
-  @ApiOperation({
-    summary: 'Create an account for someone',
-    description:
-      'Creates the account with the chosen role, for example a new admin. Without a ' +
-      '`password` the account has none, and the person signs in with whatever else Clerk ' +
-      'allows, such as an email code. The email is treated as verified.\n\n' +
-      'Do not use this to make a batch cooker: they apply through `POST /chef-applications`, ' +
-      'which checks their documents.',
-  })
-  @ApiCreatedResponse({
-    type: CurrentUserDto,
-    description: 'The new account.',
-  })
-  @ApiConflictResponse({ description: 'This email already has an account.' })
-  @ApiAdminAuthResponses()
-  @ApiServiceUnavailableResponse({
-    description: 'The server has no Clerk key, so it cannot create accounts.',
-  })
-  createAdminUser(@Body() payload: CreateAdminUserDto) {
-    return this.users.provisionAdminUser({
-      email: payload.email,
-      password: payload.password,
-      firstName: payload.firstName,
-      lastName: payload.lastName,
-      role: payload.role ? this.users.toUserRole(payload.role) : undefined,
-    });
-  }
-
-  @Patch('admin/users/:id/role')
-  @ApiTags(TAGS.adminUsers)
-  @UseGuards(AdminGuard)
-  @ApiOperation({
-    summary: "Change someone's role",
-    description:
-      'Sets the role to `client`, `chef` or `admin`. The change applies on the next ' +
-      'request: roles are read from this API, not from the token. `{id}` is the id ' +
-      'returned by `GET /me` (not the Clerk `user_…` id).\n\n' +
-      'Setting `chef` does not create a batch cooker page or verify anyone; that is ' +
-      'what a candidature does.',
-  })
-  @ApiParam({
-    name: 'id',
-    description: 'The account id (`users.id`).',
-    example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
-  })
-  @ApiOkResponse({
-    type: CurrentUserDto,
-    description: 'The account with its new role.',
-  })
-  @ApiNotFoundResponse({ description: 'No account with this id.' })
-  @ApiAdminAuthResponses()
-  updateUserRole(@Param('id') id: string, @Body() payload: UpdateUserRoleDto) {
-    return this.users.updateRole(id, this.users.toUserRole(payload.role));
   }
 
   @Patch('admin/chefs/:id/verification')

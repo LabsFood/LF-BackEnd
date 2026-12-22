@@ -27,6 +27,8 @@ export type ChefOnboardingEmail =
   | 'applicationRejected'
   | 'applicationApproved'
   | 'signInLink'
+  // A client an admin pre-registered: the only way into the account.
+  | 'clientSignInLink'
   | 'documentExpiring'
   | 'chefSuspended'
   // FLOW-02: a Lab's Food suggestion a chef adopted changed on a safety field, and

@@ -56,8 +56,8 @@ Renaming a file creates a new template: point the env var at the new id and dele
 3. `href` / `src` are `https:`, `mailto:` or a server-built `{{ params.*Url }}`.
 4. Inside an HTML tag, the only variable allowed is `{{ params.*Url }}`. Names, cities, dish titles and
    admin reasons are typed by people (some on a public form): they go in text, never in attributes.
-5. `BREVO_TPL_APPLICATION_RECEIVED` and `BREVO_TPL_SIGN_IN_LINK` keep `href="{{ params.signInUrl }}"`:
-   it is the candidate's only way into their account.
+5. `BREVO_TPL_APPLICATION_RECEIVED`, `BREVO_TPL_SIGN_IN_LINK` and `BREVO_TPL_CLIENT_SIGN_IN_LINK` keep
+   `href="{{ params.signInUrl }}"`: it is the person's only way into their account.
 6. Output is built from the static files only.
 
 ## Test usage from Local

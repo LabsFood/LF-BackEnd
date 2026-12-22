@@ -399,8 +399,8 @@ grave : `BREVO_TPL_APPLICATION_RECEIVED` porte le seul lien de connexion d'un no
    domaine expéditeur (SPF/DKIM) et le quota.
 2. Clé invalide : nouvelle clé API Brevo → `BREVO_API_KEY` → redéployer.
 3. **Rattrapage** après la panne :
-   - candidatures chef reçues pendant la panne : renvoyer le lien depuis la console
-     (renvoi de lien de connexion, `BREVO_TPL_SIGN_IN_LINK`) ;
+   - candidatures chef et préinscriptions de clients pendant la panne : renvoyer le lien depuis la console
+     (renvoi de lien de connexion, `BREVO_TPL_SIGN_IN_LINK` ; client : `POST /admin/users/:id/sign-in-link`) ;
    - réservations et devis : la console montre l'état à jour, prévenir les personnes
      concernées à la main si une action de leur part est attendue ;
    - messages non lus : le job `MessagingNotifierCron` ne renvoie pas ce qui a échoué.

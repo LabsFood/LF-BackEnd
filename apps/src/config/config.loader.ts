@@ -138,6 +138,7 @@ export interface AppConfig {
       applicationRejected?: number;
       applicationApproved?: number;
       signInLink?: number;
+      clientSignInLink?: number;
       documentExpiring?: number;
       chefSuspended?: number;
       sourceChanged?: number;
@@ -332,6 +333,7 @@ export const configLoader = (): AppConfig => ({
       applicationRejected: optionalNumber(process.env.BREVO_TPL_APPLICATION_REJECTED),
       applicationApproved: optionalNumber(process.env.BREVO_TPL_APPLICATION_APPROVED),
       signInLink: optionalNumber(process.env.BREVO_TPL_SIGN_IN_LINK),
+      clientSignInLink: optionalNumber(process.env.BREVO_TPL_CLIENT_SIGN_IN_LINK),
       documentExpiring: optionalNumber(process.env.BREVO_TPL_DOCUMENT_EXPIRING),
       chefSuspended: optionalNumber(process.env.BREVO_TPL_CHEF_SUSPENDED),
       sourceChanged: optionalNumber(process.env.BREVO_TPL_SOURCE_CHANGED),

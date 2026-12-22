@@ -1,11 +1,10 @@
 import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { ClientProfileStatus, UserRole } from '../../generated/prisma/client';
+import { ClientProfileStatus } from '../../generated/prisma/client';
 
 import { AdminGuard } from '../../auth/admin.guard';
 import { ClerkAuthGuard } from '../../auth/clerk-auth.guard';
 import { ListAdminClientsQueryDto } from './dto/admin-client.dto';
-import { CreateAdminUserDto, UpdateUserRoleDto } from './dto/admin-user.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
@@ -15,29 +14,12 @@ describe('UsersController', () => {
   let users: jest.Mocked<
     Pick<
       UsersService,
-      | 'provisionAdminUser'
-      | 'updateRole'
-      | 'toUserRole'
-      | 'setChefVerification'
-      | 'listClients'
-      | 'listUsers'
-      | 'updateOwnChefProfile'
+      'setChefVerification' | 'listClients' | 'listUsers' | 'updateOwnChefProfile'
     >
   >;
 
   beforeEach(async () => {
     users = {
-      provisionAdminUser: jest.fn().mockResolvedValue({
-        id: 'uuid-1',
-        clerkUserId: 'user_new',
-        email: 'new@example.com',
-        role: UserRole.client,
-      }),
-      updateRole: jest.fn().mockResolvedValue({
-        id: 'uuid-1',
-        role: UserRole.admin,
-      }),
-      toUserRole: jest.fn((role) => role as UserRole),
       updateOwnChefProfile: jest.fn().mockResolvedValue({
         id: 'chef-1',
         displayName: 'Chef Marie D.',
@@ -74,34 +56,6 @@ describe('UsersController', () => {
       .compile();
 
     controller = moduleRef.get(UsersController);
-  });
-
-  it('delegates admin user creation to the service', async () => {
-    const payload: CreateAdminUserDto = {
-      email: 'new@example.com',
-      firstName: 'New',
-      role: 'chef',
-    };
-
-    await expect(controller.createAdminUser(payload)).resolves.toEqual(
-      expect.objectContaining({ email: 'new@example.com' }),
-    );
-    expect(users.provisionAdminUser).toHaveBeenCalledWith({
-      email: 'new@example.com',
-      password: undefined,
-      firstName: 'New',
-      lastName: undefined,
-      role: UserRole.chef,
-    });
-  });
-
-  it('delegates role updates to the service', async () => {
-    const payload: UpdateUserRoleDto = { role: 'admin' };
-
-    await expect(controller.updateUserRole('uuid-1', payload)).resolves.toEqual(
-      expect.objectContaining({ role: UserRole.admin }),
-    );
-    expect(users.updateRole).toHaveBeenCalledWith('uuid-1', UserRole.admin);
   });
 
   it('routes chef self-edit to the update-only service, keyed by the session subject', async () => {

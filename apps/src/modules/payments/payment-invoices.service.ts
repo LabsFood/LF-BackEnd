@@ -419,6 +419,30 @@ export class PaymentInvoicesService {
       });
     }
 
+    return this.link(invoice);
+  }
+
+  /** `GET /admin/payment-invoices/:id/download-url`: any client's generated invoice. */
+  async adminDownloadUrl(invoiceId: string): Promise<DocumentLinkDto> {
+    const invoice = await this.prisma.paymentInvoice.findUnique({
+      where: { id: invoiceId },
+      select: { id: true, invoiceNumber: true, storagePath: true },
+    });
+    if (!invoice) {
+      throw new NotFoundException({
+        code: 'INVOICE_NOT_FOUND',
+        message: 'No invoice with this id.',
+      });
+    }
+    return this.link(invoice);
+  }
+
+  /** Draws the file first when its upload had failed. */
+  private async link(invoice: {
+    id: string;
+    invoiceNumber: string;
+    storagePath: string | null;
+  }): Promise<DocumentLinkDto> {
     const storagePath = invoice.storagePath ?? (await this.store(invoice.id));
     const { data, error } = await this.bucket().createSignedUrl(
       storagePath,
