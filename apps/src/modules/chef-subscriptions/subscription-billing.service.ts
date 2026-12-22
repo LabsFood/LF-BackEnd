@@ -17,6 +17,7 @@ import { StripeService } from '../../integrations/stripe.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ChefDossierCron } from '../chef-onboarding/services/chef-dossier.cron';
 import { NotificationsService } from '../notifications/notifications.service';
+import { invoicesUploaded } from '../payments/legacy-invoicing';
 import { assertOwnSiteUrl } from '../payments/own-site-url';
 import { htOf } from '../payments/payouts/net-price';
 import { legalNameMention, sasIdentity } from '../payments/sas-identity';
@@ -257,7 +258,7 @@ export class SubscriptionBillingService {
   }
 
   /**
-   * The payment is in: the invoice is numbered and, for a change, the tier, the price and
+   * The payment is in: the invoice is numbered (unless admins upload them) and, for a change, the tier, the price and
    * the commitment start now. Idempotent.
    */
   async settle(chargeId: string, intent: Stripe.PaymentIntent | null): Promise<void> {
@@ -287,18 +288,21 @@ export class SubscriptionBillingService {
         },
       });
       if (moved.count === 0) return false;
-      const invoice = await this.invoice(
-        tx,
-        { ...before, paidAt, periodStart, periodEnd },
-        labels[before.tier],
-      );
-      await tx.chefSubscriptionCharge.update({
-        where: { id: chargeId },
-        data: {
-          invoiceNumber: invoice.number,
-          invoiceSnapshot: invoice as unknown as Prisma.InputJsonValue,
-        },
-      });
+      // While admins upload the invoices, issuing one here would invoice the month twice.
+      if (!invoicesUploaded(this.config)) {
+        const invoice = await this.invoice(
+          tx,
+          { ...before, paidAt, periodStart, periodEnd },
+          labels[before.tier],
+        );
+        await tx.chefSubscriptionCharge.update({
+          where: { id: chargeId },
+          data: {
+            invoiceNumber: invoice.number,
+            invoiceSnapshot: invoice as unknown as Prisma.InputJsonValue,
+          },
+        });
+      }
       await tx.chefSubscription.update({
         where: { chefProfileId: before.chefProfileId },
         data: {

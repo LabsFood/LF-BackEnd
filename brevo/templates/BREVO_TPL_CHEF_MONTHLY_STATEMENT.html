@@ -1,0 +1,9 @@
+<!-- subject: Votre relevé Lab’s Food de {{ params.month }} -->
+{% comment %}
+params: firstName month statementUrl
+To the batch cooker at the start of each month: their statement of the month before is ready. No amount and no PDF in the email.
+{% endcomment %}
+<h1 class="h1" style="margin:0 0 20px;font-family:'Fraunces',Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-0.01em;color:#2C3E50;">Votre relevé est disponible</h1>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">{% if params.firstName %}Bonjour {{ params.firstName }},{% else %}Bonjour,{% endif %}</p>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">Votre relevé de <strong>{{ params.month }}</strong> est dans votre espace : vos prestations versées, la commission Lab’s Food déjà retenue et votre abonnement. Vous n’avez rien à régler.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 20px;"><tr><td align="center" style="border-radius:12px;background:#F39C12;"><a href="{{ params.statementUrl }}" style="display:block;padding:16px 24px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.2;font-weight:700;color:#2C3E50;text-decoration:none;border-radius:12px;">Voir mon relevé&nbsp;&nbsp;→</a></td></tr></table>

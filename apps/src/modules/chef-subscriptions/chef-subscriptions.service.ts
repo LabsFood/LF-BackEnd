@@ -27,10 +27,6 @@ import {
   type PlannedChange,
 } from './domain/subscription.rules';
 import type { SubscriptionChangeDto } from './dto/chef-subscriptions.dto';
-import {
-  renderSubscriptionInvoicePdf,
-  type SubscriptionInvoiceSnapshot,
-} from './subscription-invoice';
 import { SubscriptionBillingService } from './subscription-billing.service';
 
 const CHEF_SELECT = {
@@ -348,49 +344,6 @@ export class ChefSubscriptionsService {
     }
     if (!url) await this.record(chef, 'chef.resumed', { tier: sub.pausedTier });
     return this.outcome(clerkUserId, url);
-  }
-
-  async invoices(clerkUserId: string) {
-    const chef = await this.chef(clerkUserId);
-    const rows = await this.prisma.chefSubscriptionCharge.findMany({
-      where: { chefProfileId: chef.id, status: 'paid', amountTtcCents: { gt: 0 } },
-      orderBy: { paidAt: 'desc' },
-      select: { id: true, invoiceSnapshot: true },
-    });
-    return rows.map((row) => {
-      const s = row.invoiceSnapshot as unknown as SubscriptionInvoiceSnapshot;
-      return {
-        id: row.id,
-        number: s.number,
-        paidAt: s.paidAt,
-        periodStart: s.periodStart,
-        periodEnd: s.periodEnd,
-        tierLabel: s.tierLabel,
-        amountHtCents: s.amountHtCents,
-        amountVatCents: s.amountVatCents,
-        vatRateBps: s.vatRateBps,
-        amountTtcCents: s.amountTtcCents,
-      };
-    });
-  }
-
-  async invoicePdf(clerkUserId: string, id: string) {
-    const chef = await this.chef(clerkUserId);
-    const row = await this.prisma.chefSubscriptionCharge.findFirst({
-      where: { id, chefProfileId: chef.id, status: 'paid' },
-      select: { invoiceNumber: true, invoiceSnapshot: true },
-    });
-    if (!row?.invoiceSnapshot) {
-      throw new NotFoundException({
-        code: 'INVOICE_NOT_FOUND',
-        message: 'No such invoice.',
-      });
-    }
-    const snapshot = row.invoiceSnapshot as unknown as SubscriptionInvoiceSnapshot;
-    return {
-      fileName: `${row.invoiceNumber}.pdf`,
-      pdf: await renderSubscriptionInvoicePdf(snapshot),
-    };
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────

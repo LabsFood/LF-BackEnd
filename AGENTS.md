@@ -647,9 +647,18 @@ are pure (`domain/subscription.rules.ts`), the payments in `subscription-billing
 - **Charged by the API, month by month**, on the card saved at the first payment (Stripe
   Checkout, then off-session PaymentIntents, `metadata.purpose = chef_subscription`): no
   Stripe Billing. The money goes to the platform account. One row per payment
-  (`chef_subscription_charges`), which is also the invoice: `LF-ABO-<year>-NNNN`, HT, VAT
-  (rate of the grid), TTC, content frozen; the PDF is drawn on demand. `SAS_VAT_NUMBER`
-  prints the SAS's VAT number.
+  (`chef_subscription_charges`).
+- **One invoice per payment.** `INVOICING_MODE=upload` (until an approved e-invoicing
+  platform is connected): the API issues none, an admin uploads the PDF with its number and
+  date (console, Transactions, « Factures batch cookers »), kept in the invoices bucket
+  under `subscriptions/`; a number is unique across every kind of invoice. `generated`:
+  `LF-ABO-<year>-NNNN`, content frozen, PDF drawn on demand (`SAS_VAT_NUMBER` prints the
+  SAS's VAT number). An issued `LF-ABO-` invoice is never replaced by an upload.
+- **Monthly statement** (`chef_monthly_statements`, `MonthlyStatementsService`, daily at
+  08:00 Paris): for the month that ended, the payouts made, the commissions kept and the
+  subscription, totals only. A recap, never an invoice. Written once, told in-app
+  (`chef_statement.ready`) and by e-mail (`BREVO_TPL_CHEF_MONTHLY_STATEMENT`, tried again the
+  next morning if it did not leave). No activity, no statement.
 - **The price is frozen** on `chef_subscriptions` when they subscribe: the grid can change
   without touching it. The grid cannot be switched off while someone pays
   (`409 GRID_HAS_SUBSCRIBERS`), and nobody can subscribe while it is off (`TIER_GRID_OFF`).
@@ -667,12 +676,12 @@ are pure (`domain/subscription.rules.ts`), the payments in `subscription-billing
 - **An admin only records a plan** (`PATCH /admin/chefs/:id/tier` with `plan`), without
   charging it, and not on someone who pays (`SUBSCRIPTION_BILLED`) or is paused.
 - A deleted account is never charged again. `ChefSubscriptionsCron` runs every hour.
-- Test on a real database: `SUBSCRIPTIONS_IT_DB=… npx jest chef-subscriptions.integration`.
+- Test on a real database: `SUBSCRIPTIONS_IT_DB=… npx jest chef-subscriptions.integration monthly-statements.integration`.
 
 | Actor        | Routes                                                                                                                                      |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Batch cooker | `GET /me/chef/subscription[/preview]`, `POST …/change\|pay\|confirm\|pause\|resume`, `DELETE …/scheduled`, `GET …/invoices[/:id/pdf]` |
-| Admin        | `PATCH /admin/chefs/:id/tier`                                                                                                               |
+| Batch cooker | `GET /me/chef/subscription[/preview]`, `POST …/change\|pay\|confirm\|pause\|resume`, `DELETE …/scheduled`, `GET …/invoices/:id/pdf`, `GET /me/chef/statements[/:month/pdf]` |
+| Admin        | `PATCH /admin/chefs/:id/tier`, `GET /admin/subscription-invoices[?month=]`, `POST …/:id/upload-url`, `PUT …/:id`, `GET …/:id/pdf` |
 
 ### Contact forms
 

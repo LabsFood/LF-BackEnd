@@ -1,5 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsIn, IsString, IsUrl, MaxLength, ValidateIf } from 'class-validator';
+import {
+  IsEnum,
+  IsIn,
+  IsOptional,
+  IsString,
+  IsUrl,
+  Matches,
+  MaxLength,
+  ValidateIf,
+} from 'class-validator';
 
 import { ChefSubscriptionPlan } from '../../../generated/prisma/client';
 import { GRID_TIERS, type GridTier } from '../../platform-settings/chef-tier-grid';
@@ -52,4 +61,16 @@ export class ConfirmSubscriptionDto {
   @IsString()
   @MaxLength(255)
   sessionId!: string;
+}
+
+export const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+export class SubscriptionInvoicesQueryDto {
+  @ApiPropertyOptional({
+    description: 'Paris month of the payments; the latest one with a payment by default.',
+    example: '2026-12',
+  })
+  @IsOptional()
+  @Matches(MONTH)
+  month?: string;
 }

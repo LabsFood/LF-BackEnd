@@ -5,12 +5,8 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  Param,
-  ParseUUIDPipe,
   Post,
   Query,
-  Res,
-  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -20,10 +16,8 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
-  ApiProduces,
   ApiTags,
 } from '@nestjs/swagger';
-import type { FastifyReply } from 'fastify';
 
 import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
 import { CurrentClerkUser } from '../../auth/current-clerk-user.decorator';
@@ -200,49 +194,5 @@ export class ChefSubscriptionsController {
   @ApiConflictResponse({ description: '`CHEF_NOT_PAUSED`, `PAYMENT_IN_PROGRESS`.' })
   resume(@CurrentClerkUser() user: ClerkUser, @Body() body: ReturnUrlDto) {
     return this.subscriptions.resume(user.userId, body.returnUrl);
-  }
-
-  @Get('invoices')
-  @ApiClerkAuthResponses()
-  @ApiOperation({ summary: 'My subscription invoices, newest first' })
-  @ApiOkResponse({
-    example: [
-      {
-        id: '5f0f7c1e-6f0a-4a0e-9d3b-2f1f5a3c9b10',
-        number: 'LF-ABO-2026-0001',
-        paidAt: '2026-12-22T19:00:00.000Z',
-        periodStart: '2026-12-22T19:00:00.000Z',
-        periodEnd: '2027-01-22T19:00:00.000Z',
-        tierLabel: 'Atelier',
-        amountHtCents: 2499,
-        amountVatCents: 500,
-        vatRateBps: 2000,
-        amountTtcCents: 2999,
-      },
-    ],
-  })
-  invoices(@CurrentClerkUser() user: ClerkUser) {
-    return this.subscriptions.invoices(user.userId);
-  }
-
-  @Get('invoices/:id/pdf')
-  @ApiClerkAuthResponses()
-  @ApiOperation({ summary: 'One of my subscription invoices, as a PDF' })
-  @ApiProduces('application/pdf')
-  @ApiOkResponse({
-    content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } } },
-  })
-  @ApiNotFoundResponse({ description: '`INVOICE_NOT_FOUND`.' })
-  async invoicePdf(
-    @CurrentClerkUser() user: ClerkUser,
-    @Param('id', ParseUUIDPipe) id: string,
-    @Res({ passthrough: true }) reply: FastifyReply,
-  ) {
-    const { pdf, fileName } = await this.subscriptions.invoicePdf(user.userId, id);
-    reply
-      .header('Content-Type', 'application/pdf')
-      .header('Content-Disposition', `inline; filename="${fileName}"`)
-      .header('Cache-Control', 'private, no-store');
-    return new StreamableFile(pdf);
   }
 }

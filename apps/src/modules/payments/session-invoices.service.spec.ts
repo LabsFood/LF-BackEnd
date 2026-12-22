@@ -40,6 +40,7 @@ function setup(mode: 'upload' | 'generated' = 'upload') {
       }),
     },
     paymentInvoice: { count: jest.fn().mockResolvedValue(0) },
+    chefSubscriptionCharge: { count: jest.fn().mockResolvedValue(0) },
   };
   const bucket = {
     createSignedUploadUrl: jest

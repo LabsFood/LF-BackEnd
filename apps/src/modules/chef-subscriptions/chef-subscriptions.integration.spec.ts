@@ -26,6 +26,7 @@ suite('chef subscriptions (database)', () => {
   let chefId: string;
   let clerkId: string;
   let refuses: boolean;
+  let invoicingMode: string;
   const charged: { amount: number; key: string }[] = [];
   const sessions = new Map<string, Record<string, unknown>>();
   const notify = jest.fn();
@@ -111,7 +112,12 @@ suite('chef subscriptions (database)', () => {
     billing = new SubscriptionBillingService(
       prisma as never,
       stripe as never,
-      { get: () => ['https://batchcooking.labsfood.fr'] } as never,
+      {
+        get: (key: string) =>
+          key === 'payments.invoicingMode'
+            ? invoicingMode
+            : ['https://batchcooking.labsfood.fr'],
+      } as never,
       audit as never,
       { refreshActivation } as never,
       { notify } as never,
@@ -122,6 +128,7 @@ suite('chef subscriptions (database)', () => {
 
   beforeEach(async () => {
     refuses = false;
+    invoicingMode = 'generated';
     charged.length = 0;
     notify.mockClear();
     refreshActivation.mockClear();
@@ -163,15 +170,25 @@ suite('chef subscriptions (database)', () => {
       cardLast4: '4242',
       subscription: { plan: 'committed', priceTtcCents: 2999, billed: true },
     });
-    const [invoice] = await service.invoices(clerkId);
-    expect(invoice).toMatchObject({
+    const [charge] = (await chef()).subscriptionCharges;
+    expect(charge.invoiceNumber).toMatch(/^LF-ABO-\d{4}-\d{4}$/);
+    expect(charge.invoiceSnapshot).toMatchObject({
+      number: charge.invoiceNumber,
       amountHtCents: 2499,
       amountVatCents: 500,
       amountTtcCents: 2999,
     });
-    expect(invoice.number).toMatch(/^LF-ABO-\d{4}-\d{4}$/);
-    const { pdf } = await service.invoicePdf(clerkId, invoice.id);
-    expect(pdf.subarray(0, 4).toString()).toBe('%PDF');
+  });
+
+  it('issues no invoice of its own while admins upload them', async () => {
+    invoicingMode = 'upload';
+    await subscribe();
+    const [charge] = (await chef()).subscriptionCharges;
+    expect(charge).toMatchObject({
+      status: 'paid',
+      invoiceNumber: null,
+      invoiceSnapshot: null,
+    });
   });
 
   it('settles once, whoever brings the news', async () => {
