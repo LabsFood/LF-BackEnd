@@ -24,6 +24,7 @@ import { IngredientsModule } from './modules/ingredients/ingredients.module';
 import { ContactModule } from './modules/contact/contact.module';
 import { HealthModule } from './modules/health/health.module';
 import { GroceriesModule } from './modules/groceries/groceries.module';
+import { ChefSubscriptionsModule } from './modules/chef-subscriptions/chef-subscriptions.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { StripeWebhooksModule } from './modules/stripe-webhooks/stripe-webhooks.module';
 import { QuotesModule } from './modules/quotes/quotes.module';
@@ -108,6 +109,7 @@ import { RedisModule } from './redis/redis.module';
     RecipeImportModule,
     PaymentsModule,
     GroceriesModule,
+    ChefSubscriptionsModule,
     StripeWebhooksModule,
   ],
   providers: [

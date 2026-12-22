@@ -27,12 +27,15 @@ export type CommissionPolicyDb = Pick<
  * That difference is everything Lab's Food keeps, VAT included; the VAT inside it is
  * split out for the commission invoice.
  *
+ * A prestation booked under the tier grid keeps the rate of that day
+ * (`bookings.commission_bps`), whatever tier the batch cooker has moved to since.
+ *
  * Any other booking is charged the rate in force: the admin setting, and the
  * environment default while none was ever saved.
  */
 export async function commissionForPayment(
   db: CommissionPolicyDb,
-  booking: { id: string },
+  booking: { id: string; commissionBps: number | null },
   amountCents: number,
   defaults: CommissionRates,
 ): Promise<CommissionBreakdown> {
@@ -43,7 +46,10 @@ export async function commissionForPayment(
   const offer = quote?.offers[0] ?? null;
   const rates = hasDeal(offer)
     ? defaults
-    : { ...defaults, rateBps: await rateInForce(db, defaults.rateBps) };
+    : {
+        ...defaults,
+        rateBps: booking.commissionBps ?? (await rateInForce(db, defaults.rateBps)),
+      };
   return commissionFor(offer, amountCents, rates);
 }
 

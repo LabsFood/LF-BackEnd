@@ -32,6 +32,7 @@ model User {
   /// When the archive was anonymised: name, contact details and messages erased.
   anonymisedAt               DateTime?                 @map("anonymised_at") @db.Timestamptz(6)
   bookingsAsClient           Booking[]                 @relation("BookingClient")
+  ownClientOf                ChefOwnClient[]
   paymentInvoices            PaymentInvoice[]
   catalogIngredientsCreated  CatalogIngredient[]       @relation("CatalogIngredientCreatedBy")
   catalogIngredientsReviewed CatalogIngredient[]       @relation("CatalogIngredientReviewedBy")
@@ -117,8 +118,15 @@ model ChefProfile {
   /// deactivation: only an automatic one may be undone automatically.
   autoSuspendedAt        DateTime?                   @map("auto_suspended_at") @db.Timestamptz(6)
   /// Recettes R34: set by an admin. The label shown comes from the `chef_tiers`
-  /// platform setting. No billing and no publication rule hang on it yet.
+  /// platform setting; the commission from `chef_tier_grid` once it is active. No
+  /// publication rule hangs on it yet. The batch cooker changes it themselves by
+  /// subscribing (`chef_subscriptions`).
   tier                   ChefTier                    @default(tier_1)
+  /// The batch cooker paused their activity (MajorD, 22/12/2026): storefront off, tier 1,
+  /// nothing charged. Only they undo it, never the dossier job nor an admin switch.
+  pausedAt               DateTime?                   @map("paused_at") @db.Timestamptz(6)
+  subscription           ChefSubscription?
+  subscriptionCharges    ChefSubscriptionCharge[]
   createdAt              DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt              DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookings               Booking[]                   @relation("BookingChefProfile")
@@ -154,8 +162,24 @@ model ChefProfile {
   chefPayouts            ChefPayout[]
   payoutStatements       PayoutStatement[]
   reviews                Review[]
+  ownClients             ChefOwnClient[]
 
   @@map("chef_profiles")
+}
+
+/// A client the batch cooker brought (22/12): charged the tier's "own client" rate. A
+/// pair with no row came through the Lab's Food showcase. Set by an admin.
+model ChefOwnClient {
+  chefProfileId   String      @map("chef_profile_id") @db.Uuid
+  clientId        String      @map("client_id") @db.Uuid
+  createdByUserId String?     @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  chefProfile     ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_chef_own_clients_chef_profile_id")
+  client          User        @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_own_clients_client_id")
+
+  @@id([chefProfileId, clientId])
+  @@index([clientId], map: "ix_chef_own_clients_client_id")
+  @@map("chef_own_clients")
 }
 
 model ServiceOffer {
@@ -208,6 +232,8 @@ model Booking {
   priceCents                Int                     @map("price_cents")
   amountTtc                 Int?                    @map("amount_ttc")
   amountAfterTax            Int?                    @map("amount_after_tax")
+  /// The rate agreed at booking under the tier grid (22/12). Null: the platform commission.
+  commissionBps             Int?                    @map("commission_bps")
   currency                  String                  @default("EUR") @db.VarChar(3)
   shoppingByClient          Boolean                 @default(false) @map("shopping_by_client")
   /// The offer's shopping fee, shown apart; already counted in `amountTtc`. 0 when the
@@ -2641,4 +2667,106 @@ enum ChefBankAccountStatus {
   rejected
 
   @@map("chef_bank_account_status")
+}
+
+/// With or without the 12-month commitment.
+enum ChefSubscriptionPlan {
+  committed
+  monthly
+
+  @@map("chef_subscription_plan")
+}
+
+/// The subscription of a batch cooker (MajorD, 22/12/2026), one row at most. `billed`
+/// false: an admin only recorded the plan, no card is charged. The price is frozen when
+/// the batch cooker subscribes: the grid can change without touching it.
+///
+/// The API charges it itself, month by month, on the card saved at the first payment
+/// (`chef_subscription_charges`), as it does for prestations: no Stripe Billing.
+model ChefSubscription {
+  chefProfileId           String                @id @map("chef_profile_id") @db.Uuid
+  plan                    ChefSubscriptionPlan?
+  billed                  Boolean               @default(false)
+  priceTtcCents           Int?                  @map("price_ttc_cents")
+  vatRateBps              Int?                  @map("vat_rate_bps")
+  /// The day the months are counted from.
+  anchorAt                DateTime?             @map("anchor_at") @db.Timestamptz(6)
+  currentPeriodStart      DateTime?             @map("current_period_start") @db.Timestamptz(6)
+  currentPeriodEnd        DateTime?             @map("current_period_end") @db.Timestamptz(6)
+  commitmentEndsAt        DateTime?             @map("commitment_ends_at") @db.Timestamptz(6)
+  stripeCustomerId        String?               @map("stripe_customer_id") @db.VarChar(128)
+  stripePaymentMethodId   String?               @map("stripe_payment_method_id") @db.VarChar(128)
+  cardLast4               String?               @map("card_last4") @db.VarChar(4)
+  /// A change waiting for its date (lower tier, other plan, end of the subscription).
+  scheduledTier           ChefTier?             @map("scheduled_tier")
+  scheduledPlan           ChefSubscriptionPlan? @map("scheduled_plan")
+  scheduledPriceTtcCents  Int?                  @map("scheduled_price_ttc_cents")
+  scheduledAt             DateTime?             @map("scheduled_at") @db.Timestamptz(6)
+  /// What the pause put aside: the tier, whether the storefront was on, and the months
+  /// of commitment not paid yet.
+  pausedTier              ChefTier?             @map("paused_tier")
+  pausedOnline            Boolean               @default(false) @map("paused_online")
+  pausedMonthsLeft        Int?                  @map("paused_months_left")
+  createdAt               DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  chefProfile             ChefProfile           @relation(fields: [chefProfileId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_subscriptions_chef_profile_id")
+
+  @@index([currentPeriodEnd], map: "ix_chef_subscriptions_current_period_end")
+  @@map("chef_subscriptions")
+}
+
+/// `pending`: a Stripe page is open. `processing`: the saved card is being charged.
+/// `failed`: a month still owed. `cancelled`: a change given up before it was paid.
+enum ChefSubscriptionChargeStatus {
+  pending
+  processing
+  paid
+  failed
+  cancelled
+
+  @@map("chef_subscription_charge_status")
+}
+
+enum ChefSubscriptionChargeKind {
+  start
+  upgrade
+  renewal
+  resume
+
+  @@map("chef_subscription_charge_kind")
+}
+
+/// One payment of a subscription. `start`, `upgrade` and `resume` take effect when paid,
+/// and only then. Once paid, the row is the invoice: number and content frozen.
+model ChefSubscriptionCharge {
+  id                    String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  chefProfileId         String                       @map("chef_profile_id") @db.Uuid
+  kind                  ChefSubscriptionChargeKind
+  status                ChefSubscriptionChargeStatus @default(pending)
+  tier                  ChefTier
+  plan                  ChefSubscriptionPlan
+  /// The full month; `amountTtcCents` is what is charged, less `creditTtcCents` (the
+  /// unused days of the month already paid, on an upgrade).
+  monthlyTtcCents       Int                          @map("monthly_ttc_cents")
+  creditTtcCents        Int                          @default(0) @map("credit_ttc_cents")
+  amountTtcCents        Int                          @map("amount_ttc_cents")
+  vatRateBps            Int                          @map("vat_rate_bps")
+  /// Months of commitment that start with this payment; null without commitment.
+  commitmentMonths      Int?                         @map("commitment_months")
+  periodStart           DateTime?                    @map("period_start") @db.Timestamptz(6)
+  periodEnd             DateTime?                    @map("period_end") @db.Timestamptz(6)
+  attempts              Int                          @default(0)
+  nextAttemptAt         DateTime?                    @map("next_attempt_at") @db.Timestamptz(6)
+  failureReason         String?                      @map("failure_reason")
+  stripePaymentIntentId String?                      @unique(map: "uq_chef_subscription_charges_payment_intent") @map("stripe_payment_intent_id") @db.VarChar(128)
+  checkoutSessionId     String?                      @map("checkout_session_id") @db.VarChar(255)
+  paidAt                DateTime?                    @map("paid_at") @db.Timestamptz(6)
+  invoiceNumber         String?                      @unique(map: "uq_chef_subscription_charges_invoice_number") @map("invoice_number") @db.VarChar(32)
+  invoiceSnapshot       Json?                        @map("invoice_snapshot")
+  createdAt             DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  chefProfile           ChefProfile                  @relation(fields: [chefProfileId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_subscription_charges_chef_profile_id")
+
+  @@index([chefProfileId, status], map: "ix_chef_subscription_charges_chef_status")
+  @@map("chef_subscription_charges")
 }

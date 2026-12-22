@@ -328,15 +328,44 @@ describe('AdminChefsService', () => {
       const { data } = await service.list({});
 
       expect(chef).toMatchObject({ tier: 'tier_2', tierLabel: 'Confirmé' });
-      expect(data[0]).toMatchObject({ tier: 'tier_1', tierLabel: 'Palier 1' });
+      expect(data[0]).toMatchObject({ tier: 'tier_1', tierLabel: 'Pilote' });
+    });
+
+    it('leaves a paid subscription and a paused activity to the batch cooker', async () => {
+      prisma.chefProfile.findFirst.mockResolvedValue({
+        tier: 'tier_2',
+        pausedAt: null,
+        subscription: { plan: 'committed', billed: true },
+      });
+      await expect(
+        service.setTier('chef-1', { tier: 'tier_1' }, 'clerk-admin'),
+      ).rejects.toMatchObject({ response: { code: 'SUBSCRIPTION_BILLED' } });
+      prisma.chefProfile.findFirst.mockResolvedValue({
+        tier: 'tier_1',
+        pausedAt: new Date(),
+        subscription: null,
+      });
+      await expect(
+        service.setTier('chef-1', { tier: 'tier_2' }, 'clerk-admin'),
+      ).rejects.toMatchObject({ response: { code: 'CHEF_PAUSED' } });
+      expect(prisma.chefProfile.update).not.toHaveBeenCalled();
     });
 
     it('changes the tier and journals before and after', async () => {
-      await service.setTier('chef-1', 'tier_3', 'clerk-admin');
+      await service.setTier(
+        'chef-1',
+        { tier: 'tier_3', plan: 'committed' },
+        'clerk-admin',
+      );
 
       expect(prisma.chefProfile.update).toHaveBeenCalledWith({
         where: { id: 'chef-1' },
-        data: { tier: 'tier_3' },
+        data: {
+          tier: 'tier_3',
+          subscription: {
+            upsert: { create: { plan: 'committed' }, update: { plan: 'committed' } },
+          },
+        },
       });
       expect(audit.record).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -345,7 +374,12 @@ describe('AdminChefsService', () => {
           action: 'chef.tier_changed',
           subjectType: 'chef_profile',
           subjectId: 'chef-1',
-          metadata: { before: 'tier_1', after: 'tier_3' },
+          metadata: {
+            before: 'tier_1',
+            after: 'tier_3',
+            planBefore: null,
+            planAfter: 'committed',
+          },
         }),
       );
     });
@@ -353,10 +387,71 @@ describe('AdminChefsService', () => {
     it('answers 404 for an unknown or deleted batch cooker', async () => {
       prisma.chefProfile.findFirst.mockResolvedValue(null);
 
-      await expect(service.setTier('nope', 'tier_2', 'clerk-admin')).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        service.setTier('nope', { tier: 'tier_2' }, 'clerk-admin'),
+      ).rejects.toThrow(NotFoundException);
       expect(prisma.chefProfile.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('own clients (22/12)', () => {
+    const own = { createMany: jest.fn(), deleteMany: jest.fn() };
+    const user = { findFirst: jest.fn(), findMany: jest.fn() };
+
+    beforeEach(() => {
+      own.createMany.mockReset();
+      Object.assign(prisma, { chefOwnClient: own });
+      Object.assign(prisma.user, user);
+      prisma.chefProfile.findFirst.mockResolvedValue({ userId: 'user-1' });
+      user.findFirst.mockResolvedValue({ id: 'client-1' });
+      user.findMany.mockResolvedValue([
+        { id: 'client-1', fullName: 'Paul', email: 'p@exemple.fr', ownClientOf: [] },
+      ]);
+      own.createMany.mockResolvedValue({ count: 1 });
+      own.deleteMany.mockResolvedValue({ count: 0 });
+    });
+
+    it('marks a client as brought by the batch cooker, and journals it', async () => {
+      await service.setOwnClient('chef-1', 'client-1', true, 'clerk-admin');
+
+      expect(own.createMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skipDuplicates: true }),
+      );
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'chef.own_client_added',
+          subjectId: 'chef-1',
+          metadata: { clientId: 'client-1' },
+        }),
+      );
+    });
+
+    it('journals nothing when nothing changed', async () => {
+      const list = await service.setOwnClient('chef-1', 'client-1', false, 'clerk-admin');
+
+      expect(audit.record).not.toHaveBeenCalled();
+      expect(list).toEqual([
+        {
+          clientId: 'client-1',
+          fullName: 'Paul',
+          email: 'p@exemple.fr',
+          ownClient: false,
+          since: null,
+        },
+      ]);
+    });
+
+    it('refuses an unknown client, and the batch cooker themselves', async () => {
+      user.findFirst.mockResolvedValueOnce(null);
+      await expect(
+        service.setOwnClient('chef-1', 'nope', true, 'clerk-admin'),
+      ).rejects.toMatchObject({ response: { code: 'CLIENT_NOT_FOUND' } });
+
+      user.findFirst.mockResolvedValueOnce({ id: 'user-1' });
+      await expect(
+        service.setOwnClient('chef-1', 'user-1', true, 'clerk-admin'),
+      ).rejects.toMatchObject({ response: { code: 'CLIENT_NOT_FOUND' } });
+      expect(own.createMany).not.toHaveBeenCalled();
     });
   });
 });

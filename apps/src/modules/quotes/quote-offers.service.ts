@@ -286,6 +286,7 @@ export class QuoteOffersService {
             status: 'confirmed',
             concludedAt: now,
             ...consents,
+            commissionBps: offer.commissionBps,
             priceCents: offer.clientPriceCents,
             amountTtc: offer.clientPriceCents,
             amountAfterTax: offer.afterTaxCreditCents,
@@ -450,7 +451,10 @@ export class QuoteOffersService {
       });
     }
 
-    const commissionBps = await this.settings.commissionBps();
+    const { commissionBps } = await this.settings.chefCommission(
+      chef.chefProfileId,
+      quote.clientId,
+    );
     const price = priceOffer(dto.netCents, commissionBps, saleVatRateBps(this.config));
     const validUntil = new Date(
       Date.now() + (dto.validityDays ?? DEFAULT_VALIDITY_DAYS) * DAY_MS,

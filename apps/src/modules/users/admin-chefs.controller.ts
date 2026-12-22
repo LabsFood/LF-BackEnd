@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
   Patch,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -49,7 +51,9 @@ const CHEF = {
   isActive: true,
   autoSuspendedAt: null,
   tier: 'tier_2',
-  tierLabel: 'Confirmé',
+  tierLabel: 'Atelier',
+  pausedAt: null,
+  subscription: { plan: 'committed', billed: false },
   reactivatedPendingReview: false,
   regions: [{ code: '93', label: "Provence-Alpes-Côte d'Azur" }],
   application: {
@@ -65,6 +69,16 @@ const CHEF = {
   },
   createdAt: '2026-09-21T08:30:00.000Z',
 };
+
+const OWN_CLIENTS = [
+  {
+    clientId: 'e4eebc99-9c0b-4ef8-bb6d-6bb9bd380a55',
+    fullName: 'Paul Martin',
+    email: 'paul.martin@exemple.fr',
+    ownClient: true,
+    since: '2026-12-22T09:00:00.000Z',
+  },
+];
 
 const CHEF_DETAIL = {
   ...CHEF,
@@ -224,7 +238,9 @@ export class AdminChefsController {
     description:
       'One of four codes (`tier_1` to `tier_4`), named in ' +
       '`GET /admin/settings/chef-tiers`. Every batch cooker starts at `tier_1`. ' +
-      'No billing and no publication rule depend on it yet. Audited.\n\n' +
+      'It sets the commission on what is booked from now on, once the grid is active ' +
+      '(`/admin/settings/chef-tier-grid`). `plan` records the subscription without ' +
+      'charging it: only the batch cooker subscribes with their card. Audited.\n\n' +
       `Answers the batch cooker as \`GET /admin/chefs/{id}\` does.\n\n${ID_HELP}`,
   })
   @ApiOkResponse({
@@ -232,12 +248,78 @@ export class AdminChefsController {
     example: CHEF_DETAIL,
   })
   @ApiNotFoundResponse({ description: '`CHEF_NOT_FOUND`: no batch cooker with this id.' })
+  @ApiConflictResponse({
+    description:
+      '`SUBSCRIPTION_BILLED`: they pay a subscription and change it themselves. ' +
+      '`CHEF_PAUSED`: they paused their activity.',
+  })
   @ApiAdminAuthResponses()
   setTier(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: UpdateChefTierDto,
     @CurrentClerkUser() user: ClerkUser,
   ) {
-    return this.chefs.setTier(id, body.tier, user.userId);
+    return this.chefs.setTier(id, body, user.userId);
+  }
+
+  @Get(':id/own-clients')
+  @ApiParam({ name: 'id', description: 'The batch cooker page id.', example: CHEF_ID })
+  @ApiOperation({
+    summary: 'List the clients of a batch cooker, and who brought them',
+    description:
+      'Every client with a booking or a custom request with this batch cooker, and ' +
+      'every client marked as theirs. `ownClient: true`: the batch cooker brought ' +
+      'them, and pays `ownClientCommissionBps` once the grid is active ' +
+      '(`/admin/settings/chef-tier-grid`). `false`: they came through the showcase.',
+  })
+  @ApiOkResponse({ description: 'The clients, by name.', example: OWN_CLIENTS })
+  @ApiNotFoundResponse({ description: '`CHEF_NOT_FOUND`: no batch cooker with this id.' })
+  @ApiAdminAuthResponses()
+  ownClients(@Param('id', ParseUUIDPipe) id: string) {
+    return this.chefs.ownClients(id);
+  }
+
+  @Put(':id/own-clients/:clientId')
+  @ApiParam({ name: 'id', description: 'The batch cooker page id.', example: CHEF_ID })
+  @ApiParam({ name: 'clientId', description: 'The client account id.' })
+  @ApiOperation({
+    summary: 'Mark a client as brought by the batch cooker',
+    description:
+      'Applies to what is booked or priced from now on. Marking twice changes ' +
+      'nothing. Audited. Answers the list, as `GET /admin/chefs/{id}/own-clients`.',
+  })
+  @ApiOkResponse({ description: 'The clients, by name.', example: OWN_CLIENTS })
+  @ApiNotFoundResponse({
+    description: '`CHEF_NOT_FOUND`, or `CLIENT_NOT_FOUND`: no live client with this id.',
+  })
+  @ApiAdminAuthResponses()
+  addOwnClient(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('clientId', ParseUUIDPipe) clientId: string,
+    @CurrentClerkUser() user: ClerkUser,
+  ) {
+    return this.chefs.setOwnClient(id, clientId, true, user.userId);
+  }
+
+  @Delete(':id/own-clients/:clientId')
+  @ApiParam({ name: 'id', description: 'The batch cooker page id.', example: CHEF_ID })
+  @ApiParam({ name: 'clientId', description: 'The client account id.' })
+  @ApiOperation({
+    summary: 'Put a client back among those of the showcase',
+    description:
+      'Applies to what is booked or priced from now on. Audited. Answers the list, ' +
+      'as `GET /admin/chefs/{id}/own-clients`.',
+  })
+  @ApiOkResponse({ description: 'The clients, by name.', example: OWN_CLIENTS })
+  @ApiNotFoundResponse({
+    description: '`CHEF_NOT_FOUND`, or `CLIENT_NOT_FOUND`: no live client with this id.',
+  })
+  @ApiAdminAuthResponses()
+  removeOwnClient(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('clientId', ParseUUIDPipe) clientId: string,
+    @CurrentClerkUser() user: ClerkUser,
+  ) {
+    return this.chefs.setOwnClient(id, clientId, false, user.userId);
   }
 }

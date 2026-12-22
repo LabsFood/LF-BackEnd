@@ -207,7 +207,7 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
       prisma as unknown as PrismaService,
       quotes as unknown as QuotesService,
       {
-        commissionBps: jest.fn().mockResolvedValue(1500),
+        chefCommission: jest.fn().mockResolvedValue({ commissionBps: 1500 }),
       } as unknown as PlatformSettingsService,
       {} as MessagingService,
       { offerForClient: jest.fn() } as unknown as QuotesMailer,

@@ -345,14 +345,16 @@ export class ChefProfileDto {
 
   @ApiProperty({
     enum: ['tier_1', 'tier_2', 'tier_3', 'tier_4'],
-    description: 'The tier an admin set (`tier_1` until then). No billing depends on it.',
+    description:
+      'The tier: `tier_1` until they subscribe or an admin sets one. The subscription is ' +
+      'at `GET /me/chef/subscription`.',
     example: 'tier_1',
   })
   tier!: string;
 
   @ApiPropertyOptional({
     description: 'The name of the tier, as an admin set it. On `GET /me/profile`.',
-    example: 'Palier 1',
+    example: 'Pilote',
   })
   tierLabel?: string;
 }

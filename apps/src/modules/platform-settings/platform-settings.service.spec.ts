@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { DEFAULT_CHEF_TIER_GRID } from './chef-tier-grid';
 import { PlatformSettingsService } from './platform-settings.service';
 
 const UPDATED_AT = new Date('2026-10-31T09:00:00.000Z');
@@ -12,6 +13,9 @@ function harness(saved: unknown = null) {
         saved === null ? null : { value: saved, updatedAt: UPDATED_AT },
       ),
       upsert: jest.fn(async () => ({ updatedAt: UPDATED_AT })),
+    },
+    chefProfile: {
+      groupBy: jest.fn(async () => [{ tier: 'tier_1', _count: { _all: 5 } }]),
     },
   };
   const audit = { record: jest.fn(async () => undefined) };
@@ -147,38 +151,96 @@ describe('PlatformSettingsService', () => {
   });
 
   describe('chef tiers (Recettes R34)', () => {
-    it('names the four tiers neutrally until an admin renames them', async () => {
+    it('names the tiers of the grid until an admin renames them', async () => {
       const { service } = harness();
 
       expect(await service.chefTiers()).toMatchObject({
         labels: {
-          tier_1: 'Palier 1',
-          tier_2: 'Palier 2',
-          tier_3: 'Palier 3',
+          tier_1: 'Pilote',
+          tier_2: 'Atelier',
+          tier_3: 'Master',
           tier_4: 'Palier 4',
         },
         updatedAt: null,
       });
     });
 
-    // BLK-26 (2026-11-10): tier 1 has every privilege at the platform commission;
-    // tiers 2 to 4 are not decided and restrict nothing yet.
+    // Tiers 1 to 3 are decided (22/12); every tier has every privilege, at the
+    // platform commission while the grid is off.
     it('says what each tier may do and the commission it pays', async () => {
       const { rules } = await harness().service.chefTiers();
 
       expect(rules.tier_1).toEqual({
         decided: true,
         commissionBps: 1500,
+        ownClientCommissionBps: 1500,
         capabilities: expect.arrayContaining([
           expect.objectContaining({ code: 'publish_dishes' }),
           expect.objectContaining({ code: 'receive_bookings' }),
         ]),
       });
       for (const tier of ['tier_2', 'tier_3', 'tier_4'] as const) {
-        expect(rules[tier].decided).toBe(false);
+        expect(rules[tier].decided).toBe(tier !== 'tier_4');
         expect(rules[tier].capabilities).toEqual(rules.tier_1.capabilities);
         expect(rules[tier].commissionBps).toBe(1500);
       }
+    });
+
+    it('says the commissions of the grid once it is active, tier 4 aside', async () => {
+      const active = { ...DEFAULT_CHEF_TIER_GRID, active: true };
+      const { rules } = await harness(active).service.chefTiers();
+
+      expect(rules.tier_1.commissionBps).toBe(4000);
+      expect(rules.tier_2).toMatchObject({
+        commissionBps: 2000,
+        ownClientCommissionBps: 800,
+      });
+      expect(rules.tier_4.commissionBps).toBe(1500);
+    });
+
+    it('answers the grid switched off, with its names, until an admin changes it', async () => {
+      expect(await harness().service.chefTierGrid()).toMatchObject({
+        active: false,
+        welcome: { days: 15, commissionBps: 1500 },
+        labels: { tier_1: 'Pilote' },
+        platformCommissionBps: 1500,
+        chefCounts: { tier_1: 5, tier_2: 0, tier_3: 0, tier_4: 0 },
+        updatedAt: null,
+      });
+    });
+
+    it('saves the whole grid and journals before and after', async () => {
+      const { service, prisma, audit } = harness();
+      const grid = { ...DEFAULT_CHEF_TIER_GRID, active: true };
+
+      await service.setChefTierGrid(grid, 'admin-1', 'req-1');
+
+      expect(prisma.platformSetting.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { key: 'chef_tier_grid' },
+          update: { value: grid, updatedByUserId: 'admin-1' },
+        }),
+      );
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'settings.chef_tier_grid_changed',
+          metadata: { from: DEFAULT_CHEF_TIER_GRID, to: grid },
+        }),
+      );
+    });
+
+    it('refuses a month without commitment cheaper than the committed one', async () => {
+      const { service, prisma } = harness();
+      const { tiers } = DEFAULT_CHEF_TIER_GRID;
+      const grid = {
+        ...DEFAULT_CHEF_TIER_GRID,
+        tiers: { ...tiers, tier_2: { ...tiers.tier_2, monthlyTtcCents: 2_998 } },
+      };
+
+      await expect(service.setChefTierGrid(grid, 'admin-1')).rejects.toMatchObject({
+        response: { code: 'VALIDATION_FAILED', field: 'tiers.tier_2.monthlyTtcCents' },
+      });
+      expect(prisma.platformSetting.upsert).not.toHaveBeenCalled();
     });
 
     it('reads the saved labels, and falls back on the default for a missing or blank one', async () => {
@@ -188,8 +250,8 @@ describe('PlatformSettingsService', () => {
 
       expect(labels).toEqual({
         tier_1: 'Découverte',
-        tier_2: 'Palier 2',
-        tier_3: 'Palier 3',
+        tier_2: 'Atelier',
+        tier_3: 'Master',
         tier_4: 'Palier 4',
       });
     });
@@ -216,9 +278,9 @@ describe('PlatformSettingsService', () => {
           action: 'settings.chef_tiers_changed',
           metadata: {
             from: {
-              tier_1: 'Palier 1',
-              tier_2: 'Palier 2',
-              tier_3: 'Palier 3',
+              tier_1: 'Pilote',
+              tier_2: 'Atelier',
+              tier_3: 'Master',
               tier_4: 'Palier 4',
             },
             to: labels,

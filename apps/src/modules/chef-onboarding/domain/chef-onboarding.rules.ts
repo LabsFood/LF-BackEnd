@@ -274,8 +274,15 @@ export function isDisabledByAdmin(profile: {
   isVerified: boolean;
   isActive: boolean;
   autoSuspendedAt: Date | null;
+  /** Off by their own choice, not by an admin's. */
+  pausedAt?: Date | null;
 }): boolean {
-  return profile.isVerified && !profile.isActive && profile.autoSuspendedAt === null;
+  return (
+    profile.isVerified &&
+    !profile.isActive &&
+    !profile.pausedAt &&
+    profile.autoSuspendedAt === null
+  );
 }
 
 /** Awaiting a decision: an admin can still decide, the candidate can still correct. */
