@@ -128,7 +128,7 @@ La north star est la récurrence : la part des foyers qui font au moins 3 sessio
 
 ## PostHog
 
-PostHog mesure l'usage du site et de la console, hébergé dans l'UE (projet 337877). Les appels passent par le relais same-origin `/ingest` (réécriture vers `eu.i.posthog.com` dans `next.config`), ce qui passe les bloqueurs et reste dans l'UE.
+PostHog mesure l'usage du site et de la console, hébergé dans l'UE (projet 337877). Les appels passent par le relais same-origin `/ingest` (renvoyé vers `eu.i.posthog.com` par `proxy.ts` sur la console et `middleware.ts` sur le site, qui en retirent les cookies), ce qui passe les bloqueurs et reste dans l'UE.
 
 ### Site (batchcooking-web)
 
