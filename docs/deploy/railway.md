@@ -275,7 +275,8 @@ lets one replica run them at a time: `chef-dossier-daily`, `urssaf-links-refresh
 
 **Going from 1 to 2 replicas** (API service → **Settings** → **Scale**), once this code is
 in production: check that `REDIS_URL` is set on the service and that the logs say
-`Redis (commands) connected`, set 2 replicas, then watch `/ready`, the Sentry cron
+`Redis (commands) connected`, set 2 replicas **in `europe-west4`
+only** (Netherlands; personal data stays in the EU, no US or Asian region), then watch `/ready`, the Sentry cron
 monitors and `job.lease_busy` in the logs for a day. To go back, set 1.
 
 ## 5. Deploy flow
