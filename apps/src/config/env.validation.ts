@@ -22,6 +22,11 @@ export const envValidationSchema = Joi.object({
   PORT: Joi.number().port().optional(),
 
   SUPABASE_DB_URL: Joi.string().uri({ scheme: ['postgres', 'postgresql'] }),
+  /**
+   * Per replica. Supabase caps the clients of its pooler (200 on the smallest size):
+   * keep replicas × this under it, with room for a deploy, which doubles them.
+   */
+  DB_POOL_MAX: Joi.number().integer().min(1).max(100).default(30),
   /** Direct Postgres (5432) for `npm run migration:*`. Falls back to SUPABASE_DB_URL locally. */
   SUPABASE_DB_MIGRATION_URL: Joi.string()
     .uri({ scheme: ['postgres', 'postgresql'] })
@@ -250,6 +255,7 @@ export const envValidationSchema = Joi.object({
   // Budget IA: one key per poste (`<PROVIDER>_API_KEY_<POSTE>`), the bare key as fallback.
   MISTRAL_API_KEY: Joi.string().allow('').optional(),
   MISTRAL_API_KEY_RECETTES: Joi.string().allow('').optional(),
+  MISTRAL_API_KEY_PLANIFICATEUR: Joi.string().allow('').optional(),
   ANTHROPIC_API_KEY: Joi.string().allow('').optional(),
   ANTHROPIC_API_KEY_RECETTES: Joi.string().allow('').optional(),
   BREVO_WEBHOOK_TOKEN: Joi.string().min(24).optional(),
@@ -271,6 +277,7 @@ export const envValidationSchema = Joi.object({
   BREVO_TPL_BOOKING_WITHDRAWAL_ADMIN: Joi.number().optional(),
   BREVO_TPL_BOOKING_REQUEST_CHEF: Joi.number().optional(),
   BREVO_TPL_BOOKING_REQUEST_DECLINED: Joi.number().optional(),
+  BREVO_TPL_BOOKING_CARD_NOT_SAVED: Joi.number().optional(),
   BREVO_TPL_BOOKING_CHARGE_FAILED: Joi.number().optional(),
   BREVO_TPL_BOOKING_CESU_REMINDER: Joi.number().optional(),
   BREVO_TPL_REVIEW_INVITE: Joi.number().optional(),

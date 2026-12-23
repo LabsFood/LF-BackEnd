@@ -64,7 +64,8 @@ Optional override: set `API_PORT` explicitly if you use a fixed internal port.
 | `SUPABASE_KYC_BUCKET` | Chef onboarding KYC documents — **private bucket, no public read policy** |
 | `SUPABASE_MESSAGING_BUCKET` | Message attachments — **private bucket**. Without it the attachment routes answer 503 |
 | `SUPABASE_INVOICES_BUCKET` | Clients' invoices (facture A, PDF) — **private bucket**, create it before the first card payment settles. Without it the invoice is numbered but its PDF waits (see below) |
-| `REDIS_URL` | Messaging rate limit, realtime fan-out and the cache of the public reads ([`docs/caching.md`](../caching.md)). Optional with one instance (Postgres answers), required once the API runs on more than one |
+| `DB_POOL_MAX` | Connections to Postgres kept by each replica (default 30). Replicas × this, doubled during a deploy, must stay under the client limit of Supabase's pooler. See [`docs/ops/test-de-charge.md`](../ops/test-de-charge.md) |
+| `REDIS_URL` | Rate limits, messaging rate limit, realtime fan-out and the cache of the public reads ([`docs/caching.md`](../caching.md)). Optional with one instance (Postgres answers), required once the API runs on more than one |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE_URL` | Dish, menu and profile photos on Cloudflare R2 (public bucket). All five, or the photo routes answer 503 `PHOTOS_UNAVAILABLE` |
 | `BREVO_TPL_*` (optional overrides) | One per email: chef onboarding, dishes, messaging, contact forms, custom requests, bookings (see [`brevo/README.md`](../../brevo/README.md)). Since 2026-11-19 the container creates the missing templates at start and the API finds each id by its template name, so these are only needed to override; an id neither set nor found skips that email with a warning. **`BREVO_API_KEY` and `BREVO_TPL_APPLICATION_RECEIVED` are required wherever candidatures are accepted** — that email carries the only sign-in link to the new account — and `BREVO_TPL_SIGN_IN_LINK` for the admin resend |
 | `CONTACT_NOTIFICATION_EMAIL`, `ADMIN_SITE_URL` | Team address told about contact messages and custom requests with no batch cooker (Reply-To of the answers), and the admin console link in those emails. Without `BREVO_TPL_CONTACT_REPLY` an admin cannot answer a contact message |
@@ -254,7 +255,7 @@ Five jobs run in-process via `@nestjs/schedule`. There is no queue.
 | `MessagingNotifierCron` | every 5 minutes | Emails a participant whose messages stayed unread 10 minutes |
 | `quote-offers-expiry` | every 10 minutes | Expires offers past `validUntil` |
 | `bookings-unpaid-hold` | hourly | Reminds both sides of an unpaid `pending` booking at 48 h, cancels it at 72 h (older model, no `paymentMethod`) |
-| `bookings-requests` | every 10 min | CGV V1 requests: drops one whose card is not saved after 1 h, reminds the batch cooker at 24 h, expires it at `acceptBy` |
+| `bookings-requests` | every 10 min | CGV V1 requests: emails the client once when their bank refused the card, drops a request whose card is not saved after 1 h and tells the client, reminds the batch cooker at 24 h, expires it at `acceptBy` |
 | `bookings-charge-after` | every 30 min | CGV V1: charges the saved card, sends the advance to URSSAF or reminds a CESU client once the price falls due |
 | `urssaf-links-refresh` | every 30 min | `sandbox`/`live` only: registers with URSSAF (method 010) the clients whose links wait, then opens or refuses those links from method 020. Retries what URSSAF could not answer |
 | `urssaf-payments-refresh` | every 30 min | `sandbox`/`live` only: sends again the payment requests URSSAF could not be reached for (after looking them up by invoice number, method 070), then settles the paid ones and fails the refused or cancelled ones. An unpaid request (60, 120, 260) is logged `urssaf.payment_unpaid` and settled only once URSSAF has transferred the money |
@@ -265,11 +266,18 @@ for `ChefDossierCron`, `messaging-unread-emails` for `MessagingNotifierCron`). A
 missed or failed run opens an issue: after 1 run for the daily job, 2 for the
 hourly ones, 3 for the 5- and 10-minute ones, so a container restart stays quiet.
 
-**If you scale the API past one replica, every replica will run them.** The
-messaging, offer and booking jobs claim their rows, or only move rows still in
-the state they expect, so a double run is harmless. The
-chef-dossier steps are idempotent, but move that job to a queue or a Postgres
-advisory lock before relying on that at scale. See `ChefDossierCron`.
+**With several replicas, every replica fires every job.** Most jobs claim their rows
+with an `UPDATE`, or only move rows still in the state they expect, so a double run is
+harmless. Four cannot, and take a lease in `job_leases` instead (`withJobLease`), which
+lets one replica run them at a time: `chef-dossier-daily`, `urssaf-links-refresh`,
+`urssaf-payments-refresh`, `payout-statements-einvoice`. A new job does one or the other.
+`communes-refresh` must run on every replica: it fills the process's own memory.
+
+**Going from 1 to 2 replicas** (API service → **Settings** → **Scale**), once this code is
+in production: check that `REDIS_URL` is set on the service and that the logs say
+`Redis (commands) connected`, set 2 replicas **in `europe-west4`
+only** (Netherlands; personal data stays in the EU, no US or Asian region), then watch `/ready`, the Sentry cron
+monitors and `job.lease_busy` in the logs for a day. To go back, set 1.
 
 ## 5. Deploy flow
 
@@ -330,4 +338,4 @@ See **Getting started → Docker Compose** in the main [README](../../README.md)
 - [ ] Two Stripe webhook endpoints on `https://<api-domain>/webhooks/stripe`: "Your account" + `STRIPE_WEBHOOK_SECRET`, "Connected accounts" (`account.updated`) + `STRIPE_CONNECT_WEBHOOK_SECRET` — events in [`../payments/stripe-payments-contract.md`](../payments/stripe-payments-contract.md) §6
 - [ ] Commission rate saved from the admin console (until then `PAYMENTS_COMMISSION_RATE_BPS`, 15 % HT)
 
-Redis is optional with one API instance. Set `REDIS_URL` (Railway Redis plugin) before running a second instance: without it, a message posted on one instance never reaches a WebSocket held by the other. Messaging also needs the private Supabase bucket `SUPABASE_MESSAGING_BUCKET` for attachments, and `BREVO_TPL_NEW_MESSAGE` for the unread-message email.
+Redis is optional with one API instance. Set `REDIS_URL` (Railway Redis plugin) before running a second instance: without it, each instance counts the rate limits on its own and a message posted on one instance never reaches a WebSocket held by the other. Messaging also needs the private Supabase bucket `SUPABASE_MESSAGING_BUCKET` for attachments, and `BREVO_TPL_NEW_MESSAGE` for the unread-message email.

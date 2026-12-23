@@ -49,9 +49,11 @@ import { rateInForce } from '../payments/commission-policy';
 import { chefCommissionInForce } from '../platform-settings/chef-tier-grid';
 import { assertNoCommissionBlock } from '../payments/commission-standing';
 import { saleVatRateBps } from '../payments/legacy-invoicing';
+import { passMemosOn } from '../household/pass-memos';
 import { NotificationsService } from '../notifications/notifications.service';
 import { shoppingDeadline } from '../shopping-lists/domain/shopping-list.rules';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
+import { takePlanOver } from '../meal-plans/plan-booking';
 import { UsersService } from '../users/users.service';
 import { BookingAlertsService } from './booking-alerts.service';
 import { BookingCancellationsService } from './booking-cancellations.service';
@@ -504,6 +506,14 @@ export class BookingsService {
         // Recettes lot 3 (LF-0268): the menu is written, so each dish is pinned now,
         // version and allergens, in the same transaction.
         if (dto.meals?.length) await this.lists.pinRecipes(created.id, { db: tx });
+        if (caller.role === 'client') await passMemosOn(tx, clientId, created.id);
+        if (dto.mealPlanId && caller.role === 'client') {
+          await takePlanOver(
+            tx,
+            { id: created.id, clientId, chefProfileId: offer.chefProfileId },
+            dto.mealPlanId,
+          );
+        }
         return created;
       }),
     ).catch(overlapAs('SLOT_UNAVAILABLE'));
@@ -1383,20 +1393,23 @@ export class BookingsService {
     });
     if (missing.length) throw contractConsentRequired(missing, 'booking');
 
-    await this.prisma.booking
-      .update({
-        where: { id, status: 'pending', proposalAcceptedAt: null },
-        data: {
-          ...consents,
-          ...mandateProof(
-            !booking.deboursMandateAcceptedAt &&
-              consents.deboursMandateAcceptedAt !== null,
-            currentRequest(),
-          ),
-          status: 'confirmed',
-          proposalAcceptedAt: now,
-          concludedAt: now,
-        },
+    await this.prisma
+      .$transaction(async (tx) => {
+        await tx.booking.update({
+          where: { id, status: 'pending', proposalAcceptedAt: null },
+          data: {
+            ...consents,
+            ...mandateProof(
+              !booking.deboursMandateAcceptedAt &&
+                consents.deboursMandateAcceptedAt !== null,
+              currentRequest(),
+            ),
+            status: 'confirmed',
+            proposalAcceptedAt: now,
+            concludedAt: now,
+          },
+        });
+        await passMemosOn(tx, caller.userId, id);
       })
       .catch(changedMeanwhile);
     if (consents.contractVersion) await this.recordConsents(caller.userId, id, consents);

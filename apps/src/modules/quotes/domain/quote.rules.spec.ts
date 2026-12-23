@@ -3,6 +3,7 @@ import {
   expressDecisionBlock,
   offerDishLines,
   parisToday,
+  priceFromClient,
   priceOffer,
   slotWindow,
 } from './quote.rules';
@@ -58,6 +59,29 @@ describe('quote rules', () => {
         clientPriceCents: 12_345,
         commissionCents: 0,
       });
+    });
+  });
+
+  describe('priceFromClient', () => {
+    it('takes VAT, then the Lab’s Food part, out of what the client pays', () => {
+      expect(priceFromClient(16_500, 1500, 1000)).toEqual({
+        netCents: 12_750,
+        clientPriceCents: 16_500,
+        vatRateBps: 1000,
+        vatCents: 1_500,
+        commissionCents: 2_250,
+        afterTaxCreditCents: 8_250,
+      });
+    });
+
+    it('keeps the price typed, to the cent, and agrees with the other way', () => {
+      for (let ttc = 1_000; ttc < 40_000; ttc += 13) {
+        const price = priceFromClient(ttc, 1500, SERVICE_VAT_RATE_BPS);
+        expect(price.clientPriceCents).toBe(ttc);
+        expect(price.netCents + price.commissionCents + price.vatCents).toBe(ttc);
+        const back = priceOffer(price.netCents, 1500, SERVICE_VAT_RATE_BPS);
+        expect(Math.abs(back.clientPriceCents - ttc)).toBeLessThanOrEqual(1);
+      }
     });
   });
 

@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { BrevoService } from '../../integrations/brevo.service';
 import { vatBreakdown } from '../payments/vat-breakdown';
 import { shortName } from '../messaging/domain/messaging.rules';
+import type { CardFailureReason } from './domain/booking-request.rules';
 
 const euros = (cents: number) =>
   (cents / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
@@ -318,6 +319,36 @@ export class BookingsMailer {
         reason: input.reason ?? '',
         expired: input.expired,
         searchUrl: `${this.site}/chefs`,
+      },
+    });
+  }
+
+  /**
+   * To the client: the card was not saved, so the batch cooker has not received the
+   * request. With a `deadline` they can still save one; without, the request is closed.
+   */
+  async cardNotSaved(input: {
+    bookingId: string;
+    reference: string | null;
+    startsAt: Date;
+    client: { email: string; fullName: string | null };
+    chefName: string;
+    reason: CardFailureReason | null;
+    deadline: Date | null;
+  }) {
+    await this.brevo.sendTemplate({
+      templateId: this.brevo.templates.bookingCardNotSaved,
+      to: { email: input.client.email, name: input.client.fullName ?? undefined },
+      label: 'booking-card-not-saved',
+      params: {
+        firstName: firstName(input.client.fullName),
+        reference: input.reference ?? '',
+        when: WHEN.format(input.startsAt),
+        chefName: input.chefName,
+        authentication: input.reason === 'authentication',
+        refused: input.reason !== null,
+        deadline: input.deadline ? WHEN.format(input.deadline) : '',
+        bookingUrl: this.spaceUrl('client', input.bookingId),
       },
     });
   }

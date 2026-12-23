@@ -43,6 +43,9 @@ describe('UsersService', () => {
     review: { deleteMany: jest.Mock };
     urssafClientDossier: { deleteMany: jest.Mock };
     notification: { deleteMany: jest.Mock };
+    mealPlan: { deleteMany: jest.Mock };
+    clientMemo: { deleteMany: jest.Mock };
+    clientTasteNote: { deleteMany: jest.Mock };
     chefProfile: {
       findUnique: jest.Mock;
       upsert: jest.Mock;
@@ -88,6 +91,9 @@ describe('UsersService', () => {
       review: { deleteMany: jest.fn() },
       urssafClientDossier: { deleteMany: jest.fn() },
       notification: { deleteMany: jest.fn() },
+      mealPlan: { deleteMany: jest.fn() },
+      clientMemo: { deleteMany: jest.fn() },
+      clientTasteNote: { deleteMany: jest.fn() },
       chefProfile: {
         findUnique: jest.fn(),
         upsert: jest.fn(),
@@ -1814,6 +1820,9 @@ describe('UsersService', () => {
       });
       prisma.user.update.mockReturnValue('user-write');
       prisma.clientProfile.updateMany.mockReturnValue('client-write');
+      prisma.mealPlan.deleteMany.mockReturnValue('menus-write');
+      prisma.clientTasteNote.deleteMany.mockReturnValue('tastes-write');
+      prisma.clientMemo.deleteMany.mockReturnValue('memos-write');
       prisma.chefProfile.updateMany.mockReturnValue('chef-write');
 
       await expect(service.archiveByClerkId('user_gone')).resolves.toBe(true);
@@ -1831,7 +1840,12 @@ describe('UsersService', () => {
       // Health data and home access notes go at once; the profile row stays.
       expect(prisma.clientProfile.updateMany).toHaveBeenCalledWith({
         where: { userId: 'uuid-1' },
-        data: expect.objectContaining({ allergies: [], kitchenNotes: null }),
+        data: expect.objectContaining({
+          allergies: [],
+          kitchenNotes: null,
+          kitchenEquipment: [],
+          tasteConsentAt: null,
+        }),
       });
       expect(prisma.chefProfile.updateMany).toHaveBeenCalledWith({
         where: { userId: 'uuid-1' },
@@ -1840,6 +1854,9 @@ describe('UsersService', () => {
       expect(prisma.$transaction).toHaveBeenCalledWith([
         'user-write',
         'client-write',
+        'menus-write',
+        'tastes-write',
+        'memos-write',
         'chef-write',
       ]);
       expect(prisma.user.deleteMany).not.toHaveBeenCalled();

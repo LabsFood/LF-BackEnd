@@ -12,9 +12,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   private readonly pool: Pool;
 
   constructor(config: ConfigService) {
-    const pool = new Pool(
-      postgresPoolConfig(config.getOrThrow<string>('supabase.dbUrl')),
-    );
+    const pool = new Pool({
+      ...postgresPoolConfig(config.getOrThrow<string>('supabase.dbUrl')),
+      // node-postgres stops at 10. Supabase answers in about 25 ms, so 10 connections were
+      // the first thing to run out in the load test (docs/ops/test-de-charge.md).
+      max: config.get<number>('supabase.poolMax', 30),
+    });
     const adapter = new PrismaPg(pool);
     const log = config.get<boolean>('debug')
       ? (['warn', 'error'] as const)

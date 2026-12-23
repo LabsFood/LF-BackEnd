@@ -12,6 +12,7 @@ import { SentryCron } from '@sentry/nestjs';
 import { AuditService } from '../../common/audit/audit.service';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { passMemosOn } from '../household/pass-memos';
 import { MessagingService } from '../messaging/services/messaging.service';
 import { findCommissionBlock } from '../payments/commission-standing';
 import { saleVatRateBps } from '../payments/legacy-invoicing';
@@ -21,9 +22,11 @@ import {
   ACTIVE_OFFER,
   MAX_DAYS_AHEAD,
   MAX_OFFER_DISHES,
+  MIN_NET_CENTS,
   TimeSlot,
   offerDishLines,
   parisToday,
+  priceFromClient,
   priceOffer,
   slotWindow,
 } from './domain/quote.rules';
@@ -55,8 +58,8 @@ const isUniqueViolation = (error: unknown) =>
 /**
  * Offers on a custom request, and what an accepted one becomes.
  *
- * The batch cooker types a net; the client price is computed once with the
- * commission of that day and stored. The client answers the one active offer.
+ * The batch cooker types what the client pays, or a net; the other one is computed
+ * once with the commission of that day, and both are stored. The client answers the one active offer.
  * Accepting it is the agreement on the price: that, and nothing earlier, creates
  * the prestation, opens the conversation and tells both sides.
  */
@@ -108,6 +111,7 @@ export class QuoteOffersService {
         chef,
         {
           netCents: dto.netCents,
+          clientPriceCents: dto.clientPriceCents,
           validityDays: dto.validityDays,
           conditions: dto.conditions,
           dishIds: dto.dishIds,
@@ -316,6 +320,7 @@ export class QuoteOffersService {
           where: { id: quote.id },
           data: { status: 'accepted', bookingId: booking.id },
         });
+        await passMemosOn(tx, quote.clientId, booking.id);
         return booking.id;
       });
     } catch (error) {
@@ -455,7 +460,7 @@ export class QuoteOffersService {
       chef.chefProfileId,
       quote.clientId,
     );
-    const price = priceOffer(dto.netCents, commissionBps, saleVatRateBps(this.config));
+    const { netCents, ...price } = this.priceOf(dto, commissionBps);
     const validUntil = new Date(
       Date.now() + (dto.validityDays ?? DEFAULT_VALIDITY_DAYS) * DAY_MS,
     );
@@ -492,7 +497,7 @@ export class QuoteOffersService {
           data: {
             quoteId: quote.id,
             chefProfileId: chef.chefProfileId,
-            netCents: dto.netCents,
+            netCents,
             commissionBps,
             clientPriceCents: price.clientPriceCents,
             afterTaxCreditCents: price.afterTaxCreditCents,
@@ -531,7 +536,7 @@ export class QuoteOffersService {
       subjectType: 'quote',
       subjectId: quote.id,
       metadata: {
-        netCents: dto.netCents,
+        netCents,
         commissionBps,
         ...price,
         dishes: dishCount,
@@ -540,6 +545,30 @@ export class QuoteOffersService {
       requestId: actor.requestId,
     });
     void this.notifyOffer(quote, chef.chefProfileId, price, validUntil);
+  }
+
+  /** From the price the client pays (MajorD, 22/12), or from the net. */
+  private priceOf(dto: CreateQuoteOfferDto, commissionBps: number) {
+    const vatRateBps = saleVatRateBps(this.config);
+    if (dto.clientPriceCents == null) {
+      const netCents = dto.netCents!;
+      return { netCents, ...priceOffer(netCents, commissionBps, vatRateBps) };
+    }
+    if (dto.netCents != null) {
+      throw new UnprocessableEntityException({
+        code: 'PRICE_GIVEN_TWICE',
+        message: 'Give clientPriceCents or netCents, not both.',
+      });
+    }
+    const price = priceFromClient(dto.clientPriceCents, commissionBps, vatRateBps);
+    if (price.netCents < MIN_NET_CENTS) {
+      throw new UnprocessableEntityException({
+        code: 'NET_TOO_LOW',
+        message: `The batch cooker must receive at least ${MIN_NET_CENTS / 100} €.`,
+        netCents: price.netCents,
+      });
+    }
+    return price;
   }
 
   /**

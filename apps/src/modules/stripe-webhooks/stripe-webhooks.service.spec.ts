@@ -29,6 +29,7 @@ describe('StripeWebhooksService', () => {
     handleChargeRefunded: jest.Mock;
   };
   let stripeConnect: { handleAccountUpdated: jest.Mock };
+  let bookingCardFailed: jest.Mock;
   let sepaMandates: { handleSetupIntentSucceeded: jest.Mock };
   let commissionDebits: {
     findDebitByPaymentIntentId: jest.Mock;
@@ -58,6 +59,7 @@ describe('StripeWebhooksService', () => {
       handleChargeRefunded: jest.fn(),
     };
     stripeConnect = { handleAccountUpdated: jest.fn() };
+    bookingCardFailed = jest.fn().mockResolvedValue(false);
     sepaMandates = { handleSetupIntentSucceeded: jest.fn() };
     commissionDebits = {
       // Default: the intent is not a commission debit, so events route to the client flow.
@@ -98,7 +100,10 @@ describe('StripeWebhooksService', () => {
       commissionDebits as unknown as CommissionDebitsService,
       prisma as unknown as PrismaService,
       groceries as never,
-      { handleSetupIntentSucceeded: jest.fn().mockResolvedValue(false) } as never,
+      {
+        handleSetupIntentSucceeded: jest.fn().mockResolvedValue(false),
+        handleSetupIntentFailed: bookingCardFailed,
+      } as never,
       subscriptions as never,
     );
   });
@@ -340,6 +345,18 @@ describe('StripeWebhooksService', () => {
         code: 'invalid_bank_account_iban',
       });
       expect(sepaMandates.handleSetupIntentSucceeded).not.toHaveBeenCalled();
+    });
+
+    it('hands a refused booking card to the booking, not to the mandates', async () => {
+      const warn = jest.spyOn(service['logger'], 'warn');
+      bookingCardFailed.mockResolvedValue(true);
+
+      await service.handleVerifiedEvent(
+        event('setup_intent.setup_failed', { id: 'seti_1', metadata: {} }),
+      );
+
+      expect(bookingCardFailed).toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
     });
 
     it.each(['refund.failed', 'refund.updated', 'charge.refund.updated'])(

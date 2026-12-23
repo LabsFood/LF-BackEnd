@@ -10,5 +10,6 @@ import { AllergiesService } from './allergies.service';
   imports: [UsersModule, NotificationsModule],
   controllers: [AllergiesController],
   providers: [AllergiesService],
+  exports: [AllergiesService],
 })
 export class AllergiesModule {}
