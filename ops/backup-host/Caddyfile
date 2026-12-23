@@ -1,0 +1,22 @@
+# HTTPS front door of the backup host. Caddy gets the certificates from Let's Encrypt
+# by itself once the names point here, DNS only (no Cloudflare proxy in front).
+# It is the single proxy the API trusts for the visitor's address.
+
+lf-api.labsfood.fr {
+	encode
+	reverse_proxy api:8000
+}
+
+www.labsfood.fr, batchcooking.labsfood.fr {
+	encode
+	reverse_proxy site:3000
+}
+
+admin.labsfood.fr {
+	encode
+	reverse_proxy console:3000
+}
+
+labsfood.fr {
+	redir https://www.labsfood.fr{uri} permanent
+}
