@@ -98,7 +98,9 @@ in GitHub Actions.
 
 ## Switch over
 
-When: Railway down for 60 minutes with no time given for its return. Count 15 to 30 minutes.
+When: Railway down for 60 minutes with no time given for its return. If the API still
+answers `/health` but not `/ready`, the database is the problem: do not switch. Tell
+customers and batch cookers first.
 
 1. Scaleway console: power the server on. If Scaleway has no capacity for this type,
    change the type and try again.
@@ -110,7 +112,8 @@ When: Railway down for 60 minutes with no time given for its return. Count 15 to
 4. Within 5 minutes, check `https://lf-api.labsfood.fr/ready`, the site, a sign-in, the
    console. If a certificate is late: `docker compose logs caddy`, then
    `docker compose restart caddy`.
-5. Release nothing during the outage. After a reboot of the server, run `switch-on.sh` again.
+5. In Stripe, resend the webhook events that failed during the outage.
+6. Release nothing during the outage. After a reboot of the server, run `switch-on.sh` again.
 
 ## Go back
 
@@ -128,4 +131,4 @@ the latest backup is under 30 hours old, restores it in memory, starts the three
 that copy, compares the names of the API settings with Railway's (names only, never the
 values), and powers the server off. It never touches a server that is already on, and
 leaves it on if production started there meanwhile. It does not check the values of the
-settings, nor those of the site and the console: the yearly timed switch does.
+settings, nor those of the site and the console: the timed switch each quarter does.
