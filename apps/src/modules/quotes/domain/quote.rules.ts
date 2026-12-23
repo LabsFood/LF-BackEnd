@@ -4,6 +4,7 @@
  */
 
 import { parisMinute, parisToday } from '../../../common/paris-time';
+import { netPrice } from '../../payments/payouts/net-price';
 import { TAX_CREDIT_BPS } from '../../platform-settings/pricing.constants';
 
 const BPS = 10_000;
@@ -40,6 +41,32 @@ export function priceOffer(netCents: number, commissionBps: number, vatRateBps =
     vatCents: clientPriceCents - clientHtCents,
     /** Lab’s Food’s part, before VAT. */
     commissionCents: clientHtCents - netCents,
+    afterTaxCreditCents: afterTaxCredit(clientPriceCents),
+  };
+}
+
+/**
+ * The other way round (MajorD, 22/12): the batch cooker names what the client pays, VAT
+ * included. The client price is kept to the cent and the net is the one the payout will
+ * give (`netPrice`), so what they are shown is what they get.
+ */
+export function priceFromClient(
+  clientPriceCents: number,
+  commissionBps: number,
+  vatRateBps = 0,
+) {
+  const paid = netPrice({
+    amountTtcCents: clientPriceCents,
+    vatRateBps,
+    commissionRateBps: commissionBps,
+    cesuFeeBps: 0,
+  });
+  return {
+    netCents: paid.netCents,
+    clientPriceCents,
+    vatRateBps,
+    vatCents: paid.amountVatCents,
+    commissionCents: paid.commissionCents,
     afterTaxCreditCents: afterTaxCredit(clientPriceCents),
   };
 }

@@ -65,6 +65,7 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
       },
       booking: { create: jest.fn().mockResolvedValue({ id: 'booking-1' }) },
       bookingMeal: { createMany: jest.fn() },
+      clientMemo: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       quote: { update: jest.fn() },
     };
     const prisma = {
@@ -231,6 +232,26 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
       response: { code: 'OFFER_DISH_INVALID', ids: ['menu-9', 'dish-2'] },
     });
     expect(tx.quoteOffer.create).not.toHaveBeenCalled();
+  });
+
+  it('stores the price the client pays as typed, and the net it gives', async () => {
+    await service.createAsChef('clerk_chef', 'quote-1', { clientPriceCents: 16_500 });
+
+    const { data } = tx.quoteOffer.create.mock.calls[0][0] as {
+      data: { clientPriceCents: number; netCents: number; vatCents: number };
+    };
+    expect(data.clientPriceCents).toBe(16_500);
+    expect(data.netCents).toBeLessThan(16_500 - data.vatCents);
+
+    await expect(
+      service.createAsChef('clerk_chef', 'quote-1', {
+        clientPriceCents: 16_500,
+        netCents: 12_750,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'PRICE_GIVEN_TWICE' } });
+    await expect(
+      service.createAsChef('clerk_chef', 'quote-1', { clientPriceCents: 1_050 }),
+    ).rejects.toMatchObject({ response: { code: 'NET_TOO_LOW' } });
   });
 
   it("accepts only published dishes, or the request's express dishes not dropped", async () => {

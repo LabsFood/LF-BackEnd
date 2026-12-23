@@ -94,10 +94,17 @@ describe('CreateQuoteOfferDto', () => {
     ['a validity of zero days', { netCents: 17000, validityDays: 0 }],
     ['a validity over a month', { netCents: 17000, validityDays: 31 }],
     ['a proposed date that is not a day', { netCents: 17000, proposedDate: 'demain' }],
-    ['a client price chosen by the cook', { netCents: 17000, clientPriceCents: 1 }],
+    ['a client price below the floor', { clientPriceCents: 999 }],
+    ['no price at all', { conditions: 'Courses incluses.' }],
     ['a commission chosen by the cook', { netCents: 17000, commissionBps: 0 }],
   ])('refuses %s', async (_label, body) => {
     expect((await check(CreateQuoteOfferDto, body)).fields).toHaveLength(1);
+  });
+
+  it('accepts the price the client pays, alone', async () => {
+    const { fields } = await check(CreateQuoteOfferDto, { clientPriceCents: 16_500 });
+
+    expect(fields).toEqual([]);
   });
 
   it('accepts a plain offer', async () => {
