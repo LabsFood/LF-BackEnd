@@ -455,11 +455,12 @@ prices it, the client accepts: that creates the prestation. Module
 the offers, `quote.views` for what each side reads, `domain/quote.rules` for the
 pure rules).
 
-- **The batch cooker prices, in net.** `POST /me/chef/quotes/:id/offers` takes
-  `netCents`; the client price is derived (`priceOffer`): the commission is taken
-  out of the client price, `client = net / (1 − rate)`. An offer stores its net,
-  its rate and both client amounts, and is never recomputed. An admin can price
-  in the batch cooker's name (`POST /admin/quotes/:id/offers`).
+- **The batch cooker prices, in what the client pays.** `POST /me/chef/quotes/:id/offers`
+  takes `clientPriceCents`, VAT included (MajorD, 22/12); the net is derived. The former
+  `netCents` still works (`client = net / (1 − rate)`), one of the two only
+  (`PRICE_GIVEN_TWICE`). An offer stores its net, its rate and both client amounts, and
+  is never recomputed. An admin can price in the batch cooker's name
+  (`POST /admin/quotes/:id/offers`).
 - **The commission is a setting**, not a constant: `platform_settings.commission_bps`
   (seeded at 1500), read through `PlatformSettingsService`, changed with
   `PATCH /admin/settings/commission` (0 to 5000, audited). The fronts read
@@ -625,6 +626,61 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
 | Batch cooker | `GET /me/chef/cesu-payments`, `POST …/:id/confirm\|reject`, `GET /me/chef/commission-invoices`, `…/stripe-connect/*`, `…/sepa-mandate*`, `GET\|PATCH /me/chef-profile/sap` |
 | Admin        | `GET /admin/urssaf/{overview,clients,requests[/:paymentId],calls}`, `POST /admin/urssaf/refresh` (console's URSSAF page), `GET /admin/urssaf-links`, `POST …/:id/decision`, `GET …/:id/dossier` (audited), `GET /admin/urssaf-payments`, `POST …/:id/transmitted` (manual mode), `POST …/:id/outcome`, `/admin/cesu-payments*`, `/admin/commission-invoices*`, `/admin/fiscal-attestations*`, `PATCH /admin/chefs/:id/sap-external-status`, `GET /admin/chefs/:id/transactions`, `POST /admin/chefs/:id/commissions/collect` |
 | Stripe       | `POST /webhooks/stripe`                                                                                                                            |
+
+### Weekly menu and Artemis assistants
+
+Modules `meal-plans/` (the client's menu, its assistant, what Artemis remembers),
+`household/` (« Mon frigo », statistics, memos) and `chef-assistant/` (the batch
+cooker's side). Every model call goes through `AiGateway` with the poste
+`planificateur`, so it shows in the console's « Budget Artemis » (`/budget-ia`), tagged
+`role:client` or `role:chef`.
+
+- **One rule for all of it: the model only reads text into JSON.** What dish, what
+  quantity, what date, what total and the French sentences come from code. An answer
+  that names a dish, a phrase or a client that does not exist is dropped (`ground…`).
+- **Mistral only** (EU), Small every day, Large for the weekly reading. Without
+  `MISTRAL_API_KEY_PLANIFICATEUR` (nor the bare key) nothing is read and the screens
+  stay usable by hand: leaving the key out is how the assistants are kept off.
+- **Nothing sent or read is stored or logged**: no message, no photo, no fridge list.
+  An error is logged with its code and the ids, never the text.
+- **Allergies are found by code** (`findAllergens`); a model may add one to what the code
+  found in the client's own message to the assistant, never take one away. It is saved
+  only once the client confirms it (`POST …/assistant/allergies`), and no dish moves
+  before that. A dish holding a declared allergen, or whose allergens are not verified,
+  is never proposed in a menu, and the dishes set aside are named.
+- **Everywhere else, what touches an allergy, health or faith is not sent to a model**
+  (`touchesHealth`, `mayBeRead`): the weekly reading, the batch cooker's prepared reply
+  (a fixed text answers), the prepared offer and the summary of reviews drop those
+  sentences first. No name, address or contact detail is added to what is sent.
+- **One draft per client** (`meal_plans`, `uq_meal_plans_one_draft`): a batch cooker, one
+  of their offers, their published dishes, never more than the offer's count
+  (`409 MEAL_PLAN_FULL`). Booking it goes through `POST /me/bookings` like any other
+  (`plan-booking.ts` attaches the draft and its « déjà chez moi » in the same
+  transaction): same price, same allergy answers, same freeze.
+- **« Mon frigo »**: the dishes of the past prestations, `booking_meals.eaten_at`. A dish
+  leaves by itself when the next prestation is booked and its date has passed, or 7 days
+  after its date; it is then « Retiré », never « Mangé ». The list shows 60 rolling days.
+  No reminder is sent (MajorD, 22/12).
+- **« Ce qu'Artemis retient »** (`client_taste_notes`): at most 40 notes of a few words,
+  12 months, never the text they come from. Memos are read by code. Reviews and messages
+  are read once a week, only with the client's consent (`taste_consent_at`, version
+  kept); withdrawing it erases what came from them. `PreparedMenuCron` (Sunday, 8 AM
+  Paris) prepares a menu for clients active in the last 60 days and tells them in-app;
+  it books nothing and never replaces a menu the client touched in the last 14 days.
+- **The batch cooker's side only drafts.** A reply and an offer are proposed, never sent.
+  An offer's price comes from the client's budget or the batch cooker's own past prices,
+  never from another batch cooker's. `GET /chef-missions/:id/client-tastes` answers only
+  for a client who consented, on a prestation of theirs; there is no list of clients.
+  The monthly « ce que disent vos clients » needs at least 2 clients and 3 comments,
+  and names nobody.
+- **Integration tests on a real database**:
+  `MEAL_PLANS_IT_DB=… SUPABASE_DB_URL=$MEAL_PLANS_IT_DB npx jest meal-plans.integration household.integration chef-assistant.integration`.
+
+| Actor        | Routes                                                                                                                                                                                                                                       |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client       | `GET\|PUT\|PATCH /me/meal-plan`, `GET …/alternatives`, `PUT …/swaps`, `POST …/items`, `POST …/items/:itemId/replace`, `DELETE …/items/:itemId`, `GET …/groceries`, `PUT …/pantry`, `POST …/assistant[/photo\|/fridge\|/allergies]`          |
+| Client       | `GET /me/fridge`, `PUT /me/fridge/:bookingId/:mealId`, `GET /me/household-stats`, `GET\|POST /me/memos`, `PATCH\|DELETE /me/memos/:id`, `GET /me/taste-memory`, `PUT …/consent`, `DELETE …/notes/:id`                                       |
+| Batch cooker | `GET /me/chef/today`, `GET /chef-missions/:id/{session-plan,client-tastes}`, `POST /me/conversations/:id/draft-reply`, `POST /me/chef/quotes/:id/offer-draft`, `GET /me/chef/feedback`, `GET /me/chef/recipe-idea`, `POST …/recipe-idea/dismiss` |
 
 ### Contact forms
 
