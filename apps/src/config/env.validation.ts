@@ -22,6 +22,11 @@ export const envValidationSchema = Joi.object({
   PORT: Joi.number().port().optional(),
 
   SUPABASE_DB_URL: Joi.string().uri({ scheme: ['postgres', 'postgresql'] }),
+  /**
+   * Per replica. Supabase caps the clients of its pooler (200 on the smallest size):
+   * keep replicas × this under it, with room for a deploy, which doubles them.
+   */
+  DB_POOL_MAX: Joi.number().integer().min(1).max(100).default(30),
   /** Direct Postgres (5432) for `npm run migration:*`. Falls back to SUPABASE_DB_URL locally. */
   SUPABASE_DB_MIGRATION_URL: Joi.string()
     .uri({ scheme: ['postgres', 'postgresql'] })

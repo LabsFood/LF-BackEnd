@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 
+import { withJobLease } from '../../../common/jobs/job-lease';
 import type { PaymentPurpose, Prisma } from '../../../generated/prisma/client';
 import { SupabaseService } from '../../../integrations/supabase.service';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -22,6 +23,8 @@ import {
 
 /** Autofactures sent to the platform per hourly run. */
 const EINVOICE_BATCH = 50;
+/** Under the hour between two runs, above the longest one. */
+const EINVOICE_LEASE_MS = 50 * 60_000;
 const DOWNLOAD_URL_TTL_SECONDS = 5 * 60;
 
 /** What an autofacture cannot do without, from the batch cooker's legal identity. */
@@ -215,14 +218,23 @@ export class PayoutStatementsService {
   @Cron(CronExpression.EVERY_HOUR, { name: 'payout-statements-einvoice' })
   async transmitPending(): Promise<number> {
     if (!this.einvoicing.enabled) return 0;
-    const pending = await this.prisma.payoutStatement.findMany({
-      where: { einvoiceSentAt: null },
-      orderBy: { issuedAt: 'asc' },
-      take: EINVOICE_BATCH,
-      select: { id: true },
-    });
-    for (const { id } of pending) await this.transmit(id);
-    return pending.length;
+    // One replica at a time: an autofacture is sent before `einvoiceSentAt` is written.
+    const read = await withJobLease(
+      this.prisma,
+      'payout-statements-einvoice',
+      EINVOICE_LEASE_MS,
+      async () => {
+        const pending = await this.prisma.payoutStatement.findMany({
+          where: { einvoiceSentAt: null },
+          orderBy: { issuedAt: 'asc' },
+          take: EINVOICE_BATCH,
+          select: { id: true },
+        });
+        for (const { id } of pending) await this.transmit(id);
+        return pending.length;
+      },
+    );
+    return read ?? 0;
   }
 
   /** The batch cooker's own statements, newest first. */

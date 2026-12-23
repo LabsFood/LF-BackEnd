@@ -20,6 +20,9 @@ const SNAPSHOT = {
 
 function setup(enabled: boolean) {
   const prisma = {
+    // The job's lease (`withJobLease`) is free.
+    $queryRaw: jest.fn().mockResolvedValue([{ name: 'job' }]),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     payoutStatement: {
       findUniqueOrThrow: jest
         .fn()

@@ -7,6 +7,7 @@ import {
   ChefDocumentStatus,
 } from '../../../generated/prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
+import { withJobLease } from '../../../common/jobs/job-lease';
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
   DOCUMENT_FAMILY,
@@ -22,13 +23,15 @@ import { KycStorageService } from './kyc-storage.service';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTH_MS = 30 * DAY_MS;
 
+/** A daily job: one hour is above its longest run. */
+const LEASE_MS = 60 * 60_000;
+
 /**
  * The daily dossier job (FLOW-01 §7 and §8).
  *
- * ponytail: in-process cron, no queue. Two API replicas would both fire it, so
- * every step below is idempotent — a second run the same day sends nothing extra
- * and changes nothing twice. Move to a queue or a database advisory lock when a
- * second replica is actually added.
+ * In-process cron, no queue. Every replica fires it and a lease lets one run it at a
+ * time; every step is idempotent, so a second run the same day sends nothing extra and
+ * changes nothing twice.
  */
 @Injectable()
 export class ChefDossierCron {
@@ -52,13 +55,15 @@ export class ChefDossierCron {
   async runDaily(): Promise<void> {
     const startedAt = Date.now();
     try {
-      const warned = await this.warnExpiring();
-      const expired = await this.expireLapsed();
-      const purged = await this.purgeRetention();
-      this.logger.log(
-        `Dossier job done in ${Date.now() - startedAt}ms ` +
-          `(warned=${warned} expired=${expired} purgedApplications=${purged})`,
-      );
+      await withJobLease(this.prisma, 'chef-dossier-daily', LEASE_MS, async () => {
+        const warned = await this.warnExpiring();
+        const expired = await this.expireLapsed();
+        const purged = await this.purgeRetention();
+        this.logger.log(
+          `Dossier job done in ${Date.now() - startedAt}ms ` +
+            `(warned=${warned} expired=${expired} purgedApplications=${purged})`,
+        );
+      });
     } catch (error) {
       this.logger.error(
         'Dossier job failed',

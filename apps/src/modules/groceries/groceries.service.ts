@@ -430,7 +430,7 @@ export class GroceriesService {
     if (CLOSED_BOOKING_STATUSES.includes(booking.status)) {
       throw groceriesBookingClosed(booking.status);
     }
-    let run = await this.ensureRun(booking, meta);
+    let { run } = await this.ensureRun(booking, meta);
     if (run.status === 'cancelled' || run.receiptsSubmittedAt) {
       throw new ConflictException({
         code: 'GROCERY_CARD_LOCKED',
@@ -481,14 +481,17 @@ export class GroceriesService {
     });
   }
 
-  /** The run of a booking with groceries, created with its mandate proof. */
+  /**
+   * The run of a booking with groceries, created with its mandate proof. `created` is
+   * true for one caller only: it is the one that records the proof and tells the client.
+   */
   private async ensureRun(
     booking: BookingRow,
     meta: { ip?: string | null; userAgent?: string | null } = {},
     actor: 'client' | 'system' = 'client',
-  ): Promise<RunRow> {
+  ): Promise<{ run: RunRow; created: boolean }> {
     const existing = await this.run(booking.id);
-    if (existing) return existing;
+    if (existing) return { run: existing, created: false };
     const settings = await groceriesInForce(this.prisma);
     const rules = mandateRules(settings.budgetMaxCents);
     try {
@@ -509,6 +512,7 @@ export class GroceriesService {
     } catch (error) {
       // Two first calls at once: the unique booking id keeps one run.
       if ((error as { code?: string }).code !== 'P2002') throw error;
+      return { run: (await this.run(booking.id))!, created: false };
     }
     // CGV V1 (decision of 2026-11-19): the card saved at booking pays the groceries too,
     // so the client does not fill a second card form.
@@ -562,7 +566,7 @@ export class GroceriesService {
       subjectId: booking.id,
       metadata: { version: MANDATE_VERSION, maxCents: rules.budgetCents },
     });
-    return (await this.run(booking.id))!;
+    return { run: (await this.run(booking.id))!, created: true };
   }
 
   /**
@@ -1723,7 +1727,9 @@ export class GroceriesService {
     });
     let opened = 0;
     for (const booking of bookings) {
-      const run = await this.ensureRun(booking, {}, 'system');
+      const { run, created } = await this.ensureRun(booking, {}, 'system');
+      // Another replica, or the client, opened it since it was read.
+      if (!created) continue;
       opened += 1;
       if (!run.stripePaymentMethodId) {
         await this.tell(booking.clientId, 'groceries.card_needed', booking.id);

@@ -217,9 +217,8 @@ reapply from it.
 - **Daily job** (`ChefDossierCron`, 06:00): expiry warnings at J-60/30/7 (verified
   chefs), expiry + automatic suspension at J+0, retention purge of the documents
   of unverified profiles refused 3 months ago or idle 6 months (the account and
-  the candidature row stay). In-process and
-  idempotent — two API replicas would both fire it harmlessly. See the
-  `ponytail:` note in that file before adding a replica.
+  the candidature row stay). In-process; a lease (`withJobLease`) lets one
+  replica run it at a time.
 - **Suspension episode**: `chef_profiles.auto_suspended_at` marks an _open
   automatic-suspension episode_, not merely "offline". Depositing a replacement
   brings the storefront back immediately (§7 "réversible immédiatement") while
@@ -745,6 +744,19 @@ FROM audit_log WHERE subject_id = '<application uuid>' ORDER BY created_at;
 SELECT at, operation, http_status, error_code, error_message, attempts, urssaf_request_id
 FROM urssaf_calls WHERE '<payment uuid>' = ANY(payment_ids) ORDER BY at;
 ```
+
+### Rate limits, replicas and compatibility
+
+- **Rate limits** are counted in Redis (`RedisThrottlerStorage`; in memory without it):
+  300 a minute per route and per account, or per IP when signed out (`caller-tracker.ts`).
+  Mobile operators share one IP between many people, so never limit a signed-in route by
+  IP. `ThrottlerGuard` applies **every** named limit: a public read needs
+  `@SkipThrottle({ payments: true })`, or `payments` (20 a minute) wins.
+- **Several replicas**: a scheduled job claims its rows with an `UPDATE`, or takes a lease
+  (`withJobLease`). See _With several replicas_ in [`docs/deploy/railway.md`](docs/deploy/railway.md).
+- **An answer never loses a field, a request never gains a required one**: installed apps
+  cannot be updated from here. Rules and CI check: [`docs/compatibilite-api.md`](docs/compatibilite-api.md).
+- **Load test**, local only: `npm run load:test`, [`docs/ops/test-de-charge.md`](docs/ops/test-de-charge.md).
 
 ### Legacy tables renamed aside
 

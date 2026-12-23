@@ -24,6 +24,8 @@ describe('ChefDossierCron', () => {
     chefDocument: { findMany: jest.Mock; update: jest.Mock; deleteMany: jest.Mock };
     chefProfile: { update: jest.Mock; findUnique: jest.Mock };
     chefApplication: { findMany: jest.Mock; deleteMany: jest.Mock };
+    $queryRaw: jest.Mock;
+    $executeRaw: jest.Mock;
   };
   let mailer: { documentExpiring: jest.Mock; chefSuspended: jest.Mock };
   let storage: { removeObjects: jest.Mock };
@@ -35,6 +37,9 @@ describe('ChefDossierCron', () => {
 
   beforeEach(() => {
     prisma = {
+      // The job's lease (`withJobLease`) is free.
+      $queryRaw: jest.fn().mockResolvedValue([{ name: 'job' }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       chefDocument: {
         findMany: jest.fn().mockResolvedValue([]),
         update: jest.fn(),
@@ -64,6 +69,12 @@ describe('ChefDossierCron', () => {
       mailer as unknown as ChefOnboardingMailer,
       { record: jest.fn(), failed: jest.fn() } as unknown as AuditService,
     );
+  });
+
+  it('leaves the run to the replica that already has it', async () => {
+    prisma.$queryRaw.mockResolvedValue([]);
+    await cron.runDaily();
+    expect(prisma.chefDocument.findMany).not.toHaveBeenCalled();
   });
 
   describe('expiry warnings', () => {

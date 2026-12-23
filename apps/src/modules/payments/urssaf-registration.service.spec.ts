@@ -39,6 +39,9 @@ function setup(
 ) {
   const { mode = 'sandbox', idClient = null, dossierRow = true } = options;
   const prisma = {
+    // The job's lease (`withJobLease`) is free.
+    $queryRaw: jest.fn().mockResolvedValue([{ name: 'job' }]),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     urssafClientDossier: {
       findUnique: jest
         .fn()
@@ -257,6 +260,13 @@ describe('UrssafRegistrationService.refreshClient', () => {
 describe('UrssafRegistrationService.refreshPending', () => {
   it('does nothing unless the gateway calls the API', async () => {
     const { service, prisma } = setup({ mode: 'manual' });
+    await expect(service.refreshPending()).resolves.toEqual({ skipped: 1 });
+    expect(prisma.urssafLink.findMany).not.toHaveBeenCalled();
+  });
+
+  it('leaves the run to the replica that already has it', async () => {
+    const { service, prisma } = setup();
+    prisma.$queryRaw.mockResolvedValue([]);
     await expect(service.refreshPending()).resolves.toEqual({ skipped: 1 });
     expect(prisma.urssafLink.findMany).not.toHaveBeenCalled();
   });

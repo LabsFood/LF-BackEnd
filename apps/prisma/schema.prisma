@@ -2776,3 +2776,12 @@ model ChefInsight {
   @@id([chefProfileId, kind], map: "pk_chef_insights")
   @@map("chef_insights")
 }
+
+/// The scheduled job a replica is running now (`withJobLease`). Written in raw SQL only.
+model JobLease {
+  name      String   @id(map: "pk_job_leases") @db.VarChar(64)
+  holder    String   @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@map("job_leases")
+}
