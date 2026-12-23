@@ -57,6 +57,9 @@ model User {
   notifications              Notification[]
   reviewsWritten             Review[]                  @relation("ReviewAuthor")
   reviewsModerated           Review[]                  @relation("ReviewModerator")
+  mealPlans                 MealPlan[]
+  clientMemos               ClientMemo[]
+  tasteNotes                ClientTasteNote[]
 
   @@map("users")
 }
@@ -154,6 +157,9 @@ model ChefProfile {
   chefPayouts            ChefPayout[]
   payoutStatements       PayoutStatement[]
   reviews                Review[]
+  mealPlans              MealPlan[]
+  clientTasteNotes       ClientTasteNote[]
+  insights               ChefInsight[]
 
   @@map("chef_profiles")
 }
@@ -186,6 +192,7 @@ model ServiceOffer {
   updatedAt         DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookings          Booking[]
   chefProfile       ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_service_offers_chef_profile_id")
+  mealPlans         MealPlan[]
 
   @@index([chefProfileId], map: "ix_service_offers_chef_profile_id")
   @@map("service_offers")
@@ -314,6 +321,8 @@ model Booking {
   issues                    BookingIssue[]
   cancellationCharge        BookingCancellationCharge?
   review                    Review?
+  mealPlan                  MealPlan?
+  clientMemos               ClientMemo[]
 
   @@index([clientId, startsAt], map: "ix_bookings_client_starts_at")
   @@index([chefProfileId, startsAt], map: "ix_bookings_provider_starts_at")
@@ -345,6 +354,17 @@ model ClientProfile {
   householdAdults      Int                 @default(1) @map("household_adults")
   householdKids        Int                 @default(0) @map("household_kids")
   kitchenNotes         String?             @map("kitchen_notes")
+  /// What the kitchen has, ticked (codes of kitchen.rules.ts).
+  kitchenEquipment     String[]            @default([]) @map("kitchen_equipment")
+  /// Null: the client never said, so an unticked oven means nothing.
+  kitchenEquipmentAt   DateTime?           @map("kitchen_equipment_at") @db.Timestamptz(6)
+  /// « Utiliser mes avis et mes messages »: off until the client turns it on.
+  tasteConsentAt       DateTime?           @map("taste_consent_at") @db.Timestamptz(6)
+  tasteConsentVersion  String?             @map("taste_consent_version") @db.VarChar(32)
+  /// Reviews and messages are read once: what was written before is behind us.
+  tasteReadUntil       DateTime?           @map("taste_read_until") @db.Timestamptz(6)
+  /// The last day a menu was prepared: claims the job, one menu a week at most.
+  menuPreparedOn       DateTime?           @map("menu_prepared_on") @db.Date
   addressStreet        String?             @map("address_street") @db.VarChar(255)
   addressCity          String?             @map("address_city") @db.VarChar(120)
   addressPostalCode    String?             @map("address_postal_code") @db.VarChar(16)
@@ -473,6 +493,8 @@ model Meal {
   /// Recipe import (AI) this draft came from; null for a dish written by hand.
   importedFromId         String?             @map("imported_from_id") @db.Uuid
   importedFrom           RecipeImport?       @relation(fields: [importedFromId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_meals_imported_from_id")
+  planItems              MealPlanItem[]
+  tasteNotes             ClientTasteNote[]
 
   /// Adoption is idempotent per (chef, suggestion). NULLs never collide, so a
   /// chef's own dishes and Lab's Food rows are unaffected.
@@ -533,6 +555,8 @@ model BookingMeal {
   eatBeforeSetAt       DateTime?          @map("eat_before_set_at") @db.Timestamptz(6)
   /// Who set it; an id only, kept even if the account goes (no foreign key).
   eatBeforeSetByUserId String?            @map("eat_before_set_by_user_id") @db.Uuid
+  /// « Mon frigo »: when the client marked it eaten; null: never marked.
+  eatenAt              DateTime?          @map("eaten_at") @db.Timestamptz(6)
   /// What the batch cooker says of THIS dish as cooked in THIS prestation: how to
   /// reheat it, how to keep it. Written from `cooking` on, shown to the client once
   /// the prestation is done. Beside the recipe's own advice, never replacing it.
@@ -2641,4 +2665,114 @@ enum ChefBankAccountStatus {
   rejected
 
   @@map("chef_bank_account_status")
+}
+
+/// « Votre menu de la semaine »: the menu a client prepares before booking. One draft
+/// per client (partial unique index in the migration); booking it stamps `bookingId`.
+model MealPlan {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId       String         @map("client_id") @db.Uuid
+  chefProfileId  String         @map("chef_profile_id") @db.Uuid
+  serviceOfferId String         @map("service_offer_id") @db.Uuid
+  persons        Int
+  bookingId      String?        @unique(map: "uq_meal_plans_booking_id") @map("booking_id") @db.Uuid
+  /// What the client says is already at home: `PantryItem[]` in pantry.rules.ts.
+  pantry         Json           @default("[]")
+  /// « Courses ≤ 45 € »: what the client wants to spend on the groceries at most.
+  groceriesBudgetCents Int?     @map("groceries_budget_cents")
+  /// The menu Artemis prepared by itself: when, and what it left out (sentences).
+  preparedAt     DateTime?      @map("prepared_at") @db.Timestamptz(6)
+  leftOut        String[]       @default([]) @map("left_out")
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  client         User           @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_meal_plans_client_id")
+  chefProfile    ChefProfile    @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plans_chef_profile_id")
+  serviceOffer   ServiceOffer   @relation(fields: [serviceOfferId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plans_service_offer_id")
+  booking        Booking?       @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plans_booking_id")
+  items          MealPlanItem[]
+
+  @@index([clientId], map: "ix_meal_plans_client_id")
+  @@index([chefProfileId], map: "ix_meal_plans_chef_profile_id")
+  @@map("meal_plans")
+}
+
+model MealPlanItem {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  planId    String   @map("plan_id") @db.Uuid
+  mealId    String   @map("meal_id") @db.Uuid
+  position  Int
+  /// Why this dish, when Artemis chose it from what it remembers of the client.
+  reason    String?  @db.VarChar(160)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  plan      MealPlan @relation(fields: [planId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plan_items_plan_id")
+  meal      Meal     @relation(fields: [mealId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plan_items_meal_id")
+
+  @@unique([planId, mealId], map: "uq_meal_plan_items_plan_meal")
+  @@index([mealId], map: "ix_meal_plan_items_meal_id")
+  @@map("meal_plan_items")
+}
+
+/// « À prévoir pour la prochaine session »: what a client jots down during the week.
+model ClientMemo {
+  id        String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId  String            @map("client_id") @db.Uuid
+  body      String            @db.VarChar(200)
+  /// Taken into account: by a booking (`bookingId`), or ticked by hand.
+  takenAt   DateTime?         @map("taken_at") @db.Timestamptz(6)
+  bookingId String?           @map("booking_id") @db.Uuid
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  client    User              @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_client_memos_client_id")
+  booking   Booking?          @relation(fields: [bookingId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_client_memos_booking_id")
+  notes     ClientTasteNote[]
+
+  @@index([clientId, createdAt], map: "ix_client_memos_client_id_created_at")
+  @@index([bookingId], map: "ix_client_memos_booking_id")
+  @@map("client_memos")
+}
+
+/// « Ce qu'Artemis retient »: a taste, in a few words. Never the text it comes from.
+model ClientTasteNote {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId      String       @map("client_id") @db.Uuid
+  /// `memo`, `review`, `messages` or `fridge`.
+  source        String       @db.VarChar(16)
+  /// `like`, `dislike` or `mild` (nothing hot).
+  kind          String       @db.VarChar(16)
+  label         String       @db.VarChar(80)
+  /// What a dish is compared with: a dish, or words (« coriandre »).
+  mealId        String?      @map("meal_id") @db.Uuid
+  phrase        String?      @db.VarChar(60)
+  rating        Int?         @db.SmallInt
+  memoId        String?      @map("memo_id") @db.Uuid
+  chefProfileId String?      @map("chef_profile_id") @db.Uuid
+  notedOn       DateTime     @map("noted_on") @db.Date
+  /// « Oublier » on what Mon frigo says: kept, or it would come back by itself.
+  forgottenAt   DateTime?    @map("forgotten_at") @db.Timestamptz(6)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  client        User         @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_client_taste_notes_client_id")
+  meal          Meal?        @relation(fields: [mealId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_client_taste_notes_meal_id")
+  memo          ClientMemo?  @relation(fields: [memoId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_client_taste_notes_memo_id")
+  chefProfile   ChefProfile? @relation(fields: [chefProfileId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_client_taste_notes_chef_profile_id")
+
+  @@index([clientId], map: "ix_client_taste_notes_client_id")
+  @@index([mealId], map: "ix_client_taste_notes_meal_id")
+  @@index([memoId], map: "ix_client_taste_notes_memo_id")
+  @@index([chefProfileId], map: "ix_client_taste_notes_chef_profile_id")
+  @@map("client_taste_notes")
+}
+
+/// What Artemis put together for a batch cooker: the month's feedback, a recipe idea.
+/// One row per kind, replaced when made again. Never a client's name nor their words.
+model ChefInsight {
+  chefProfileId String      @map("chef_profile_id") @db.Uuid
+  /// `feedback` or `recipe_idea`.
+  kind          String      @db.VarChar(16)
+  content       Json
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// « Plus tard »: not shown again until a new one is made.
+  dismissedAt   DateTime?   @map("dismissed_at") @db.Timestamptz(6)
+  chefProfile   ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_chef_insights_chef_profile_id")
+
+  @@id([chefProfileId, kind], map: "pk_chef_insights")
+  @@map("chef_insights")
 }
