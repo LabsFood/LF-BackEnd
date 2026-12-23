@@ -22,6 +22,18 @@ export const AI_POSTES = {
     label: 'Assistant',
     features: { faq: 'Questions fréquentes', resume: 'Résumés' },
   },
+  planificateur: {
+    label: 'Planificateur',
+    features: {
+      assistant: 'Assistant menu',
+      photo_frigo: 'Photo du frigo',
+      memoire: 'Menu qui se souvient',
+      reponse_client: 'Réponse préparée pour un client',
+      offre: 'Offre préparée',
+      idee_recette: 'Idée de recette',
+      avis_clients: 'Résumé des avis',
+    },
+  },
   mcp: {
     label: 'Assistant MCP du cuisinier',
     features: { outil_mcp: 'Outil MCP' },

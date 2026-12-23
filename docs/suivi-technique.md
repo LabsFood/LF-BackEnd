@@ -142,7 +142,7 @@ PostHog mesure l'usage du site et de la console, hébergé dans l'UE (projet 337
 | --- | --- |
 | Public | `candidature_submitted`, `contact_message_sent` |
 | Client | `booking_requested`, `session_regler`, `session_recommander`, `payment_settlement_initiated`, `message_sent`, `account_deletion_completed` |
-| Batch cooker | `chef_booking_proposed`, `prestation_repondre`, `offre_composer`, `recipe_form_opened`, `recipe_form_saved`, `recipe_import_opened`, `recipe_import_done`, `recipe_import_failed`, `liste_filtre_statut`, `liste_recherche` |
+| Batch cooker | `chef_booking_proposed`, `prestation_repondre`, `offre_composer`, `offre_envoyee`, `message_sent` (`prepare: true` quand la réponse vient d'Artemis), `recipe_form_opened`, `recipe_form_saved`, `recipe_import_opened`, `recipe_import_done`, `recipe_import_failed`, `liste_filtre_statut`, `liste_recherche` |
 
 ### Console (admin-dashboard)
 

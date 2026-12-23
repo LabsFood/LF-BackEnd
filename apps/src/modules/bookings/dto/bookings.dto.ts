@@ -289,6 +289,18 @@ export class NewBookingDto {
   consents?: ContractConsentsDto;
 
   @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'The menu this booking comes from (`GET /me/meal-plan`): it stops being a draft, ' +
+      'and what the client said is at home is ticked on the list the batch cooker sends. ' +
+      'The dishes and the price are still the ones sent here. Ignored when a batch cooker ' +
+      'or an admin books.',
+  })
+  @IsOptional()
+  @IsUUID()
+  mealPlanId?: string;
+
+  @ApiPropertyOptional({
     enum: ['cb', 'avance_immediate', 'cesu'],
     description:
       'CGV V1 5.1 (decision of 2026-11-19): how the client will pay, chosen now, paid ' +

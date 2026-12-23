@@ -352,18 +352,34 @@ export class ExpressDishDto {
 
 /** Body of `POST …/quotes/:id/offers`. */
 export class CreateQuoteOfferDto {
-  @ApiProperty({
+  @ApiPropertyOptional({
     minimum: MIN_NET_CENTS,
     maximum: MAX_NET_CENTS,
     description:
-      'What the batch cooker wants to receive, in cents. The API adds the platform ' +
-      'commission to get the client price, and returns both.',
-    example: 17000,
+      'What the client pays, VAT included, in cents (MajorD, 22/12). VAT and the Lab’s ' +
+      'Food part come out of it; the net is stored with the offer. One of ' +
+      '`clientPriceCents` and `netCents`, never both (`PRICE_GIVEN_TWICE`).',
+    example: 22000,
   })
+  @IsOptional()
   @IsInt()
   @Min(MIN_NET_CENTS)
   @Max(MAX_NET_CENTS)
-  netCents!: number;
+  clientPriceCents?: number;
+
+  @ApiPropertyOptional({
+    minimum: MIN_NET_CENTS,
+    maximum: MAX_NET_CENTS,
+    description:
+      'Or what the batch cooker wants to receive, in cents: the API adds the Lab’s Food ' +
+      'part and VAT to get the client price. Required without `clientPriceCents`.',
+    example: 17000,
+  })
+  @ValidateIf((offer: CreateQuoteOfferDto) => offer.clientPriceCents == null)
+  @IsInt()
+  @Min(MIN_NET_CENTS)
+  @Max(MAX_NET_CENTS)
+  netCents?: number;
 
   @ApiPropertyOptional({
     minimum: MIN_VALIDITY_DAYS,

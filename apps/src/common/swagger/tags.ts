@@ -12,7 +12,10 @@ export const TAGS = {
   documents: 'Batch cooker — documents',
   chefContent: 'Batch cooker — dishes and menus',
   chefBookings: 'Batch cooker — prestations and agenda',
+  chefAssistant: 'Batch cooker — Artemis, the day and drafts',
   catalog: 'Catalog',
+  mealPlans: 'My menu of the week',
+  household: 'My fridge, notes and statistics',
   bookings: 'Bookings',
   payments: 'Payments',
   missions: 'Prestations — recipe sheet and shopping list',
@@ -51,9 +54,17 @@ export const TAG_DESCRIPTIONS: Record<keyof typeof TAGS, string> = {
   chefBookings:
     'The batch cooker’s prestations (bookings) and agenda: working hours and the ' +
     'free slots they leave.',
+  chefAssistant:
+    'What waits for the batch cooker today, the plan of a session, and the drafts ' +
+    'Artemis prepares: answers, offers, a recipe idea, what clients say.',
   catalog:
     'What clients can order: the week’s cooks and their menus, each cook’s page. ' +
     'Public.',
+  mealPlans:
+    'The menu a client prepares with a batch cooker’s dishes, its groceries and Artemis.',
+  household:
+    'Between two sessions: what is left to eat, the notes for the next session, what it ' +
+    'saved.',
   bookings:
     "The signed-in client's bookings: book, follow, change or cancel. Paying is under " +
     'Payments.',

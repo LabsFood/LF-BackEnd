@@ -13,6 +13,7 @@ import { Prisma, User, UserRole } from '../../../generated/prisma/client';
 import { BrevoService } from '../../../integrations/brevo.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { allergyLabels } from '../../allergies/domain/allergies.rules';
+import { kitchenView } from '../../users/domain/kitchen.rules';
 import { UsersService } from '../../users/users.service';
 import {
   detectContact,
@@ -873,6 +874,7 @@ export class MessagingService {
       allergies: allergyLabels(profile),
       dietaryPreferences: profile.dietaryPreferences,
       kitchenNotes: profile.kitchenNotes,
+      kitchen: kitchenView(profile),
     };
   }
 

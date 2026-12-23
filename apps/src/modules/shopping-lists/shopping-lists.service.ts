@@ -14,6 +14,8 @@ import {
 } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MessagingEventsService } from '../messaging/services/messaging-events.service';
+import { addMissingMarks } from '../meal-plans/domain/pantry.rules';
+import { preparedMarks } from '../meal-plans/plan-booking';
 import { aislesInForce } from '../platform-settings/recipe-lists';
 import { displayQuantity } from '../dishes/domain/units.rules';
 import {
@@ -259,12 +261,18 @@ export class ShoppingListsService {
         (options.clientShops || (options.frozen && list.version === 0))
           ? linesOf(list.items)
           : sentLinesOf(list);
+      // Nothing is sent to a client who shops: what they said when they made the menu
+      // shows on the list they read live.
+      const shown =
+        options.clientShops && list.version === 0
+          ? addMissingMarks(marks, await preparedMarks(this.prisma, bookingId, lines))
+          : marks;
       return {
         ...common,
         groups: groupByAisle(
           withMarks(
             lines.filter((line) => !line.providedByChef),
-            marks,
+            shown,
             replies,
           ).map(withOrigin),
           order,
@@ -398,7 +406,11 @@ export class ShoppingListsService {
       if (refusal) throw refusal;
       const sent = linesOf(list.items);
       const version = list.version + 1;
-      const marks = keptMarks(sent, currentMarks(list));
+      // The first send carries what the client said was at home when they made the menu.
+      const marks = addMissingMarks(
+        keptMarks(sent, currentMarks(list)),
+        list.version === 0 ? await preparedMarks(tx, bookingId, sent) : [],
+      );
       await tx.shoppingList.update({
         where: { id: listId },
         data: {

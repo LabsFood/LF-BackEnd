@@ -1,4 +1,5 @@
 import type { BookingStatus } from '../../generated/prisma/client';
+import type { kitchenView } from '../users/domain/kitchen.rules';
 
 export type ConversationKind = 'chef_client' | 'support';
 export type SenderRole = 'client' | 'chef' | 'support';
@@ -61,6 +62,8 @@ export interface ClientCardView {
   allergies: string[];
   dietaryPreferences: string[];
   kitchenNotes: string | null;
+  /** « Votre cuisine », ticked by the client; null while they never answered. */
+  kitchen: ReturnType<typeof kitchenView>;
 }
 
 export interface ConversationView {

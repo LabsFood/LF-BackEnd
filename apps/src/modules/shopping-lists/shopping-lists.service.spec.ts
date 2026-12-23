@@ -63,6 +63,8 @@ function lists(
     },
     // No saved aisle list: the defaults, in store order.
     platformSetting: { findUnique: jest.fn(async () => null) },
+    // The menu the booking came from, when it came from one.
+    mealPlan: { findUnique: jest.fn(async (): Promise<unknown> => null) },
     shoppingList: {
       createMany: jest.fn(async () => ({ count: 0 })),
       update: jest.fn(async () => ({})),
@@ -564,6 +566,23 @@ describe('ShoppingListsService (FLOW-02 §7)', () => {
           marksVersion: null,
         },
       });
+    });
+
+    it('first carries what the client said was at home when they made the menu', async () => {
+      const { service, prisma } = lists([], [garlicItem, saltItem]);
+      prisma.mealPlan.findUnique.mockResolvedValue({
+        pantry: [{ name: 'Sel', unit: 'g', have: true, qty: null, source: 'client' }],
+      });
+
+      await service.send('b1');
+
+      expect(prisma.shoppingList.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            clientMarks: [expect.objectContaining({ name: 'Sel', alreadyHave: true })],
+          }),
+        }),
+      );
     });
 
     it('carries the marks of unchanged lines to the new version, and drops the others', async () => {

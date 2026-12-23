@@ -1,5 +1,6 @@
 import { ApiPropertyOptional, IntersectionType, PartialType } from '@nestjs/swagger';
 import {
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsIn,
@@ -11,6 +12,7 @@ import {
   Min,
 } from 'class-validator';
 
+import { KITCHEN_CODES, type KitchenCode } from '../domain/kitchen.rules';
 import { CLIENT_STATUS_HELP, CLIENT_STATUSES } from './admin-client.dto';
 
 /**
@@ -200,6 +202,20 @@ export class UpdateMeProfileDto extends IntersectionType(
   @IsOptional()
   @IsBoolean()
   frenchTaxResident?: boolean;
+
+  @ApiPropertyOptional({
+    enum: KITCHEN_CODES,
+    isArray: true,
+    description:
+      'What the kitchen has (« Votre cuisine »). An empty list says it has none of these; ' +
+      '`kitchenEquipmentAt` stays null while the client never answered.',
+    example: ['oven', 'hob'],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsIn(KITCHEN_CODES, { each: true })
+  kitchenEquipment?: KitchenCode[];
 }
 
 /** Partial update body for `PATCH /me/profile`. @deprecated use {@link UpdateMeProfileDto} */

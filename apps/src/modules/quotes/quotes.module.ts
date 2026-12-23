@@ -35,5 +35,6 @@ import { QuotesService } from './quotes.service';
     AdminQuotesController,
   ],
   providers: [QuotesService, QuoteOffersService, ExpressDishesService, QuotesMailer],
+  exports: [QuotesService],
 })
 export class QuotesModule {}
