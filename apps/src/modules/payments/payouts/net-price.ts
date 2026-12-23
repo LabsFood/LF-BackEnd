@@ -29,6 +29,11 @@ export interface NetPriceInput {
   commissionRateBps: number;
   /** 0 for anything but CESU. */
   cesuFeeBps: number;
+  /**
+   * The promo reduction this payment carries, VAT included (23/12). Lab’s Food bears it:
+   * the net is worked out on the price before it, so a code never costs the batch cooker.
+   */
+  discountTtcCents?: number;
 }
 
 export interface NetPrice {
@@ -40,6 +45,8 @@ export interface NetPrice {
   commissionCents: number;
   cesuFeeBps: number;
   cesuFeeCents: number;
+  /** Already off `commissionCents`, which may go below zero. */
+  discountHtCents: number;
   netCents: number;
 }
 
@@ -51,10 +58,30 @@ export const htOf = (amountTtcCents: number, vatRateBps: number): number =>
 export const commissionOnHt = (amountHtCents: number, rateBps: number): number =>
   Math.round((amountHtCents * Math.max(0, rateBps)) / BPS);
 
+/** The commission on the price before the reduction, less the reduction itself. */
+function offeredCommission(
+  amountTtcCents: number,
+  discountTtcCents: number,
+  vatRateBps: number,
+  rateBps: number,
+) {
+  const beforeHtCents = htOf(amountTtcCents + discountTtcCents, vatRateBps);
+  const discountHtCents = beforeHtCents - htOf(amountTtcCents, vatRateBps);
+  return {
+    discountHtCents,
+    commissionCents: commissionOnHt(beforeHtCents, rateBps) - discountHtCents,
+  };
+}
+
 export function netPrice(input: NetPriceInput): NetPrice {
   const amountTtcCents = Math.max(0, Math.trunc(input.amountTtcCents));
   const amountHtCents = htOf(amountTtcCents, input.vatRateBps);
-  const commissionCents = commissionOnHt(amountHtCents, input.commissionRateBps);
+  const { commissionCents, discountHtCents } = offeredCommission(
+    amountTtcCents,
+    input.discountTtcCents ?? 0,
+    input.vatRateBps,
+    input.commissionRateBps,
+  );
   const fee = cesuFeeCents(amountHtCents, commissionCents, input.cesuFeeBps);
   return {
     amountTtcCents,
@@ -65,6 +92,7 @@ export function netPrice(input: NetPriceInput): NetPrice {
     commissionCents,
     cesuFeeBps: input.cesuFeeBps,
     cesuFeeCents: fee,
+    discountHtCents,
     netCents: Math.max(0, amountHtCents - commissionCents - fee),
   };
 }
@@ -113,9 +141,18 @@ export function payoutDueBy(
  * Food part on the pre-VAT amount, without VAT (it is the SAS margin), kept back from
  * the payout rather than invoiced to the batch cooker.
  */
-export function withheldCommission(amountTtcCents: number, rateBps: number) {
+export function withheldCommission(
+  amountTtcCents: number,
+  rateBps: number,
+  discountTtcCents = 0,
+) {
   const basisAmountCents = htOf(amountTtcCents, SERVICE_VAT_RATE_BPS);
-  const amountHtCents = commissionOnHt(basisAmountCents, rateBps);
+  const { commissionCents: amountHtCents } = offeredCommission(
+    amountTtcCents,
+    discountTtcCents,
+    SERVICE_VAT_RATE_BPS,
+    rateBps,
+  );
   return {
     rateBps,
     vatRateBps: 0,

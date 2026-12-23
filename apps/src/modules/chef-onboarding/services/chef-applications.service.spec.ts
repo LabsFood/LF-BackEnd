@@ -1,3 +1,4 @@
+import type { CodesService } from '../../codes/codes.service';
 import {
   BadGatewayException,
   BadRequestException,
@@ -237,6 +238,7 @@ describe('ChefApplicationsService', () => {
       clerk as unknown as ClerkService,
       documents as unknown as ChefDocumentsService,
       geo,
+      {} as CodesService,
     );
   });
 

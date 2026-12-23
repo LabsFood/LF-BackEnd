@@ -9,6 +9,7 @@ import type Stripe from 'stripe';
 import { StripeService } from '../../integrations/stripe.service';
 import { BookingRequestsService } from '../bookings/booking-requests.service';
 import { SubscriptionBillingService } from '../chef-subscriptions/subscription-billing.service';
+import { GiftCardSalesService } from '../codes/gift-card-sales.service';
 import { GroceriesService } from '../groceries/groceries.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CommissionDebitsService } from '../payments/commission-debits.service';
@@ -48,6 +49,7 @@ export class StripeWebhooksService {
     private readonly groceries: GroceriesService,
     private readonly bookingRequests: BookingRequestsService,
     private readonly subscriptions: SubscriptionBillingService,
+    private readonly giftCards: GiftCardSalesService,
   ) {}
 
   /**
@@ -75,15 +77,11 @@ export class StripeWebhooksService {
       );
       return;
     }
-    // A batch cooker's subscription: its intents always carry their purpose.
-    if (
-      event.type.startsWith('payment_intent.') &&
-      (await this.subscriptions.handleIntent(
-        event.type,
-        event.data.object as Stripe.PaymentIntent,
-      ))
-    ) {
-      return;
+    // A subscription or a gift card: their intents always carry their purpose.
+    if (event.type.startsWith('payment_intent.')) {
+      const intent = event.data.object as Stripe.PaymentIntent;
+      if (await this.subscriptions.handleIntent(event.type, intent)) return;
+      if (await this.giftCards.handleIntent(event.type, intent)) return;
     }
     switch (event.type) {
       case 'payment_intent.processing':
@@ -113,6 +111,7 @@ export class StripeWebhooksService {
       }
       case 'charge.dispute.created': {
         if (await this.groceries.handleDispute('created', event.data.object)) return;
+        if (await this.giftCards.handleDispute(event.data.object)) return;
         const debit = await this.debitForDispute(event.data.object);
         if (debit) {
           await this.commissionDebits.handleDebitDisputed(debit);

@@ -126,6 +126,7 @@ import { SessionInvoicesService } from './session-invoices.service';
     CesuPaymentsService,
     CommissionDebitsService,
     StripeConnectService,
+    ChefPayoutsService,
     SepaMandatesService,
   ],
 })

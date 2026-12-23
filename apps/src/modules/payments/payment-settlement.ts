@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import type { Prisma } from '../../generated/prisma/client';
+import type { PaymentMethod, Prisma } from '../../generated/prisma/client';
 
 /**
  * The slice of Prisma these helpers need. Satisfied by `PrismaService` and by the
@@ -12,6 +12,7 @@ export interface SettleablePayment {
   id: string;
   bookingId: string;
   amountTtc: number;
+  method?: PaymentMethod;
 }
 
 export interface SettlementOutcome {
@@ -50,8 +51,9 @@ export async function settlePayment(
       ...(options.stripeChargeId ? { stripeChargeId: options.stripeChargeId } : {}),
       failureReason: null,
       // The whole TTC amount of a home batch-cooking session is eligible for the 50 %
-      // "service à la personne" tax credit, whatever it was paid with.
-      taxCreditEligibleAmount: payment.amountTtc,
+      // "service à la personne" tax credit, whatever it was paid with. Except a gift
+      // card: URSSAF's terms leave out what a prepaid card paid.
+      taxCreditEligibleAmount: payment.method === 'carte_cadeau' ? 0 : payment.amountTtc,
     },
   });
 
@@ -64,7 +66,7 @@ export async function settlePayment(
   }
 
   const bookingAmountTtcCents = booking.amountTtc ?? booking.priceCents;
-  const coveredAmountCents = await coveredAmount(db, payment.bookingId);
+  const coveredAmountCents = await coveredOrReserved(db, payment.bookingId);
   const fullyCovered = coveredAmountCents >= bookingAmountTtcCents;
 
   // `pending` is the only status a payment may confirm out of: a cancelled booking that
@@ -101,6 +103,25 @@ export async function coveredAmount(
   const covered = await db.payment.aggregate({
     // Recettes lot 6: what is left to pay counts the service only, never the groceries.
     where: { bookingId, status: 'succeeded', purpose: 'service' },
+    _sum: { amountTtc: true },
+  });
+  return covered._sum.amountTtc ?? 0;
+}
+
+/**
+ * The same, with what gift cards have set aside and not settled yet: it is off the card
+ * already, so the client owes it no more, and it settles once the session took place.
+ */
+export async function coveredOrReserved(
+  db: Pick<Prisma.TransactionClient, 'payment'>,
+  bookingId: string,
+): Promise<number> {
+  const covered = await db.payment.aggregate({
+    where: {
+      bookingId,
+      purpose: 'service',
+      OR: [{ status: 'succeeded' }, { status: 'pending', method: 'carte_cadeau' }],
+    },
     _sum: { amountTtc: true },
   });
   return covered._sum.amountTtc ?? 0;
@@ -148,7 +169,7 @@ export async function bookingCoverage(
   },
 ): Promise<BookingCoverage> {
   const amountTtcCents = booking.amountTtc ?? booking.priceCents;
-  const coveredAmountCents = await coveredAmount(db, booking.id);
+  const coveredAmountCents = await coveredOrReserved(db, booking.id);
   return {
     bookingId: booking.id,
     amountTtcCents,

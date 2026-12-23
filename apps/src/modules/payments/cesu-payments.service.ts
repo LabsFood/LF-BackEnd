@@ -24,6 +24,7 @@ import {
 } from './chef-cesu-info';
 import { CommissionDebitsService } from './commission-debits.service';
 import { assertNoCommissionBlock } from './commission-standing';
+import { discountShare } from '../codes/domain/codes.rules';
 import { commissionForPayment } from './commission-policy';
 import {
   BookingPaymentStatusDto,
@@ -191,7 +192,11 @@ export class CesuPaymentsService {
               chefProfileId: chef.id,
               // « Prix net »: the SAS receives this money and keeps its part when it
               // pays the batch cooker, so nothing is invoiced to them or debited.
-              ...withheldCommission(payload.amountTtc, commission.rateBps),
+              ...withheldCommission(
+                payload.amountTtc,
+                commission.rateBps,
+                discountShare(booking, payload.amountTtc),
+              ),
               status: 'pending',
             },
           },

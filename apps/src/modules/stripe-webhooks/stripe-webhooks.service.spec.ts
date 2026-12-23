@@ -48,6 +48,7 @@ describe('StripeWebhooksService', () => {
     handleSetupIntentSucceeded: jest.Mock;
   };
   let subscriptions: { handleIntent: jest.Mock };
+  let giftCards: { handleIntent: jest.Mock; handleDispute: jest.Mock };
   let constructEvent: jest.Mock;
   let stripe: { configured: boolean; webhookSecrets: string[]; getClient: jest.Mock };
   let service: StripeWebhooksService;
@@ -85,6 +86,10 @@ describe('StripeWebhooksService', () => {
       handleSetupIntentSucceeded: jest.fn().mockResolvedValue(false),
     };
     subscriptions = { handleIntent: jest.fn().mockResolvedValue(false) };
+    giftCards = {
+      handleIntent: jest.fn().mockResolvedValue(false),
+      handleDispute: jest.fn().mockResolvedValue(false),
+    };
     constructEvent = jest.fn();
     stripe = {
       configured: true,
@@ -105,6 +110,7 @@ describe('StripeWebhooksService', () => {
         handleSetupIntentFailed: bookingCardFailed,
       } as never,
       subscriptions as never,
+      giftCards as never,
     );
   });
 

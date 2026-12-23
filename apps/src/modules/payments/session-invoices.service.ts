@@ -37,6 +37,14 @@ export interface SessionInvoiceToSave {
   invoiceDate: string;
 }
 
+/** What gift cards paid, or set aside, for a session. */
+const giftCardCents = (
+  payments: { method: string; status: string; amountTtc: number }[],
+): number =>
+  payments
+    .filter((p) => p.method === 'carte_cadeau' && p.status !== 'failed')
+    .reduce((sum, p) => sum + p.amountTtc, 0);
+
 /**
  * The session invoices admins upload while the platform does not invoice itself
  * (`INVOICING_MODE=upload`, 08/12/2026): one PDF per booking, whatever paid it, with
@@ -244,6 +252,8 @@ export class SessionInvoicesService {
         payments: {
           some: {
             purpose: 'service',
+            // A gift card was sold with its VAT: its part is not invoiced again.
+            method: { not: 'carte_cadeau' },
             OR: [
               { status: 'succeeded' },
               { method: 'avance_immediate', status: 'pending' },
@@ -261,7 +271,7 @@ export class SessionInvoicesService {
         chefProfile: { select: { displayName: true } },
         payments: {
           where: { purpose: 'service' },
-          select: { method: true, status: true },
+          select: { method: true, status: true, amountTtc: true },
         },
       },
       orderBy: { startsAt: 'asc' },
@@ -271,10 +281,12 @@ export class SessionInvoicesService {
       bookingId: b.id,
       reference: b.reference,
       startsAt: b.startsAt,
-      amountTtcCents: b.amountTtc ?? b.priceCents,
+      amountTtcCents: (b.amountTtc ?? b.priceCents) - giftCardCents(b.payments),
       clientName: b.client.fullName ?? b.client.email,
       chefName: b.chefProfile.displayName,
-      methods: [...new Set(b.payments.map((p) => p.method))],
+      methods: [...new Set(b.payments.map((p) => p.method))].filter(
+        (method) => method !== 'carte_cadeau',
+      ),
       /** An immediate-advance request waits for this invoice to reach URSSAF. */
       urssafWaiting: b.payments.some(
         (p) => p.method === 'avance_immediate' && p.status === 'pending',

@@ -1,4 +1,5 @@
 import type { Prisma } from '../../generated/prisma/client';
+import { relievedBps } from '../codes/domain/codes.rules';
 import {
   type CommissionBreakdown,
   type CommissionRates,
@@ -30,12 +31,15 @@ export type CommissionPolicyDb = Pick<
  * A prestation booked under the tier grid keeps the rate of that day
  * (`bookings.commission_bps`), whatever tier the batch cooker has moved to since.
  *
+ * A batch cooker let off a share of it (`bookings.commission_relief_bps`, referral or
+ * campaign code, 23/12) pays the rest of whichever rate applies.
+ *
  * Any other booking is charged the rate in force: the admin setting, and the
  * environment default while none was ever saved.
  */
 export async function commissionForPayment(
   db: CommissionPolicyDb,
-  booking: { id: string; commissionBps: number | null },
+  booking: { id: string; commissionBps: number | null; commissionReliefBps?: number },
   amountCents: number,
   defaults: CommissionRates,
 ): Promise<CommissionBreakdown> {
@@ -50,7 +54,11 @@ export async function commissionForPayment(
         ...defaults,
         rateBps: booking.commissionBps ?? (await rateInForce(db, defaults.rateBps)),
       };
-  return commissionFor(offer, amountCents, rates);
+  const commission = commissionFor(offer, amountCents, rates);
+  return {
+    ...commission,
+    rateBps: relievedBps(commission.rateBps, booking.commissionReliefBps),
+  };
 }
 
 /** The accepted offer of a booking's request, as `commissionFor` reads it. */

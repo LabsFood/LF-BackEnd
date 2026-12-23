@@ -29,6 +29,7 @@ const PAYOUT_SELECT = {
   vatRateBps: true,
   commissionRateBps: true,
   commissionCents: true,
+  discountHtCents: true,
   cesuFeeCents: true,
   netCents: true,
 } satisfies Prisma.ChefPayoutSelect;

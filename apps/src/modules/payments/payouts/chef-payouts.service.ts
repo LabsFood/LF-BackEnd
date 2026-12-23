@@ -11,6 +11,7 @@ import {
 } from '../../platform-settings/cesu-fee';
 import { StripeService } from '../../../integrations/stripe.service';
 import { UsersService } from '../../users/users.service';
+import { discountShare } from '../../codes/domain/codes.rules';
 import { bankFeedConfig } from '../cesu-reconciliation/bank-feed';
 import { PaymentInvoicesService } from '../payment-invoices.service';
 import { PayoutStatementsService } from './payout-statements.service';
@@ -30,7 +31,9 @@ const BANK_METHODS: PaymentMethod[] = ['cesu', 'avance_immediate'];
  * 26/11/2026 (« carte au prix net »): charged on the SAS's own Stripe account, its net
  * is transferred to the batch cooker's connected account.
  */
-const PAYOUT_METHODS: PaymentMethod[] = [...BANK_METHODS, 'cb'];
+const PAYOUT_METHODS: PaymentMethod[] = [...BANK_METHODS, 'cb', 'carte_cadeau'];
+/** Paid out by Stripe transfer; a gift card from the balance, since it has no charge. */
+const TRANSFER_METHODS: PaymentMethod[] = ['cb', 'carte_cadeau'];
 
 type PayoutActor = { type: 'admin'; userId: string } | { type: 'system' };
 
@@ -109,7 +112,15 @@ const AWAITED_SELECT = {
   method: true,
   amountTtc: true,
   createdAt: true,
-  booking: { select: { reference: true, chefProfile: { select: { tier: true } } } },
+  booking: {
+    select: {
+      reference: true,
+      amountTtc: true,
+      priceCents: true,
+      discountCents: true,
+      chefProfile: { select: { tier: true } },
+    },
+  },
   commission: { select: { rateBps: true } },
 } satisfies Prisma.PaymentSelect;
 
@@ -179,11 +190,18 @@ export class ChefPayoutsService {
       select: {
         id: true,
         method: true,
+        purpose: true,
         amountTtc: true,
         paidAt: true,
         updatedAt: true,
         booking: {
-          select: { chefProfileId: true, chefProfile: { select: { tier: true } } },
+          select: {
+            chefProfileId: true,
+            amountTtc: true,
+            priceCents: true,
+            discountCents: true,
+            chefProfile: { select: { tier: true } },
+          },
         },
         commission: { select: { rateBps: true } },
       },
@@ -203,6 +221,8 @@ export class ChefPayoutsService {
           p.commission?.rateBps ?? 0,
           p.booking.chefProfile.tier,
           feeRules,
+          // A late cancellation fee is a share of the reduced price: nothing to offer.
+          p.purpose === 'service' ? discountShare(p.booking, p.amountTtc) : 0,
         );
         return {
           paymentId: p.id,
@@ -488,7 +508,7 @@ export class ChefPayoutsService {
   async payCardNow(paymentId: string): Promise<void> {
     await this.sync();
     const payout = await this.prisma.chefPayout.findFirst({
-      where: { paymentId, method: 'cb', status: 'payable' },
+      where: { paymentId, method: { in: TRANSFER_METHODS }, status: 'payable' },
       select: { id: true, chefProfileId: true },
     });
     if (!payout) return;
@@ -629,19 +649,32 @@ export class ChefPayoutsService {
     payoutIds: string[],
   ): Promise<Map<string, string>> {
     const cards = await this.prisma.chefPayout.findMany({
-      where: { id: { in: payoutIds }, chefProfileId, status: 'payable', method: 'cb' },
+      where: {
+        id: { in: payoutIds },
+        chefProfileId,
+        status: 'payable',
+        method: { in: TRANSFER_METHODS },
+      },
       select: {
         id: true,
         method: true,
         netCents: true,
-        payment: { select: { stripeChargeId: true, currency: true, bookingId: true } },
+        payment: {
+          select: {
+            stripeChargeId: true,
+            amountTtc: true,
+            currency: true,
+            bookingId: true,
+          },
+        },
         chefProfile: { select: { stripeAccountId: true } },
       },
     });
     const transfers = new Map<string, string>();
-    const cardLines = cards.filter((c) => c.method === 'cb');
+    const destination = cards[0]?.chefProfile?.stripeAccountId;
+    // Without a Stripe account, a gift card line is a bank transfer the admin made.
+    const cardLines = cards.filter((c) => c.method === 'cb' || destination);
     if (cardLines.length === 0) return transfers;
-    const destination = cardLines[0].chefProfile.stripeAccountId;
     if (!destination || !this.stripe.configured) {
       throw new ConflictException({
         code: 'PAYOUT_STRIPE_ACCOUNT_MISSING',
@@ -657,7 +690,9 @@ export class ChefPayoutsService {
           currency: card.payment.currency.toLowerCase(),
           destination,
           transfer_group: card.payment.bookingId,
-          ...(card.payment.stripeChargeId
+          // A transfer tied to a charge cannot pass its amount: a large reduction makes
+          // the net exceed it, and the platform's balance pays instead.
+          ...(card.payment.stripeChargeId && card.netCents <= card.payment.amountTtc
             ? { source_transaction: card.payment.stripeChargeId }
             : {}),
           metadata: { chefPayoutId: card.id },
@@ -745,6 +780,7 @@ export class ChefPayoutsService {
       commissionCents: r.commissionCents,
       cesuFeeBps: r.cesuFeeBps,
       cesuFeeCents: r.cesuFeeCents,
+      discountHtCents: r.discountHtCents,
       netCents: r.netCents,
       receivedAt: r.receivedAt.toISOString(),
       paidAt: r.paidAt?.toISOString() ?? null,
@@ -774,7 +810,14 @@ export class ChefPayoutsService {
       paymentId: p.id,
       method: p.method,
       bookingReference: p.booking.reference,
-      ...this.priceOf(p.method, p.amountTtc, p.commission?.rateBps ?? 0, tier, feeRules),
+      ...this.priceOf(
+        p.method,
+        p.amountTtc,
+        p.commission?.rateBps ?? 0,
+        tier,
+        feeRules,
+        discountShare(p.booking, p.amountTtc),
+      ),
       receivedAt: null,
       paidAt: null,
       paidReference: null,
@@ -790,12 +833,14 @@ export class ChefPayoutsService {
     commissionRateBps: number,
     tier: ChefTier,
     feeRules: CesuFeeRules,
+    discountTtcCents: number,
   ): NetPrice {
     return netPrice({
       amountTtcCents,
       vatRateBps: SERVICE_VAT_RATE_BPS,
       commissionRateBps,
       cesuFeeBps: method === 'cesu' ? cesuFeeBpsFor(feeRules, tier) : 0,
+      discountTtcCents,
     });
   }
 }

@@ -16,6 +16,8 @@ export interface PaidPayout {
   vatRateBps: number;
   commissionRateBps: number;
   commissionCents: number;
+  /** Lab’s Food's own reduction, already off `commissionCents` (23/12). */
+  discountHtCents: number;
   cesuFeeCents: number;
   netCents: number;
 }
@@ -47,6 +49,8 @@ export interface MonthlyTotals {
     amountTtcCents: number;
     vat: { rateBps: number; amountCents: number }[];
     commissions: { rateBps: number; amountHtCents: number; commissionCents: number }[];
+    /** What Lab’s Food offered the clients; absent from statements before 23/12. */
+    discountHtCents?: number;
     cesuFeeCents: number;
     netCents: number;
   };
@@ -97,9 +101,11 @@ export function monthlyTotals(payouts: PaidPayout[], charges: PaidCharge[]) {
       })),
       commissions: byRate(payouts, (p) => p.commissionRateBps).map(([rateBps, rows]) => ({
         rateBps,
-        amountHtCents: sum(rows, (p) => p.amountHtCents),
-        commissionCents: sum(rows, (p) => p.commissionCents),
+        // On the price before the reduction, as the rate applies.
+        amountHtCents: sum(rows, (p) => p.amountHtCents + p.discountHtCents),
+        commissionCents: sum(rows, (p) => p.commissionCents + p.discountHtCents),
       })),
+      discountHtCents: sum(payouts, (p) => p.discountHtCents),
       cesuFeeCents: sum(payouts, (p) => p.cesuFeeCents),
       netCents: sum(payouts, (p) => p.netCents),
     },

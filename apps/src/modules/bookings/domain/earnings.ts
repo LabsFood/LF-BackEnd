@@ -1,3 +1,4 @@
+import { discountShare, relievedBps } from '../../codes/domain/codes.rules';
 import { commissionFor, type OfferDeal } from '../../payments/commission-policy';
 import type { CommissionRates } from '../../payments/commission.util';
 import { netPrice } from '../../payments/payouts/net-price';
@@ -22,6 +23,9 @@ export interface EarningsInput {
   }[];
   /** The rate agreed at booking under the tier grid; null: the platform's. */
   commissionBps: number | null;
+  /** Lab’s Food's reductions (23/12): neither the code nor the relief costs the cook. */
+  discountCents?: number;
+  commissionReliefBps?: number;
   /** The accepted offer, for a booking born from a custom request. */
   offer: OfferDeal | null;
 }
@@ -73,7 +77,10 @@ function saleEarnings(booking: EarningsInput, rates: EarningsRates) {
   const paid = booking.payments.filter((payment) => payment.status === 'succeeded');
   const paidCents = paid.reduce((sum, payment) => sum + payment.amountTtc, 0);
   const remaining = Math.max(0, amount - paidCents);
-  const rateAhead = booking.offer?.commissionBps ?? rates.rateBps;
+  const rateAhead = relievedBps(
+    booking.offer?.commissionBps ?? rates.rateBps,
+    booking.commissionReliefBps,
+  );
 
   const price = (amountTtcCents: number, commissionRateBps: number) =>
     netPrice({
@@ -81,6 +88,7 @@ function saleEarnings(booking: EarningsInput, rates: EarningsRates) {
       vatRateBps: rates.saleVatRateBps,
       commissionRateBps,
       cesuFeeBps: 0,
+      discountTtcCents: discountShare(booking, amountTtcCents),
     });
   const parts = [
     ...paid.map((payment) =>

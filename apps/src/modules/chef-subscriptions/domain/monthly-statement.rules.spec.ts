@@ -14,6 +14,7 @@ const payout = (over: Partial<PaidPayout> = {}): PaidPayout => ({
   vatRateBps: 1000,
   commissionRateBps: 2000,
   commissionCents: 5000,
+  discountHtCents: 0,
   cesuFeeCents: 0,
   netCents: 20000,
   ...over,
@@ -41,6 +42,7 @@ describe('monthly statement', () => {
     );
     expect(sessions).toEqual({
       count: 3,
+      discountHtCents: 0,
       amountTtcCents: 82500,
       vat: [{ rateBps: 1000, amountCents: 7500 }],
       commissions: [

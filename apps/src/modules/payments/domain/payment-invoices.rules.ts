@@ -14,6 +14,8 @@ export interface InvoiceBookingFacts {
   extraPersonsCents: number;
   extraMealsCents: number;
   extraPortionsCents: number;
+  /** A promo or referral code, already off `amountTtcCents`. */
+  discountCents?: number;
 }
 
 export interface InvoiceLine {
@@ -94,8 +96,11 @@ export function invoiceLines(
     { label: 'Plats supplémentaires', amountCents: booking.extraMealsCents },
     { label: 'Portions supplémentaires', amountCents: booking.extraPortionsCents },
   ].filter((line) => line.amountCents > 0);
+  const discount = booking.discountCents ?? 0;
   const baseCents =
-    booking.amountTtcCents - extras.reduce((total, line) => total + line.amountCents, 0);
+    booking.amountTtcCents +
+    discount -
+    extras.reduce((total, line) => total + line.amountCents, 0);
 
   if (paidCents < booking.amountTtcCents) {
     return [
@@ -107,5 +112,9 @@ export function invoiceLines(
   if (baseCents < 1) {
     return [{ label: booking.offerName, amountCents: paidCents }];
   }
-  return [{ label: booking.offerName, amountCents: baseCents }, ...extras];
+  return [
+    { label: booking.offerName, amountCents: baseCents },
+    ...extras,
+    ...(discount > 0 ? [{ label: 'Réduction', amountCents: -discount }] : []),
+  ];
 }

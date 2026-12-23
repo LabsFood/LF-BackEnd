@@ -65,6 +65,8 @@ export function missingInvoices(payments: OverviewPayment[]): ClientTodo[] {
   for (const p of payments) {
     const atUrssaf = p.method === 'avance_immediate' && p.status === 'pending';
     if (p.purpose !== 'service' || p.hasSessionInvoice) continue;
+    // A gift card was sold with its VAT: its part is not invoiced again.
+    if (p.method === 'carte_cadeau') continue;
     if (p.status !== 'succeeded' && !atUrssaf) continue;
     const known = byBooking.get(p.bookingId);
     byBooking.set(p.bookingId, {

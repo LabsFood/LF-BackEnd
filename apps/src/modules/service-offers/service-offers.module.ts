@@ -18,5 +18,6 @@ import { ServiceOffersService } from './service-offers.service';
     AdminServiceOffersController,
   ],
   providers: [ServiceOffersService],
+  exports: [ServiceOffersService],
 })
 export class ServiceOffersModule {}

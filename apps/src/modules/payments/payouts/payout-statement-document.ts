@@ -29,7 +29,7 @@ export interface PayoutStatementLine {
   bookingReference: string | null;
   /** A late cancellation fee paid out like a prestation (CGV art. 16.6). */
   cancellationFee?: boolean;
-  method: 'cb' | 'cesu' | 'avance_immediate';
+  method: 'cb' | 'cesu' | 'avance_immediate' | 'carte_cadeau';
   receivedAt: string;
   amountTtcCents: number;
   vatRateBps: number;
@@ -73,6 +73,7 @@ const METHOD: Record<PayoutStatementLine['method'], string> = {
   cb: 'Carte',
   cesu: 'CESU',
   avance_immediate: 'Avance immédiate',
+  carte_cadeau: 'Carte cadeau',
 };
 
 const parisDay = (iso: string) =>
@@ -244,7 +245,8 @@ function drawTable(
         money(l.amountTtcCents),
         `${money(l.amountVatCents)} (${rate(l.vatRateBps)})`,
         money(l.amountHtCents),
-        `− ${money(l.commissionCents)}`,
+        // Below zero: Lab’s Food's own reduction was worth more than its commission.
+        `${l.commissionCents < 0 ? '+' : '−'} ${money(Math.abs(l.commissionCents))}`,
         l.cesuFeeCents ? `− ${money(l.cesuFeeCents)}` : '—',
         money(l.netCents),
       ],
