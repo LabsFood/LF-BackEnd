@@ -122,7 +122,8 @@ row is written: it carries `metadata.paymentId`, and the first webhook attaches 
 Neither moves money through the platform, so the commission is invoiced and debited from
 the chef afterwards (§3 SEPA, facture B).
 
-- **CESU**: the client declares a payment (`POST /payments/cesu`); the batch cooker confirms
+- **CESU**: the client declares a payment (`POST /payments/cesu`), with or without a proof
+  file, e-CESU included (optional since the CRCESU flow); the batch cooker confirms
   receipt (`POST /me/chef/cesu-payments/:id/confirm` or `/reject`), and only then is that
   part paid. An admin can force-settle with a proof reference. The rest can go by card.
 - **Immediate advance**: `POST /bookings/:id/settle` charges nothing; the request goes to
