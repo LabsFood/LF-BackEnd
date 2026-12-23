@@ -67,6 +67,7 @@ export type ChefOnboardingEmail =
   // its refusal or expiry, the charge after the session refused, the CESU reminder.
   | 'bookingRequestChef'
   | 'bookingRequestDeclined'
+  | 'bookingCardNotSaved'
   | 'bookingChargeFailed'
   | 'bookingCesuReminder'
   // Recettes lot 6, art. 8: the message before the groceries (the one double-channel

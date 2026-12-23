@@ -285,6 +285,11 @@ model Booking {
   cardBrand                 String?                 @map("card_brand") @db.VarChar(32)
   cardLast4                 String?                 @map("card_last4") @db.VarChar(4)
   cardSavedAt               DateTime?               @map("card_saved_at") @db.Timestamptz(6)
+  /// The last time the bank refused to save this booking's card, with Stripe's code.
+  cardFailedAt              DateTime?               @map("card_failed_at") @db.Timestamptz(6)
+  cardFailureCode           String?                 @map("card_failure_code") @db.VarChar(64)
+  /// The one email that invites the client to try again, claimed here.
+  cardRetrySentAt           DateTime?               @map("card_retry_sent_at") @db.Timestamptz(6)
   /// When the request reached the batch cooker (card saved), and their deadline (5.2).
   requestedAt               DateTime?               @map("requested_at") @db.Timestamptz(6)
   acceptBy                  DateTime?               @map("accept_by") @db.Timestamptz(6)

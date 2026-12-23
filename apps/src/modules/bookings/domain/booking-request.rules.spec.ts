@@ -1,6 +1,9 @@
 import {
   ACCEPT_WINDOW_MS,
   CARD_WAIT_MS,
+  cardDeadline,
+  cardFailureReason,
+  neverSent,
   CESU_GRACE_MS,
   acceptBy,
   chargeDueAt,
@@ -191,6 +194,36 @@ function matches(where: Record<string, unknown>, row: Record<string, unknown>): 
     return value === cond;
   });
 }
+
+describe('a card not saved', () => {
+  const at = (hours: number) => new Date(Date.UTC(2026, 11, 18) + hours * 3_600_000);
+
+  it('waits an hour', () => {
+    expect(cardDeadline({ createdAt: at(0) })).toEqual(at(1));
+  });
+
+  it('tells a failed 3D Secure check from a declined card', () => {
+    expect(cardFailureReason('setup_intent_authentication_failure')).toBe(
+      'authentication',
+    );
+    expect(cardFailureReason('card_declined')).toBe('declined');
+    expect(cardFailureReason('expired_card')).toBe('other');
+    expect(cardFailureReason(null)).toBe('other');
+  });
+
+  it('tells a request that never left from one the batch cooker refused', () => {
+    const closed = {
+      paymentMethod: 'cb' as const,
+      status: 'cancelled' as const,
+      requestedAt: null,
+      refusedAt: null,
+    };
+    expect(neverSent(closed)).toBe(true);
+    expect(neverSent({ ...closed, requestedAt: at(1), refusedAt: at(2) })).toBe(false);
+    expect(neverSent({ ...closed, requestedAt: at(1) })).toBe(false);
+    expect(neverSent({ ...closed, status: 'pending' })).toBe(false);
+  });
+});
 
 describe('requestStateWhere', () => {
   const t = new Date('2026-12-01T10:00:00Z');

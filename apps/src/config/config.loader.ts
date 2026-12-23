@@ -164,6 +164,7 @@ export interface AppConfig {
       bookingWithdrawalAdmin?: number;
       bookingRequestChef?: number;
       bookingRequestDeclined?: number;
+      bookingCardNotSaved?: number;
       bookingChargeFailed?: number;
       bookingCesuReminder?: number;
       groceriesNotice?: number;
@@ -379,6 +380,7 @@ export const configLoader = (): AppConfig => ({
       bookingRequestDeclined: optionalNumber(
         process.env.BREVO_TPL_BOOKING_REQUEST_DECLINED,
       ),
+      bookingCardNotSaved: optionalNumber(process.env.BREVO_TPL_BOOKING_CARD_NOT_SAVED),
       bookingChargeFailed: optionalNumber(process.env.BREVO_TPL_BOOKING_CHARGE_FAILED),
       bookingCesuReminder: optionalNumber(process.env.BREVO_TPL_BOOKING_CESU_REMINDER),
       groceriesNotice: optionalNumber(process.env.BREVO_TPL_GROCERIES_NOTICE),

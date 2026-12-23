@@ -24,8 +24,11 @@ import { UsersService } from '../users/users.service';
 import { BookingsMailer } from './bookings.mailer';
 import { BookingsService } from './bookings.service';
 import {
+  CARD_RETRY_MAIL_AFTER_MS,
   CARD_WAIT_MS,
   acceptBy,
+  cardDeadline,
+  cardFailureReason,
   chargeDueAt,
   settlementPlan,
 } from './domain/booking-request.rules';
@@ -34,6 +37,13 @@ import { GOING_AHEAD } from './domain/booking-status';
 const HOUR_MS = 60 * 60 * 1000;
 /** A claim older than this is a crashed run: the job may take it again. */
 const BATCH = 50;
+
+/** A request whose card is not saved: the batch cooker has not received it. */
+const AWAITING_CARD = {
+  status: 'pending',
+  paymentMethod: { not: null },
+  requestedAt: null,
+} as const;
 
 const REQUEST_SELECT = {
   id: true,
@@ -49,6 +59,9 @@ const REQUEST_SELECT = {
   stripeCustomerId: true,
   cardSetupSessionId: true,
   cardSavedAt: true,
+  cardFailedAt: true,
+  cardFailureCode: true,
+  createdAt: true,
   requestedAt: true,
   acceptBy: true,
   acceptedAt: true,
@@ -178,6 +191,30 @@ export class BookingRequestsService {
     return true;
   }
 
+  /**
+   * Webhook `setup_intent.setup_failed` for a booking card: the bank refused it. The
+   * client saw the error on the Stripe page and may be trying again there, so this only
+   * notes it; `inviteToRetryCard` writes to them if they stop there.
+   */
+  async handleSetupIntentFailed(intent: Stripe.SetupIntent): Promise<boolean> {
+    const bookingId = intent.metadata?.bookingId;
+    if (intent.metadata?.purpose !== 'booking_card' || !bookingId) return false;
+    const code = intent.last_setup_error?.code ?? null;
+    // A late or repeated event must not mark a card saved since, or a closed request.
+    await this.prisma.booking.updateMany({
+      where: { id: bookingId, status: 'pending', cardSavedAt: null },
+      data: { cardFailedAt: new Date(), cardFailureCode: code?.slice(0, 64) ?? null },
+    });
+    this.logger.warn({
+      event: 'booking.card_failed',
+      bookingId,
+      setupIntentId: intent.id,
+      code,
+      declineCode: intent.last_setup_error?.decline_code ?? null,
+    });
+    return true;
+  }
+
   private async saveCard(bookingId: string, intent: Stripe.SetupIntent) {
     const method = intent.payment_method;
     if (!method || typeof method === 'string') {
@@ -304,7 +341,8 @@ export class BookingRequestsService {
   // ── The jobs ──────────────────────────────────────────────────────────────
 
   /**
-   * Requests that wait: a card never saved is dropped after an hour; a batch cooker is
+   * Requests that wait: a card the bank refused is asked for again by email, once; a
+   * card never saved drops the request (`cardDeadline`) and tells the client; a batch cooker is
    * reminded halfway through their delay, once; at `acceptBy` the request expires and
    * the client is told nothing was charged.
    */
@@ -317,15 +355,8 @@ export class BookingRequestsService {
   async expireRequests(now: Date = new Date()) {
     const started = Date.now();
     try {
-      const abandoned = await this.prisma.booking.updateMany({
-        where: {
-          status: 'pending',
-          paymentMethod: { not: null },
-          requestedAt: null,
-          createdAt: { lte: new Date(now.getTime() - CARD_WAIT_MS) },
-        },
-        data: { status: 'cancelled' },
-      });
+      const retried = await this.inviteToRetryCard(now);
+      const abandoned = await this.dropWithoutCard(now);
 
       const toRemind = await this.prisma.booking.findMany({
         where: {
@@ -385,15 +416,16 @@ export class BookingRequestsService {
       }
       this.logger.log({
         event: 'job.booking_requests',
-        abandoned: abandoned.count,
+        retried,
+        abandoned,
         reminded,
         expired,
         ms: Date.now() - started,
       });
-      return { abandoned: abandoned.count, reminded, expired };
+      return { retried, abandoned, reminded, expired };
     } catch (error) {
       this.logger.error({ event: 'job.booking_requests_failed' }, stackOf(error));
-      return { abandoned: 0, reminded: 0, expired: 0 };
+      return { retried: 0, abandoned: 0, reminded: 0, expired: 0 };
     }
   }
 
@@ -535,6 +567,126 @@ export class BookingRequestsService {
       chefName: booking.chefProfile.displayName,
     });
     return 'card_failed';
+  }
+
+  /** The bank refused the card and the client stopped there: one email, one bell. */
+  private async inviteToRetryCard(now: Date): Promise<number> {
+    const rows = await this.prisma.booking.findMany({
+      where: {
+        ...AWAITING_CARD,
+        cardRetrySentAt: null,
+        cardFailedAt: { lte: new Date(now.getTime() - CARD_RETRY_MAIL_AFTER_MS) },
+      },
+      select: REQUEST_SELECT,
+      take: BATCH,
+    });
+    let sent = 0;
+    for (const booking of rows) {
+      const deadline = cardDeadline(booking);
+      if (deadline.getTime() <= now.getTime()) continue;
+      const claimed = await this.prisma.booking.updateMany({
+        where: { id: booking.id, ...AWAITING_CARD, cardRetrySentAt: null },
+        data: { cardRetrySentAt: now },
+      });
+      if (claimed.count !== 1) continue;
+      sent += 1;
+      await this.notify(booking.clientId, 'booking.card_failed', booking.id);
+      await this.tellCardNotSaved(booking, deadline);
+    }
+    return sent;
+  }
+
+  /** The wait for a card is over: the slot is freed and the client told, with a way back. */
+  private async dropWithoutCard(now: Date): Promise<number> {
+    const rows = await this.prisma.booking.findMany({
+      where: {
+        ...AWAITING_CARD,
+        // `cardDeadline`, as a filter.
+        createdAt: { lte: new Date(now.getTime() - CARD_WAIT_MS) },
+      },
+      select: REQUEST_SELECT,
+      take: BATCH,
+    });
+    let dropped = 0;
+    for (const booking of rows) {
+      if (await this.savedAtTheLastMinute(booking)) continue;
+      const done = await this.prisma.booking.updateMany({
+        where: { id: booking.id, ...AWAITING_CARD },
+        data: { status: 'cancelled' },
+      });
+      if (done.count !== 1) continue;
+      dropped += 1;
+      this.logger.log({ event: 'booking.card_abandoned', bookingId: booking.id });
+      await this.audit.record({
+        actorType: 'system',
+        action: 'booking.card_abandoned',
+        subjectType: 'booking',
+        subjectId: booking.id,
+        metadata: { cardFailureCode: booking.cardFailureCode },
+      });
+      await this.notify(booking.clientId, 'booking.card_abandoned', booking.id);
+      await this.tellCardNotSaved(booking, null);
+    }
+    return dropped;
+  }
+
+  /**
+   * Closes the Stripe page before the request is dropped, so no card can be saved on a
+   * cancelled booking. A page Stripe will not close may just have been completed: its
+   * card is then saved as the webhook would. True when the request must stay open.
+   */
+  private async savedAtTheLastMinute(booking: {
+    id: string;
+    cardSetupSessionId: string | null;
+  }): Promise<boolean> {
+    const sessionId = booking.cardSetupSessionId;
+    if (!sessionId?.startsWith('cs_') || !this.stripe.configured) return false;
+    const { sessions } = this.client().checkout;
+    try {
+      await sessions.expire(sessionId);
+      return false;
+    } catch {
+      // Already completed or expired: Stripe says which below.
+    }
+    try {
+      const session = await sessions.retrieve(sessionId, {
+        expand: ['setup_intent.payment_method'],
+      });
+      const intent = session.setup_intent as Stripe.SetupIntent | null;
+      if (session.status !== 'complete' || intent?.status !== 'succeeded') return false;
+      await this.saveCard(booking.id, intent);
+      return true;
+    } catch (error) {
+      this.logger.error(
+        { event: 'booking.card_page_unread', bookingId: booking.id },
+        stackOf(error),
+      );
+      // Unknown: the next run, ten minutes later, asks again.
+      return true;
+    }
+  }
+
+  private async tellCardNotSaved(
+    booking: {
+      id: string;
+      reference: string | null;
+      startsAt: Date;
+      cardFailedAt: Date | null;
+      cardFailureCode: string | null;
+      client: { email: string; fullName: string | null };
+      chefProfile: { displayName: string };
+    },
+    deadline: Date | null,
+  ) {
+    await this.mailer.cardNotSaved({
+      bookingId: booking.id,
+      reference: booking.reference,
+      startsAt: booking.startsAt,
+      client: booking.client,
+      chefName: booking.chefProfile.displayName,
+      reason: booking.cardFailedAt ? cardFailureReason(booking.cardFailureCode) : null,
+      deadline,
+    });
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────

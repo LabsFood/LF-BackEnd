@@ -275,6 +275,7 @@ export const envValidationSchema = Joi.object({
   BREVO_TPL_BOOKING_WITHDRAWAL_ADMIN: Joi.number().optional(),
   BREVO_TPL_BOOKING_REQUEST_CHEF: Joi.number().optional(),
   BREVO_TPL_BOOKING_REQUEST_DECLINED: Joi.number().optional(),
+  BREVO_TPL_BOOKING_CARD_NOT_SAVED: Joi.number().optional(),
   BREVO_TPL_BOOKING_CHARGE_FAILED: Joi.number().optional(),
   BREVO_TPL_BOOKING_CESU_REMINDER: Joi.number().optional(),
   BREVO_TPL_REVIEW_INVITE: Joi.number().optional(),

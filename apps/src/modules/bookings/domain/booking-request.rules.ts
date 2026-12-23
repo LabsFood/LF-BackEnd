@@ -19,10 +19,34 @@ const HOUR_MS = 60 * 60 * 1000;
 export const ACCEPT_WINDOW_MS = 48 * HOUR_MS;
 /** How long a request waits for its card before it is dropped. */
 export const CARD_WAIT_MS = HOUR_MS;
+/** The client may still be trying on the Stripe page: the email waits this long. */
+export const CARD_RETRY_MAIL_AFTER_MS = 15 * 60 * 1000;
 /** Under this much between acceptance and start, a card is charged at acceptance (7.3). */
 export const SHORT_NOTICE_MS = 48 * HOUR_MS;
 /** How long a CESU client has after the session to declare, before the card pays (7.5). */
 export const CESU_GRACE_MS = 48 * HOUR_MS;
+
+/** When a request with no card saved is dropped, refused by the bank or not (MajorD, 23/12). */
+export function cardDeadline(booking: { createdAt: Date }): Date {
+  return new Date(booking.createdAt.getTime() + CARD_WAIT_MS);
+}
+
+export type CardFailureReason = 'authentication' | 'declined' | 'other';
+
+/** Stripe's error code, as the three cases the screens tell apart. */
+export function cardFailureReason(code: string | null): CardFailureReason {
+  if (code?.includes('authentication')) return 'authentication';
+  return code?.includes('declined') ? 'declined' : 'other';
+}
+
+/** Cancelled before its card was saved: the batch cooker never received the request. */
+export const neverSent = (
+  booking: Pick<RequestFacts, 'status' | 'requestedAt' | 'refusedAt' | 'paymentMethod'>,
+): boolean =>
+  !!booking.paymentMethod &&
+  booking.status === 'cancelled' &&
+  !booking.requestedAt &&
+  !booking.refusedAt;
 
 export function acceptBy(requestedAt: Date, startsAt: Date): Date {
   return new Date(Math.min(requestedAt.getTime() + ACCEPT_WINDOW_MS, startsAt.getTime()));

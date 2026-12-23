@@ -4,7 +4,13 @@ import {
   toCancellationChargeView,
 } from './booking-cancellations.service';
 import { chefShops } from './domain/contract.rules';
-import { chargeDueAt, requestState } from './domain/booking-request.rules';
+import {
+  cardDeadline,
+  cardFailureReason,
+  chargeDueAt,
+  neverSent,
+  requestState,
+} from './domain/booking-request.rules';
 import { ymd } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
 import {
@@ -329,6 +335,22 @@ export function toBookingListItem(
       ? {
           paymentMethod: booking.paymentMethod,
           state: requestState(booking),
+          /**
+           * `state` reads `refused` for a request cancelled before its card was saved:
+           * true here says the batch cooker never received it.
+           */
+          neverSent: neverSent(booking),
+          /** Until when the card can be saved; null once saved or closed. */
+          cardDeadline:
+            requestState(booking) === 'awaiting_card' ? cardDeadline(booking) : null,
+          /** The bank's last refusal while no card is saved. Not for the batch cooker. */
+          cardFailure:
+            audience !== 'chef' && booking.cardFailedAt && !booking.cardSavedAt
+              ? {
+                  at: booking.cardFailedAt,
+                  reason: cardFailureReason(booking.cardFailureCode),
+                }
+              : null,
           card: booking.cardLast4
             ? { brand: booking.cardBrand, last4: booking.cardLast4 }
             : null,

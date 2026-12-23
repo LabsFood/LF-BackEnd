@@ -132,7 +132,8 @@ export class StripeWebhooksService {
         await this.commissionDebits.handleMandateUpdated(event.data.object);
         return;
       case 'setup_intent.setup_failed': {
-        // The chef saw the error on the Stripe page and can sign again; the mandate row
+        if (await this.bookingRequests.handleSetupIntentFailed(event.data.object)) return;
+        // A chef's mandate: they saw the error on the Stripe page and can sign again; the mandate row
         // is left as it was. Logged so repeated failures for one chef show up.
         const intent = event.data.object;
         this.logger.warn({
