@@ -18,6 +18,8 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:e2e": "jest --config ./test/jest-e2e.json",
+    "load:test": "node scripts/load-test.mjs",
+    "openapi:export": "ts-node --transpile-only --compiler-options '{\"module\":\"CommonJS\"}' scripts/export-openapi.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",

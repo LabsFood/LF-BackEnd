@@ -213,6 +213,8 @@ export interface AppConfig {
   supabase: {
     /** Runtime app connection — Supabase pooler (6543) in cloud; direct OK locally. */
     dbUrl: string;
+    /** Connections this process keeps to Postgres (`DB_POOL_MAX`). */
+    poolMax: number;
     /** Prisma migrate — direct session (5432) on Supabase; falls back to dbUrl locally. */
     migrationDbUrl: string;
     url?: string;
@@ -418,6 +420,7 @@ export const configLoader = (): AppConfig => ({
   },
   supabase: {
     dbUrl: process.env.SUPABASE_DB_URL ?? '',
+    poolMax: Number(process.env.DB_POOL_MAX ?? 30),
     migrationDbUrl:
       process.env.SUPABASE_DB_MIGRATION_URL ??
       process.env.SUPABASE_DB_URL ??

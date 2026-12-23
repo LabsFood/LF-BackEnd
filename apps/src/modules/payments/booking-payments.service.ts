@@ -14,6 +14,7 @@ import { SentryCron } from '@sentry/nestjs';
 import { CARD_ONLY_OUTSIDE_FRANCE } from '../../common/commune.rules';
 import { cardOnlyForClient } from '../users/french-tax-resident';
 import { AuditService } from '../../common/audit/audit.service';
+import { withJobLease } from '../../common/jobs/job-lease';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TAX_CREDIT_BPS } from '../platform-settings/pricing.constants';
@@ -44,6 +45,9 @@ import { htOf, SERVICE_VAT_RATE_BPS, withheldCommission } from './payouts/net-pr
 import { sasIdentity } from './sas-identity';
 
 const BPS = 10_000;
+
+/** Under the 30 minutes between two runs, above the longest one. */
+const URSSAF_LEASE_MS = 25 * 60_000;
 
 const BOOKING_PAY_INCLUDE = {
   chefProfile: {
@@ -606,11 +610,20 @@ export class BookingPaymentsService {
     maxRuntime: 10,
     failureIssueThreshold: 2,
   })
-  refreshUrssafPayments(): Promise<Record<string, number>> {
-    return this.requests.refreshPending((paymentId, outcome, reason) =>
-      this.recordUrssafOutcome(paymentId, outcome, reason),
+  async refreshUrssafPayments(): Promise<Record<string, number>> {
+    // One replica at a time: a request goes to URSSAF before its reference is written.
+    const counts = await withJobLease(
+      this.prisma,
+      'urssaf-payments-refresh',
+      URSSAF_LEASE_MS,
+      () =>
+        this.requests.refreshPending((paymentId, outcome, reason) =>
+          this.recordUrssafOutcome(paymentId, outcome, reason),
+        ),
     );
+    return counts ?? { skipped: 1 };
   }
+
   /**
    * After a session invoice is uploaded: its immediate-advance request, held for it,
    * goes to URSSAF now rather than at the next run of the job. Never throws.

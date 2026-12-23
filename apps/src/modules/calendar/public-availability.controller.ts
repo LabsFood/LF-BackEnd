@@ -7,17 +7,20 @@ import {
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
-import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';
 
 import { TAGS } from '../../common/swagger/tags';
+import { browseTracker } from '../../common/throttling/caller-tracker';
 import { AvailabilityService } from './availability.service';
 import { PublicSlotsQueryDto } from './dto/availability.dto';
 
 /** No token: what a visitor sees before booking. Free start times only, never why. */
 @Controller('chefs')
-// Public and unauthenticated: rate-limited per route and IP.
+// Public: rate-limited per route, and per account or IP.
 @UseGuards(ThrottlerGuard)
-@Throttle({ register: { limit: 30, ttl: 60_000 } })
+@Throttle({ register: { limit: 30, ttl: 60_000, getTracker: browseTracker } })
+// `ThrottlerGuard` applies every named limit: without this, `payments` (20 a minute) wins.
+@SkipThrottle({ payments: true })
 export class PublicAvailabilityController {
   constructor(private readonly availability: AvailabilityService) {}
 

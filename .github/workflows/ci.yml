@@ -47,6 +47,48 @@ jobs:
       # ts-jest type-checks the specs; `nest build` in the image covers src.
       - run: npx jest --ci
 
+  api-compat:
+    name: API compatible with production
+    # An installed app cannot be updated from here: what production answers today, the
+    # next release must still answer. See docs/compatibilite-api.md.
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      # Read by prisma.config.ts; nothing connects.
+      SUPABASE_DB_URL: postgresql://ci:ci@localhost:5432/ci
+      ENVIRONMENT: test
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: main
+          path: base
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: apps/package-lock.json
+      - name: Document of this branch
+        working-directory: apps
+        run: npm ci && npm run openapi:export -- "$RUNNER_TEMP/head.json"
+      - name: Document of main
+        working-directory: base/apps
+        # The script of this branch: main may not have it yet.
+        run: |
+          cp ../../apps/scripts/export-openapi.ts scripts/
+          npm ci
+          npx ts-node --transpile-only --compiler-options '{"module":"CommonJS"}' \
+            scripts/export-openapi.ts "$RUNNER_TEMP/main.json"
+      - name: Compare
+        run: |
+          go install github.com/oasdiff/oasdiff@v1.46.0
+          "$(go env GOPATH)/bin/oasdiff" breaking \
+            "$RUNNER_TEMP/main.json" "$RUNNER_TEMP/head.json" \
+            --unmatch-path '^/admin/' \
+            --severity-levels .github/api-compat/severity.txt \
+            --err-ignore .github/api-compat/accepted.txt \
+            --fail-on ERR
+
   sast:
     name: SAST (Semgrep, OWASP Top 10)
     runs-on: ubuntu-latest

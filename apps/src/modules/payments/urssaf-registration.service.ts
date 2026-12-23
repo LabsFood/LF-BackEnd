@@ -8,6 +8,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { SentryCron } from '@sentry/nestjs';
 
 import { AuditService } from '../../common/audit/audit.service';
+import { withJobLease } from '../../common/jobs/job-lease';
 import { stackOf } from '../../common/logging/app-logger';
 import { currentRequest, runInJobContext } from '../../common/logging/request-context';
 import { GeoService } from '../../integrations/geo.service';
@@ -32,6 +33,8 @@ const PROBLEM_MESSAGES: Record<string, string> = {
 
 /** Clients checked per run: method 020 allows 300 calls a minute. */
 const BATCH = 100;
+/** Under the 30 minutes between two runs, above the longest one. */
+const URSSAF_LEASE_MS = 25 * 60_000;
 
 /**
  * Method 010 (register a client) and 020 (may we transmit for them?), in `sandbox`
@@ -160,12 +163,18 @@ export class UrssafRegistrationService {
     maxRuntime: 10,
     failureIssueThreshold: 2,
   })
-  refreshPending(): Promise<Record<string, number>> {
-    if (!this.urssaf.callsApi) return Promise.resolve({ skipped: 1 });
+  async refreshPending(): Promise<Record<string, number>> {
+    if (!this.urssaf.callsApi) return { skipped: 1 };
+    // One replica at a time: a client is registered before their URSSAF id is written.
+    const run = () =>
+      withJobLease(this.prisma, 'urssaf-links-refresh', URSSAF_LEASE_MS, () =>
+        this.refreshRun(),
+      );
     // Run from the console, the admin's request id already ties the run together.
-    return currentRequest()
-      ? this.refreshRun()
-      : runInJobContext('urssaf-links-refresh', () => this.refreshRun());
+    const counts = await (currentRequest()
+      ? run()
+      : runInJobContext('urssaf-links-refresh', run));
+    return counts ?? { skipped: 1 };
   }
 
   private async refreshRun(): Promise<Record<string, number>> {

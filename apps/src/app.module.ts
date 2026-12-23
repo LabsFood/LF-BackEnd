@@ -6,6 +6,7 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { SentryModule } from '@sentry/nestjs/setup';
 
 import { AuditModule } from './common/audit/audit.module';
+import { globalTracker, routeTracker } from './common/throttling/caller-tracker';
 import {
   GLOBAL_THROTTLER,
   GlobalThrottlerGuard,
@@ -45,6 +46,7 @@ import { AiModule } from './modules/ai/ai.module';
 import { RecipeImportModule } from './modules/recipe-import/recipe-import.module';
 import { InvalidateVitrineInterceptor } from './redis/invalidate-vitrine.interceptor';
 import { RedisModule } from './redis/redis.module';
+import { RedisThrottlerStorage } from './redis/redis-throttler.storage';
 
 @Module({
   imports: [
@@ -59,14 +61,17 @@ import { RedisModule } from './redis/redis.module';
       validationOptions: { allowUnknown: true, abortEarly: false },
       cache: true,
     }),
-    // `global` caps every HTTP route per IP (GlobalThrottlerGuard, below). The
+    // `global` caps every HTTP route per account, or per IP when signed out
+    // (GlobalThrottlerGuard, below). Counted in Redis, across replicas. The
     // tight `register` and `payments` limits apply only where `ThrottlerGuard`
     // is attached (registration, candidatures, payments, public pages).
     ThrottlerModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
+      inject: [ConfigService, RedisThrottlerStorage],
+      useFactory: (config: ConfigService, storage: RedisThrottlerStorage) => ({
+        storage,
+        getTracker: routeTracker,
         throttlers: [
-          { ...GLOBAL_THROTTLER },
+          { ...GLOBAL_THROTTLER, getTracker: (req) => globalTracker(req, config) },
           {
             name: 'register',
             ttl: config.get<number>('registerThrottle.ttlMs', 3_600_000),

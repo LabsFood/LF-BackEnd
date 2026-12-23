@@ -3,12 +3,10 @@ import { ThrottlerGuard } from '@nestjs/throttler';
 import type { ThrottlerRequest } from '@nestjs/throttler';
 
 /**
- * Per-IP ceiling on every HTTP route, registered as `APP_GUARD`. Generous on
+ * Ceiling on every HTTP route, registered as `APP_GUARD`: per account, or per IP when
+ * signed out (`globalTracker`), counted in Redis (`RedisThrottlerStorage`). Generous on
  * purpose: it stops enumeration and brute force, while the tight route-level
  * limits (`register`, `payments`) stay where `ThrottlerGuard` is attached.
- *
- * ponytail: in-memory per replica (develop runs 2), so the real ceiling is
- * limit × replicas; move to a Redis storage if that matters.
  */
 export const GLOBAL_THROTTLER = { name: 'global', ttl: 60_000, limit: 300 } as const;
 
