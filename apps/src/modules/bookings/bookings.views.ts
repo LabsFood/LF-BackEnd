@@ -18,6 +18,7 @@ import { shortName } from '../messaging/domain/messaging.rules';
 import { CHEF_CESU_INFO_SELECT, toChefCesuInfo } from '../payments/chef-cesu-info';
 import { ACCEPTED_OFFER } from '../payments/commission-policy';
 import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.views';
+import { kitchenView } from '../users/domain/kitchen.rules';
 import { bookingEarnings, type EarningsRates } from './domain/earnings';
 import { menuFreeze } from './domain/menu-freeze.rules';
 import {
@@ -155,10 +156,24 @@ export const BOOKING_DETAIL_INCLUDE = {
   client: {
     select: {
       ...BOOKING_LIST_INCLUDE.client.select,
-      clientProfile: { select: { ...CLIENT_ALLERGY_SELECT, dietaryPreferences: true } },
+      clientProfile: {
+        select: {
+          ...CLIENT_ALLERGY_SELECT,
+          dietaryPreferences: true,
+          kitchenEquipment: true,
+          kitchenEquipmentAt: true,
+          kitchenNotes: true,
+        },
+      },
     },
   },
   photos: { orderBy: { takenAt: 'asc' } },
+  // « À prévoir pour la prochaine session »: the notes this prestation took along.
+  clientMemos: {
+    orderBy: { createdAt: 'asc' },
+    take: 20,
+    select: { id: true, body: true, createdAt: true },
+  },
   // A new time waiting for an answer: one at most.
   // Every move asked for, newest first: the pending one, the history, the limits.
   reschedules: { orderBy: { createdAt: 'desc' }, take: 20, select: RESCHEDULE_VIEW },
@@ -381,6 +396,16 @@ export function toBookingDetail(
         ...(profile?.dietaryPreferences ?? []),
         ...(booking.quote?.diet ?? []),
       ]),
+      /** « Votre cuisine »: `equipment` is null while the client never answered. */
+      kitchen: {
+        equipment: profile ? kitchenView(profile) : null,
+        notes: profile?.kitchenNotes ?? null,
+      },
+      clientNotes: booking.clientMemos.map((memo) => ({
+        id: memo.id,
+        text: memo.body,
+        createdAt: memo.createdAt,
+      })),
     }),
     /**
      * The batch cooker's last report (« Signaler un problème »), null when none: the

@@ -439,8 +439,18 @@ export class UsersService {
           favorites: [],
           spiceLevel: null,
           kitchenNotes: null,
+          kitchenEquipment: [],
+          kitchenEquipmentAt: null,
+          tasteConsentAt: null,
+          tasteConsentVersion: null,
+          tasteReadUntil: null,
+          menuPreparedOn: null,
         },
       }),
+      // The menus being prepared, the notes and the tastes Artemis kept go at once.
+      this.prisma.mealPlan.deleteMany({ where: { clientId: user.id } }),
+      this.prisma.clientTasteNote.deleteMany({ where: { clientId: user.id } }),
+      this.prisma.clientMemo.deleteMany({ where: { clientId: user.id } }),
       this.prisma.chefProfile.updateMany({
         where: { userId: user.id },
         data: { isActive: false, isVerified: false },
@@ -731,6 +741,7 @@ export class UsersService {
       consent,
       consentVersion,
       frenchTaxResident,
+      kitchenEquipment,
       ...fields
     } = payload;
 
@@ -760,7 +771,11 @@ export class UsersService {
                 )?.frenchTaxResidentAt ?? new Date())
               : null,
           };
-    const profileFields = { ...fields, ...consentStamp, ...taxResidence };
+    const kitchen = kitchenEquipment && {
+      kitchenEquipment,
+      kitchenEquipmentAt: new Date(),
+    };
+    const profileFields = { ...fields, ...consentStamp, ...taxResidence, ...kitchen };
     // The town must be a commune of the postcode; the half not sent is the one on file.
     if (
       profileFields.addressCity !== undefined ||
@@ -796,6 +811,7 @@ export class UsersService {
         householdKids: profileFields.householdKids,
         ...consentStamp,
         ...taxResidence,
+        ...kitchen,
       },
     });
   }

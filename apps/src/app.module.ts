@@ -33,6 +33,9 @@ import { ChefOnboardingModule } from './modules/chef-onboarding/chef-onboarding.
 import { DishesModule } from './modules/dishes/dishes.module';
 import { ServiceOffersModule } from './modules/service-offers/service-offers.module';
 import { UsersModule } from './modules/users/users.module';
+import { ChefAssistantModule } from './modules/chef-assistant/chef-assistant.module';
+import { HouseholdModule } from './modules/household/household.module';
+import { MealPlansModule } from './modules/meal-plans/meal-plans.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { AllergiesModule } from './modules/allergies/allergies.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -93,6 +96,9 @@ import { RedisModule } from './redis/redis.module';
     ShoppingListsModule,
     QuotesModule,
     StatsModule,
+    HouseholdModule,
+    MealPlansModule,
+    ChefAssistantModule,
     BookingsModule,
     CalendarModule,
     ChefOnboardingModule,

@@ -80,7 +80,13 @@ const row = (overrides: Record<string, unknown> = {}) => ({
     fullName: 'Sophie Martin',
     email: 'sophie@example.com',
     avatarUrl: null,
-    clientProfile: { ...DECLARED, dietaryPreferences: ['halal'] },
+    clientProfile: {
+      ...DECLARED,
+      dietaryPreferences: ['halal'],
+      kitchenEquipment: ['oven'],
+      kitchenEquipmentAt: new Date('2026-12-01T10:00:00.000Z'),
+      kitchenNotes: 'Le four chauffe fort.',
+    },
   },
   chefProfile: {
     id: 'chef-1',
@@ -100,6 +106,7 @@ const row = (overrides: Record<string, unknown> = {}) => ({
   _count: { bookingMeals: 0 },
   bookingMeals: [],
   photos: [],
+  clientMemos: [],
   reschedules: [],
   ...overrides,
 });
@@ -160,6 +167,7 @@ describe('BookingsService', () => {
       clientProfile: { findUnique: jest.fn().mockResolvedValue(DECLARED) },
       payment: { count: jest.fn().mockResolvedValue(0) },
       platformSetting: { findUnique: jest.fn().mockResolvedValue(null) },
+      clientMemo: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       commissionInvoice: { findFirst: jest.fn().mockResolvedValue(null) },
       commission: { findFirst: jest.fn().mockResolvedValue(null) },
       bookingMeal: {
@@ -343,12 +351,43 @@ describe('BookingsService', () => {
         diets: ['halal'],
       });
     });
+
+    it('shows the batch cooker the kitchen and the notes, never the client', async () => {
+      prisma.booking.findFirst.mockResolvedValue(
+        row({
+          clientMemos: [{ id: 'memo-1', body: 'Penser au goûter', createdAt: START }],
+        }),
+      );
+
+      const chef = await service.detailFor('chef', 'clerk_1', 'booking-1');
+      const client = await service.detailFor('client', 'clerk_1', 'booking-1');
+
+      expect(chef).toMatchObject({
+        kitchen: { notes: 'Le four chauffe fort.' },
+        clientNotes: [{ id: 'memo-1', text: 'Penser au goûter' }],
+      });
+      expect(client).not.toHaveProperty('clientNotes');
+    });
   });
 
   describe('create', () => {
     beforeCgvV1();
 
     const dto = { serviceOfferId: 'offer-1', startsAt: START };
+
+    it('takes the client’s open notes along, never when a batch cooker books', async () => {
+      await service.create('client', 'clerk_1', dto);
+
+      expect(prisma.clientMemo.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: { takenAt: expect.any(Date), bookingId: 'booking-1' },
+        }),
+      );
+      prisma.clientMemo.updateMany.mockClear();
+      prisma.booking.count.mockResolvedValue(1);
+      await service.create('chef', 'clerk_1', { ...dto, clientId: 'client-1' });
+      expect(prisma.clientMemo.updateMany).not.toHaveBeenCalled();
+    });
 
     it('opens a pending booking priced from the offer, ending after its duration', async () => {
       await service.create('client', 'clerk_1', dto);
