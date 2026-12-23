@@ -358,6 +358,17 @@ export class UpdateMealDto extends PartialType(CreateMealDto) {
  * Shape of a meal record as returned by the admin endpoints. Documentation only:
  * handlers return the Prisma record directly, there is no serialization layer.
  */
+/** `GET /admin/meals`. */
+export class ListMealsQueryDto {
+  @ApiPropertyOptional({
+    enum: ['list'],
+    description: '`list`: without the recipe, for a screen that lists the meals.',
+  })
+  @IsOptional()
+  @IsIn(['list'])
+  view?: 'list';
+}
+
 export class MealResponseDto {
   @ApiProperty({ format: 'uuid', example: 'd3eebc99-9c0b-4ef8-bb6d-6bb9bd380a44' })
   id!: string;

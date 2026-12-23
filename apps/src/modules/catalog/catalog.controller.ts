@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import {
@@ -38,6 +39,7 @@ import {
 import {
   CreateMealDto,
   CreateMenuWeekDto,
+  ListMealsQueryDto,
   MealResponseDto,
   UpdateMealDto,
   UpdateMenuWeekDto,
@@ -181,16 +183,43 @@ export class CatalogController {
     description:
       "Every Lab's Food meal, whatever its status, newest first. Not paginated.\n\n" +
       "Batch cookers' own dishes are not listed here, and these routes cannot change " +
-      'them.',
+      'them.\n\n' +
+      'The recipe makes a meal heavy, so a screen that shows a list sends ' +
+      '`?view=list`: each meal then comes without its recipe and ' +
+      'classification, and `readiness` only says `ready`. Read one meal in full with ' +
+      '`GET /admin/meals/{id}`.',
   })
   @ApiOkResponse({
-    description: 'The meals.',
+    description: 'The meals. With `view=list`, only the fields of a list row.',
     type: [MealResponseDto],
   })
   @ApiAdminAuthResponses()
-  async listMeals() {
+  async listMeals(@Query() query: ListMealsQueryDto) {
+    if (query.view === 'list') return this.catalog.listMealSummaries();
     const days = await this.catalog.fridgeAlertDays();
     return (await this.catalog.listMeals()).map((meal) => toLabsFoodMealView(meal, days));
+  }
+
+  @Get('admin/meals/:id')
+  @ApiTags(TAGS.adminCatalog)
+  @ApiBearerAuth()
+  @UseGuards(ClerkAuthGuard, AdminGuard)
+  @ApiOperation({
+    summary: 'Get a meal',
+    description:
+      "One Lab's Food meal in full, with its recipe, its readiness and the " +
+      '`lockVersion` a save sends back.',
+  })
+  @ApiMealIdParam()
+  @ApiOkResponse({ description: 'The meal.', type: MealResponseDto })
+  @ApiNotFoundResponse({ description: 'No meal with this id.' })
+  @ApiForbiddenResponse(NOT_LABS_FOOD)
+  @ApiAdminAuthResponses()
+  async getMeal(@Param('id', ParseUUIDPipe) id: string) {
+    return toLabsFoodMealView(
+      await this.catalog.getMeal(id),
+      await this.catalog.fridgeAlertDays(),
+    );
   }
 
   @Post('admin/meals')

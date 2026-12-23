@@ -28,7 +28,7 @@ import {
   recipeConflict,
   recipeNotReady,
 } from '../dishes/domain/content.errors';
-import { ReadinessDish } from '../dishes/domain/dishes.rules';
+import { readiness, ReadinessDish } from '../dishes/domain/dishes.rules';
 import { publicationProblems } from '../dishes/domain/menus.rules';
 import { SuggestionsService } from '../dishes/suggestions.service';
 import {
@@ -46,12 +46,57 @@ const LABS_FOOD = { chefProfileId: null };
 
 const WITH_MEALS = { meals: { include: { meal: true } } } as const;
 
+/**
+ * What a list row shows. The recipe (`ingredients`, `steps` and the rest) is most of a
+ * meal's weight: left out here, it is not read from Postgres either.
+ */
+const LIST_COLUMNS = {
+  id: true,
+  offeredToChefProfileId: true,
+  name: true,
+  description: true,
+  imageUrl: true,
+  continent: true,
+  country: true,
+  portions: true,
+  prepTime: true,
+  cookTime: true,
+  dietaryTags: true,
+  customDiets: true,
+  // Shown in the menu composer, next to each meal.
+  allergens: true,
+  allergensNone: true,
+  customAllergens: true,
+  category: true,
+  calories: true,
+  difficulty: true,
+  isFeatured: true,
+  status: true,
+  publishedAt: true,
+  lockVersion: true,
+  createdAt: true,
+  updatedAt: true,
+} as const satisfies Prisma.MealSelect;
+
+type ListRow = Prisma.MealGetPayload<{ select: typeof LIST_COLUMNS }>;
+
+/** Changes whenever the row is saved: `updatedAt` moves on every Prisma write. */
+const revisionOf = (row: Pick<Meal, 'updatedAt' | 'lockVersion'>) =>
+  `${row.updatedAt.getTime()}:${row.lockVersion}`;
+
 export const NOT_LABS_FOOD =
   "This dish belongs to a batch cooker. Only Lab's Food meals can be changed here.";
 
 @Injectable()
 export class CatalogService {
   private readonly logger = new Logger(CatalogService.name);
+
+  /**
+   * "Prête" per meal, for the light list: it is computed from the whole recipe, so it
+   * is kept with the revision it was computed on, and only meals saved since are read
+   * again in full. Per process: another replica, or a restart, fills its own.
+   */
+  private readyByMeal = new Map<string, { revision: string; ready: boolean }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -68,6 +113,47 @@ export class CatalogService {
       where: LABS_FOOD,
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  /** The same meals without their recipe, for the console's lists. */
+  async listMealSummaries() {
+    const rows = await this.prisma.meal.findMany({
+      where: LABS_FOOD,
+      orderBy: { createdAt: 'desc' },
+      select: LIST_COLUMNS,
+    });
+    const ready = await this.readyFor(rows);
+    return rows.map((row) => ({
+      ...row,
+      readiness: { ready: ready.get(row.id)?.ready ?? false },
+    }));
+  }
+
+  async getMeal(id: string) {
+    const meal = await this.prisma.meal.findFirst({ where: { id, ...LABS_FOOD } });
+    return meal ?? this.explainMissing(id);
+  }
+
+  private async readyFor(rows: ListRow[]) {
+    const stale = rows.filter(
+      (row) => this.readyByMeal.get(row.id)?.revision !== revisionOf(row),
+    );
+    const read = stale.length
+      ? await this.prisma.meal.findMany({
+          where: { id: { in: stale.map((row) => row.id) } },
+        })
+      : [];
+    const next = new Map<string, { revision: string; ready: boolean }>();
+    for (const row of rows) {
+      const known = this.readyByMeal.get(row.id);
+      if (known) next.set(row.id, known);
+    }
+    for (const meal of read) {
+      next.set(meal.id, { revision: revisionOf(meal), ready: readiness(meal).ready });
+    }
+    // Replaced whole, so a deleted meal does not stay in memory.
+    this.readyByMeal = next;
+    return next;
   }
 
   /**
