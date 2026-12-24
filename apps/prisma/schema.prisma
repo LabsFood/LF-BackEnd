@@ -32,6 +32,7 @@ model User {
   /// When the archive was anonymised: name, contact details and messages erased.
   anonymisedAt               DateTime?                 @map("anonymised_at") @db.Timestamptz(6)
   bookingsAsClient           Booking[]                 @relation("BookingClient")
+  ownClientOf                ChefOwnClient[]
   paymentInvoices            PaymentInvoice[]
   catalogIngredientsCreated  CatalogIngredient[]       @relation("CatalogIngredientCreatedBy")
   catalogIngredientsReviewed CatalogIngredient[]       @relation("CatalogIngredientReviewedBy")
@@ -65,103 +66,127 @@ model User {
 }
 
 model ChefProfile {
-  id                     String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId                 String                      @unique(map: "uq_chef_profiles_user_id") @map("user_id") @db.Uuid
-  displayName            String                      @map("display_name") @db.VarChar(255)
+  id                      String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId                  String                      @unique(map: "uq_chef_profiles_user_id") @map("user_id") @db.Uuid
+  displayName             String                      @map("display_name") @db.VarChar(255)
   /// The public showcase slug (`/menu/<city page>/<slug>` on the client site):
   /// first name and a three-letter trigram of the last name (`camille-rou`), taken
   /// the first time the profile is listed and never changed (MajorD, 02/12).
-  publicSlug             String?                     @unique(map: "uq_chef_profiles_public_slug") @map("public_slug") @db.VarChar(80)
-  bio                    String?
-  city                   String?                     @db.VarChar(120)
-  serviceRadiusKm        Int                         @default(10) @map("service_radius_km")
+  publicSlug              String?                     @unique(map: "uq_chef_profiles_public_slug") @map("public_slug") @db.VarChar(80)
+  bio                     String?
+  city                    String?                     @db.VarChar(120)
+  serviceRadiusKm         Int                         @default(10) @map("service_radius_km")
   /// Means of payment the batch cooker takes besides the card (MajorD, 08/12/2026):
   /// they choose them in « Mode de rémunération », and a client only sees those. On by
   /// default, so nothing changes for a cook who never touches them. Later gated by tier.
   cesuEnabled             Boolean                     @default(true) @map("cesu_enabled")
   immediateAdvanceEnabled Boolean                     @default(true) @map("immediate_advance_enabled")
   /// Languages spoken with clients: codes from `GET /referentials/languages`.
-  languages              String[]                    @default([])
+  languages               String[]                    @default([])
   /// What this batch cooker always brings (salt, oil…): names as typed. A computed
   /// shopping line with the same name (case and accents aside) is `providedByChef`.
-  pantryStaples          String[]                    @default([]) @map("pantry_staples")
-  isActive               Boolean                     @default(false) @map("is_active")
-  isVerified             Boolean                     @default(false) @map("is_verified")
-  cronofyProfileId       String?                     @map("cronofy_profile_id") @db.VarChar(128)
-  stripeAccountId        String?                     @map("stripe_account_id") @db.VarChar(128)
+  pantryStaples           String[]                    @default([]) @map("pantry_staples")
+  isActive                Boolean                     @default(false) @map("is_active")
+  isVerified              Boolean                     @default(false) @map("is_verified")
+  cronofyProfileId        String?                     @map("cronofy_profile_id") @db.VarChar(128)
+  stripeAccountId         String?                     @map("stripe_account_id") @db.VarChar(128)
   /// Zones the chef covers, copied from the approved candidature. Shape matches
   /// `chef_applications.intervention_zones`.
-  interventionZones      Json                        @default("[]") @map("intervention_zones")
+  interventionZones       Json                        @default("[]") @map("intervention_zones")
   /// Service-a-la-personne declaration route, carried over from the candidature.
-  sapPath                SapPath?                    @map("sap_path")
-  sapDeclarationNumber   String?                     @map("sap_declaration_number") @db.VarChar(16)
+  sapPath                 SapPath?                    @map("sap_path")
+  sapDeclarationNumber    String?                     @map("sap_declaration_number") @db.VarChar(16)
   /// CGV art. 3.2: the identity shown to a client before any booking. Entered by the
   /// chef (`PATCH /me/chef-profile/legal`); `siren` and `legalStatus` are prefilled
   /// at approval. Shown as far as filled: a gap never blocks a booking (2026-11-11).
   /// Company name, or « Prénom Nom EI ».
-  legalName              String?                     @map("legal_name") @db.VarChar(160)
+  legalName               String?                     @map("legal_name") @db.VarChar(160)
   /// One of `CHEF_LEGAL_STATUSES` (users/chef-legal.views.ts).
-  legalStatus            String?                     @map("legal_status") @db.VarChar(32)
-  siren                  String?                     @db.VarChar(9)
+  legalStatus             String?                     @map("legal_status") @db.VarChar(32)
+  siren                   String?                     @db.VarChar(9)
   /// The professional address, published as is: never copied from the candidature,
   /// which is often the chef's home.
-  businessAddress        String?                     @map("business_address") @db.VarChar(255)
+  businessAddress         String?                     @map("business_address") @db.VarChar(255)
   /// `franchise` (« TVA non applicable, article 293 B du CGI ») or `subject`.
-  vatRegime              String?                     @map("vat_regime") @db.VarChar(16)
-  vatNumber              String?                     @map("vat_number") @db.VarChar(16)
-  insurerName            String?                     @map("insurer_name") @db.VarChar(120)
+  vatRegime               String?                     @map("vat_regime") @db.VarChar(16)
+  vatNumber               String?                     @map("vat_number") @db.VarChar(16)
+  insurerName             String?                     @map("insurer_name") @db.VarChar(120)
   /// What the professional insurance covers, as the chef words it.
-  insuranceCoverage      String?                     @map("insurance_coverage") @db.VarChar(255)
+  insuranceCoverage       String?                     @map("insurance_coverage") @db.VarChar(255)
   /// The chef's own consumer mediator (CGV art. 23.2), not Lab's Food's.
-  mediatorName           String?                     @map("mediator_name") @db.VarChar(160)
-  mediatorUrl            String?                     @map("mediator_url") @db.VarChar(255)
+  mediatorName            String?                     @map("mediator_name") @db.VarChar(160)
+  mediatorUrl             String?                     @map("mediator_url") @db.VarChar(255)
   /// Set by the daily dossier job when a blocking document expires, cleared when a
   /// valid one is deposited. Distinguishes an automatic suspension from an admin
   /// deactivation: only an automatic one may be undone automatically.
-  autoSuspendedAt        DateTime?                   @map("auto_suspended_at") @db.Timestamptz(6)
+  autoSuspendedAt         DateTime?                   @map("auto_suspended_at") @db.Timestamptz(6)
   /// Recettes R34: set by an admin. The label shown comes from the `chef_tiers`
-  /// platform setting. No billing and no publication rule hang on it yet.
-  tier                   ChefTier                    @default(tier_1)
-  createdAt              DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt              DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  bookings               Booking[]                   @relation("BookingChefProfile")
-  user                   User                        @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_profiles_user_id")
-  serviceOffers          ServiceOffer[]
-  documents              ChefDocument[]
-  application            ChefApplication?            @relation("ChefProfileApplication")
-  dishes                 Meal[]                      @relation("MealOwner")
-  menus                  Menu[]                      @relation("MenuOwner")
-  dishesOffered          Meal[]                      @relation("MealOffer")
-  menusOffered           Menu[]                      @relation("MenuOffer")
-  showcaseWeeks          ChefShowcaseWeek[]
-  conversations          Conversation[]              @relation("ConversationChefProfile")
-  quoteOffers            QuoteOffer[]                @relation("QuoteOfferChefProfile")
+  /// platform setting; the commission from `chef_tier_grid` once it is active. No
+  /// publication rule hangs on it yet. The batch cooker changes it themselves by
+  /// subscribing (`chef_subscriptions`).
+  tier                    ChefTier                    @default(tier_1)
+  /// The batch cooker paused their activity (MajorD, 22/12/2026): storefront off, tier 1,
+  /// nothing charged. Only they undo it, never the dossier job nor an admin switch.
+  pausedAt                DateTime?                   @map("paused_at") @db.Timestamptz(6)
+  subscription            ChefSubscription?
+  subscriptionCharges     ChefSubscriptionCharge[]
+  monthlyStatements       ChefMonthlyStatement[]
+  createdAt               DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  bookings                Booking[]                   @relation("BookingChefProfile")
+  user                    User                        @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_profiles_user_id")
+  serviceOffers           ServiceOffer[]
+  documents               ChefDocument[]
+  application             ChefApplication?            @relation("ChefProfileApplication")
+  dishes                  Meal[]                      @relation("MealOwner")
+  menus                   Menu[]                      @relation("MenuOwner")
+  dishesOffered           Meal[]                      @relation("MealOffer")
+  menusOffered            Menu[]                      @relation("MenuOffer")
+  showcaseWeeks           ChefShowcaseWeek[]
+  conversations           Conversation[]              @relation("ConversationChefProfile")
+  quoteOffers             QuoteOffer[]                @relation("QuoteOfferChefProfile")
   /// Mirrored 1:1 from the Stripe `account.updated` webhook: never set by hand.
-  stripeChargesEnabled   Boolean                     @default(false) @map("stripe_charges_enabled")
-  stripePayoutsEnabled   Boolean                     @default(false) @map("stripe_payouts_enabled")
-  stripeDetailsSubmitted Boolean                     @default(false) @map("stripe_details_submitted")
-  sapProfile             SapProfile?
-  sepaMandate            SepaMandate?
-  bankAccount            ChefBankAccount?
-  commissions            Commission[]
-  commissionInvoices     CommissionInvoice[]
-  paymentInvoices        PaymentInvoice[]
-  catalogIngredients     CatalogIngredient[]
-  urssafLinks            UrssafLink[]
-  workingHours           ChefWorkingHour[]
-  availabilityExceptions ChefAvailabilityException[]
-  timeBlocks             ChefTimeBlock[]
-  ingredients            ChefIngredient[]
-  calendarFeed           ChefCalendarFeed?
-  recipeImports          RecipeImport[]
-  chefPayouts            ChefPayout[]
-  payoutStatements       PayoutStatement[]
-  reviews                Review[]
+  stripeChargesEnabled    Boolean                     @default(false) @map("stripe_charges_enabled")
+  stripePayoutsEnabled    Boolean                     @default(false) @map("stripe_payouts_enabled")
+  stripeDetailsSubmitted  Boolean                     @default(false) @map("stripe_details_submitted")
+  sapProfile              SapProfile?
+  sepaMandate             SepaMandate?
+  bankAccount             ChefBankAccount?
+  commissions             Commission[]
+  commissionInvoices      CommissionInvoice[]
+  paymentInvoices         PaymentInvoice[]
+  catalogIngredients      CatalogIngredient[]
+  urssafLinks             UrssafLink[]
+  workingHours            ChefWorkingHour[]
+  availabilityExceptions  ChefAvailabilityException[]
+  timeBlocks              ChefTimeBlock[]
+  ingredients             ChefIngredient[]
+  calendarFeed            ChefCalendarFeed?
+  recipeImports           RecipeImport[]
+  chefPayouts             ChefPayout[]
+  payoutStatements        PayoutStatement[]
+  reviews                 Review[]
+  ownClients              ChefOwnClient[]
   mealPlans              MealPlan[]
   clientTasteNotes       ClientTasteNote[]
   insights               ChefInsight[]
 
   @@map("chef_profiles")
+}
+
+/// A client the batch cooker brought (22/12): charged the tier's "own client" rate. A
+/// pair with no row came through the Lab's Food showcase. Set by an admin.
+model ChefOwnClient {
+  chefProfileId   String      @map("chef_profile_id") @db.Uuid
+  clientId        String      @map("client_id") @db.Uuid
+  createdByUserId String?     @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  chefProfile     ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_chef_own_clients_chef_profile_id")
+  client          User        @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_own_clients_client_id")
+
+  @@id([chefProfileId, clientId])
+  @@index([clientId], map: "ix_chef_own_clients_client_id")
+  @@map("chef_own_clients")
 }
 
 model ServiceOffer {
@@ -198,124 +223,125 @@ model ServiceOffer {
   @@map("service_offers")
 }
 
-
 model Booking {
-  id                        String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  reference                 String?                 @unique(map: "bookings_reference_key") @db.VarChar(32)
-  clientId                  String                  @map("client_id") @db.Uuid
-  chefProfileId             String                  @map("provider_id") @db.Uuid
-  serviceOfferId            String                  @map("service_offer_id") @db.Uuid
-  formuleId                 String?                 @map("formule_id") @db.VarChar(32)
-  bookingDate               DateTime?               @map("booking_date") @db.Date
-  timeSlot                  String?                 @map("time_slot") @db.VarChar(64)
+  id                        String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  reference                 String?                    @unique(map: "bookings_reference_key") @db.VarChar(32)
+  clientId                  String                     @map("client_id") @db.Uuid
+  chefProfileId             String                     @map("provider_id") @db.Uuid
+  serviceOfferId            String                     @map("service_offer_id") @db.Uuid
+  formuleId                 String?                    @map("formule_id") @db.VarChar(32)
+  bookingDate               DateTime?                  @map("booking_date") @db.Date
+  timeSlot                  String?                    @map("time_slot") @db.VarChar(64)
   persons                   Int?
-  startsAt                  DateTime                @map("starts_at") @db.Timestamptz(6)
-  endsAt                    DateTime                @map("ends_at") @db.Timestamptz(6)
-  status                    BookingStatus           @default(pending)
-  priceCents                Int                     @map("price_cents")
-  amountTtc                 Int?                    @map("amount_ttc")
-  amountAfterTax            Int?                    @map("amount_after_tax")
-  currency                  String                  @default("EUR") @db.VarChar(3)
-  shoppingByClient          Boolean                 @default(false) @map("shopping_by_client")
+  startsAt                  DateTime                   @map("starts_at") @db.Timestamptz(6)
+  endsAt                    DateTime                   @map("ends_at") @db.Timestamptz(6)
+  status                    BookingStatus              @default(pending)
+  priceCents                Int                        @map("price_cents")
+  amountTtc                 Int?                       @map("amount_ttc")
+  amountAfterTax            Int?                       @map("amount_after_tax")
+  /// The rate agreed at booking under the tier grid (22/12). Null: the platform commission.
+  commissionBps             Int?                       @map("commission_bps")
+  currency                  String                     @default("EUR") @db.VarChar(3)
+  shoppingByClient          Boolean                    @default(false) @map("shopping_by_client")
   /// The offer's shopping fee, shown apart; already counted in `amountTtc`. 0 when the
   /// offer has no shopping or the client does it.
-  shoppingFeeCents          Int                     @default(0) @map("shopping_fee_cents")
+  shoppingFeeCents          Int                        @default(0) @map("shopping_fee_cents")
   /// Extra dishes the client asked for, beyond what the offer covers ("Plats supp.").
-  extraMeals                Int                     @default(0) @map("extra_meals")
+  extraMeals                Int                        @default(0) @map("extra_meals")
   /// Adults beyond what the offer covers, and the extra dishes: each shown apart,
   /// already counted in `amountTtc`. Always 0 on a formule, which is a package.
-  extraPersonsCents         Int                     @default(0) @map("extra_persons_cents")
-  extraMealsCents           Int                     @default(0) @map("extra_meals_cents")
+  extraPersonsCents         Int                        @default(0) @map("extra_persons_cents")
+  extraMealsCents           Int                        @default(0) @map("extra_meals_cents")
   /// Portions beyond those the offer covers, dish by dish (decision of 29/11).
-  extraPortionsCents        Int                     @default(0) @map("extra_portions_cents")
-  addressLine               String?                 @map("address_line") @db.VarChar(255)
+  extraPortionsCents        Int                        @default(0) @map("extra_portions_cents")
+  addressLine               String?                    @map("address_line") @db.VarChar(255)
   /// The city, apart, so the agenda can show it without the street.
-  addressCity               String?                 @map("address_city") @db.VarChar(120)
-  addressPostalCode         String?                 @map("address_postal_code") @db.VarChar(16)
+  addressCity               String?                    @map("address_city") @db.VarChar(120)
+  addressPostalCode         String?                    @map("address_postal_code") @db.VarChar(16)
   notes                     String?
-  stripePaymentIntentId     String?                 @map("stripe_payment_intent_id") @db.VarChar(128)
-  cronofyEventId            String?                 @map("cronofy_event_id") @db.VarChar(128)
+  stripePaymentIntentId     String?                    @map("stripe_payment_intent_id") @db.VarChar(128)
+  cronofyEventId            String?                    @map("cronofy_event_id") @db.VarChar(128)
   /// When the batch cooker arrived on site: set by the first move to `cooking`.
-  arrivedAt                 DateTime?               @map("arrived_at") @db.Timestamptz(6)
+  arrivedAt                 DateTime?                  @map("arrived_at") @db.Timestamptz(6)
   /// When the "24 h left to pay" reminder went out, so it goes out once.
-  holdReminderSentAt        DateTime?               @map("hold_reminder_sent_at") @db.Timestamptz(6)
+  holdReminderSentAt        DateTime?                  @map("hold_reminder_sent_at") @db.Timestamptz(6)
   /// Recettes lot 4 (LF-0284): the batch cooker confirmed the groceries are done, and
   /// the receipt total they may have typed (for information; no payment before lot 6).
-  groceriesValidatedAt      DateTime?               @map("groceries_validated_at") @db.Timestamptz(6)
-  groceriesAmountCents      Int?                    @map("groceries_amount_cents")
+  groceriesValidatedAt      DateTime?                  @map("groceries_validated_at") @db.Timestamptz(6)
+  groceriesAmountCents      Int?                       @map("groceries_amount_cents")
   /// Recettes lot 4 (LF-0285): when each in-app reminder went out, so it goes out once.
   /// Chef at J-4 (list not sent), client at J-2 (final list not sent back), and at the
   /// list deadline: the client told it is frozen, the chef reminded to shop.
-  listReminderChefAt        DateTime?               @map("list_reminder_chef_at") @db.Timestamptz(6)
-  listReminderClientAt      DateTime?               @map("list_reminder_client_at") @db.Timestamptz(6)
-  listFrozenNotifiedAt      DateTime?               @map("list_frozen_notified_at") @db.Timestamptz(6)
-  groceriesReminderAt       DateTime?               @map("groceries_reminder_at") @db.Timestamptz(6)
+  listReminderChefAt        DateTime?                  @map("list_reminder_chef_at") @db.Timestamptz(6)
+  listReminderClientAt      DateTime?                  @map("list_reminder_client_at") @db.Timestamptz(6)
+  listFrozenNotifiedAt      DateTime?                  @map("list_frozen_notified_at") @db.Timestamptz(6)
+  groceriesReminderAt       DateTime?                  @map("groceries_reminder_at") @db.Timestamptz(6)
   /// Kept when the prestation moved after its menu had frozen (reschedule, MajorD
   /// 17/12): the dishes stay as they are whatever the new date.
-  menuFrozenAt              DateTime?               @map("menu_frozen_at") @db.Timestamptz(6)
+  menuFrozenAt              DateTime?                  @map("menu_frozen_at") @db.Timestamptz(6)
   /// When the contract was concluded: the move to `confirmed` (full payment, or an
   /// accepted quote offer). The 14-day withdrawal period runs from here (CGV art. 15).
-  concludedAt               DateTime?               @map("concluded_at") @db.Timestamptz(6)
+  concludedAt               DateTime?                  @map("concluded_at") @db.Timestamptz(6)
   /// The CGV version the client accepted (`CONTRACT_TERMS.version`), and when.
-  contractVersion           String?                 @map("contract_version") @db.VarChar(16)
-  cgvAcceptedAt             DateTime?               @map("cgv_accepted_at") @db.Timestamptz(6)
+  contractVersion           String?                    @map("contract_version") @db.VarChar(16)
+  cgvAcceptedAt             DateTime?                  @map("cgv_accepted_at") @db.Timestamptz(6)
   /// The débours mandate box (CGV art. 10.12), ticked apart from the CGV.
-  deboursMandateAcceptedAt  DateTime?               @map("debours_mandate_accepted_at") @db.Timestamptz(6)
+  deboursMandateAcceptedAt  DateTime?                  @map("debours_mandate_accepted_at") @db.Timestamptz(6)
   /// Who ticked the débours mandate box, as seen when it was ticked: the proof kept
   /// with the mandate (copied on the grocery run).
-  deboursMandateIp          String?                 @map("debours_mandate_ip") @db.VarChar(64)
-  deboursMandateUserAgent   String?                 @map("debours_mandate_user_agent") @db.VarChar(512)
+  deboursMandateIp          String?                    @map("debours_mandate_ip") @db.VarChar(64)
+  deboursMandateUserAgent   String?                    @map("debours_mandate_user_agent") @db.VarChar(512)
   /// The express request to start before the withdrawal period ends (art. 15.3).
-  earlyExecutionRequestedAt DateTime?               @map("early_execution_requested_at") @db.Timestamptz(6)
+  earlyExecutionRequestedAt DateTime?                  @map("early_execution_requested_at") @db.Timestamptz(6)
   /// When the contract email (CGV and withdrawal form attached) went out.
-  contractMailSentAt        DateTime?               @map("contract_mail_sent_at") @db.Timestamptz(6)
+  contractMailSentAt        DateTime?                  @map("contract_mail_sent_at") @db.Timestamptz(6)
   /// An online withdrawal: when it was sent, what remains due (null: an admin sets
   /// it), and when its acknowledgement email went out.
-  withdrawnAt               DateTime?               @map("withdrawn_at") @db.Timestamptz(6)
-  withdrawalDueCents        Int?                    @map("withdrawal_due_cents")
-  withdrawalAckSentAt       DateTime?               @map("withdrawal_ack_sent_at") @db.Timestamptz(6)
+  withdrawnAt               DateTime?                  @map("withdrawn_at") @db.Timestamptz(6)
+  withdrawalDueCents        Int?                       @map("withdrawal_due_cents")
+  withdrawalAckSentAt       DateTime?                  @map("withdrawal_ack_sent_at") @db.Timestamptz(6)
   /// CGV V1 direct booking (decision of 2026-11-19): the method chosen at booking. Null
   /// on a pay-to-confirm booking. See `domain/booking-request.rules.ts`.
-  paymentMethod             PaymentMethod?          @map("payment_method")
+  paymentMethod             PaymentMethod?             @map("payment_method")
   /// The card saved at booking whatever the method (CGV 7.2): ids and display only.
-  stripeCustomerId          String?                 @map("stripe_customer_id") @db.VarChar(128)
-  stripePaymentMethodId     String?                 @map("stripe_payment_method_id") @db.VarChar(128)
+  stripeCustomerId          String?                    @map("stripe_customer_id") @db.VarChar(128)
+  stripePaymentMethodId     String?                    @map("stripe_payment_method_id") @db.VarChar(128)
   /// The Checkout setup page until the card is saved, then its SetupIntent.
-  cardSetupSessionId        String?                 @map("card_setup_session_id") @db.VarChar(128)
-  cardBrand                 String?                 @map("card_brand") @db.VarChar(32)
-  cardLast4                 String?                 @map("card_last4") @db.VarChar(4)
-  cardSavedAt               DateTime?               @map("card_saved_at") @db.Timestamptz(6)
+  cardSetupSessionId        String?                    @map("card_setup_session_id") @db.VarChar(128)
+  cardBrand                 String?                    @map("card_brand") @db.VarChar(32)
+  cardLast4                 String?                    @map("card_last4") @db.VarChar(4)
+  cardSavedAt               DateTime?                  @map("card_saved_at") @db.Timestamptz(6)
   /// The last time the bank refused to save this booking's card, with Stripe's code.
   cardFailedAt              DateTime?               @map("card_failed_at") @db.Timestamptz(6)
   cardFailureCode           String?                 @map("card_failure_code") @db.VarChar(64)
   /// The one email that invites the client to try again, claimed here.
   cardRetrySentAt           DateTime?               @map("card_retry_sent_at") @db.Timestamptz(6)
   /// When the request reached the batch cooker (card saved), and their deadline (5.2).
-  requestedAt               DateTime?               @map("requested_at") @db.Timestamptz(6)
-  acceptBy                  DateTime?               @map("accept_by") @db.Timestamptz(6)
+  requestedAt               DateTime?                  @map("requested_at") @db.Timestamptz(6)
+  acceptBy                  DateTime?                  @map("accept_by") @db.Timestamptz(6)
   /// A batch cooker's proposal (MajorD, 15/12): the client accepts it before this, else it falls. Null: not a proposal.
-  proposalAcceptBy          DateTime?               @map("proposal_accept_by") @db.Timestamptz(6)
+  proposalAcceptBy          DateTime?                  @map("proposal_accept_by") @db.Timestamptz(6)
   /// When the client accepted the proposal: the booking became `confirmed`, paid after the session.
-  proposalAcceptedAt        DateTime?               @map("proposal_accepted_at") @db.Timestamptz(6)
-  acceptedAt                DateTime?               @map("accepted_at") @db.Timestamptz(6)
-  refusedAt                 DateTime?               @map("refused_at") @db.Timestamptz(6)
-  refusalReason             String?                 @map("refusal_reason") @db.VarChar(500)
+  proposalAcceptedAt        DateTime?                  @map("proposal_accepted_at") @db.Timestamptz(6)
+  acceptedAt                DateTime?                  @map("accepted_at") @db.Timestamptz(6)
+  refusedAt                 DateTime?                  @map("refused_at") @db.Timestamptz(6)
+  refusalReason             String?                    @map("refusal_reason") @db.VarChar(500)
   /// The end-of-session job's one attempt, claimed here (7.3); a failure is the
   /// client's to settle on the payment screen (7.5).
-  autoChargedAt             DateTime?               @map("auto_charged_at") @db.Timestamptz(6)
-  cesuReminderSentAt        DateTime?               @map("cesu_reminder_sent_at") @db.Timestamptz(6)
+  autoChargedAt             DateTime?                  @map("auto_charged_at") @db.Timestamptz(6)
+  cesuReminderSentAt        DateTime?                  @map("cesu_reminder_sent_at") @db.Timestamptz(6)
   /// Avis clients: when the invitation to review (the day after) and the last-day
   /// reminder (the 30th day) went out, mail and bell, so each goes out once.
-  reviewInviteSentAt        DateTime?               @map("review_invite_sent_at") @db.Timestamptz(6)
-  reviewReminderSentAt      DateTime?               @map("review_reminder_sent_at") @db.Timestamptz(6)
-  createdAt                 DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt                 DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  reviewInviteSentAt        DateTime?                  @map("review_invite_sent_at") @db.Timestamptz(6)
+  reviewReminderSentAt      DateTime?                  @map("review_reminder_sent_at") @db.Timestamptz(6)
+  createdAt                 DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime                   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookingMeals              BookingMeal[]
-  client                    User                    @relation("BookingClient", fields: [clientId], references: [id], onUpdate: NoAction, map: "fk_bookings_client_id")
-  chefProfile               ChefProfile             @relation("BookingChefProfile", fields: [chefProfileId], references: [id], onUpdate: NoAction, map: "fk_bookings_chef_profile_id")
+  client                    User                       @relation("BookingClient", fields: [clientId], references: [id], onUpdate: NoAction, map: "fk_bookings_client_id")
+  chefProfile               ChefProfile                @relation("BookingChefProfile", fields: [chefProfileId], references: [id], onUpdate: NoAction, map: "fk_bookings_chef_profile_id")
   shoppingList              ShoppingList?
-  quote                     Quote?                  @relation("QuoteBooking")
-  serviceOffer              ServiceOffer            @relation(fields: [serviceOfferId], references: [id], onUpdate: NoAction, map: "fk_bookings_service_offer_id")
+  quote                     Quote?                     @relation("QuoteBooking")
+  serviceOffer              ServiceOffer               @relation(fields: [serviceOfferId], references: [id], onUpdate: NoAction, map: "fk_bookings_service_offer_id")
   payments                  Payment[]
   paymentInvoices           PaymentInvoice[]
   sessionInvoice            SessionInvoice?
@@ -537,7 +563,6 @@ model MenuWeekMeal {
   @@index([mealId], map: "ix_menu_week_meals_meal_id")
   @@map("menu_week_meals")
 }
-
 
 model BookingMeal {
   bookingId            String             @map("booking_id") @db.Uuid
@@ -1403,35 +1428,35 @@ model ContactMessageReply {
 /// a failed CB attempt must be retryable with a fresh PaymentIntent, so a booking may
 /// carry several rows — the most recent non-`failed` one is the live attempt.
 model Payment {
-  id                      String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  bookingId               String           @map("booking_id") @db.Uuid
-  method                  PaymentMethod    @default(cb)
+  id                      String                     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId               String                     @map("booking_id") @db.Uuid
+  method                  PaymentMethod              @default(cb)
   /// Recettes lot 6: what the payment is for. `service`: the prestation, with the
   /// forfait courses and the supplements (invoiced, tax credit). `courses`: the
   /// groceries themselves (off the invoice, no commission, no tax credit). What is
   /// left to pay, the fiscal attestation and the CESU guard count `service` only.
-  purpose                 PaymentPurpose   @default(service)
-  status                  PaymentStatus    @default(pending)
-  amountTtc               Int              @map("amount_ttc")
-  currency                String           @default("EUR") @db.VarChar(3)
-  stripePaymentIntentId   String?          @unique(map: "uq_payments_stripe_payment_intent_id") @map("stripe_payment_intent_id") @db.VarChar(128)
-  stripeChargeId          String?          @map("stripe_charge_id") @db.VarChar(128)
-  taxCreditEligibleAmount Int?             @map("tax_credit_eligible_amount")
-  paidAt                  DateTime?        @map("paid_at") @db.Timestamptz(6)
-  refundedAmount          Int?             @map("refunded_amount")
-  refundedAt              DateTime?        @map("refunded_at") @db.Timestamptz(6)
-  failureReason           String?          @map("failure_reason")
+  purpose                 PaymentPurpose             @default(service)
+  status                  PaymentStatus              @default(pending)
+  amountTtc               Int                        @map("amount_ttc")
+  currency                String                     @default("EUR") @db.VarChar(3)
+  stripePaymentIntentId   String?                    @unique(map: "uq_payments_stripe_payment_intent_id") @map("stripe_payment_intent_id") @db.VarChar(128)
+  stripeChargeId          String?                    @map("stripe_charge_id") @db.VarChar(128)
+  taxCreditEligibleAmount Int?                       @map("tax_credit_eligible_amount")
+  paidAt                  DateTime?                  @map("paid_at") @db.Timestamptz(6)
+  refundedAmount          Int?                       @map("refunded_amount")
+  refundedAt              DateTime?                  @map("refunded_at") @db.Timestamptz(6)
+  failureReason           String?                    @map("failure_reason")
   /// Extension slot for the avance immédiate / CESU flows — avoids a throwaway migration.
   metadata                Json?
-  createdAt               DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt               DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  booking                 Booking          @relation(fields: [bookingId], references: [id], onDelete: Restrict, map: "fk_payments_booking_id")
+  createdAt               DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  booking                 Booking                    @relation(fields: [bookingId], references: [id], onDelete: Restrict, map: "fk_payments_booking_id")
   commission              Commission?
   cesuSettlement          CesuSettlement?
   chefPayout              ChefPayout?
   invoice                 PaymentInvoice?
   /// Recettes lot 6: the courses hold this payment is, and the chargebacks on it.
-  groceryRun              GroceryRun?      @relation("GroceryRunHold")
+  groceryRun              GroceryRun?                @relation("GroceryRunHold")
   cancellationCharge      BookingCancellationCharge?
   groceryDisputes         GroceryDispute[]
 
@@ -1920,14 +1945,14 @@ enum UrssafLinkStatus {
 /// ponytail: a hard-deleted account cascades this row and leaves the sealed object,
 /// kept like the chef's KYC documents; purge it with the retention job once one exists.
 model UrssafClientDossier {
-  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId         String    @unique(map: "uq_urssaf_client_dossiers_user_id") @map("user_id") @db.Uuid
-  storagePath    String    @map("storage_path") @db.VarChar(512)
-  ibanLast4      String    @map("iban_last4") @db.VarChar(4)
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId                String    @unique(map: "uq_urssaf_client_dossiers_user_id") @map("user_id") @db.Uuid
+  storagePath           String    @map("storage_path") @db.VarChar(512)
+  ibanLast4             String    @map("iban_last4") @db.VarChar(4)
   /// URSSAF's `idClient`, returned by method 010 (API modes). Kept when the dossier
   /// is saved again: a later change of bank details is made with URSSAF directly.
-  urssafClientId String?   @unique(map: "uq_urssaf_client_dossiers_urssaf_client_id") @map("urssaf_client_id") @db.VarChar(64)
-  registeredAt   DateTime? @map("registered_at") @db.Timestamptz(6)
+  urssafClientId        String?   @unique(map: "uq_urssaf_client_dossiers_urssaf_client_id") @map("urssaf_client_id") @db.VarChar(64)
+  registeredAt          DateTime? @map("registered_at") @db.Timestamptz(6)
   /// Last answer of method 020 (`active` | `pending` | `blocked`), its URSSAF code and
   /// when it was read: where the client stands without calling URSSAF again.
   transmissionState     String?   @map("transmission_state") @db.VarChar(16)
@@ -1937,9 +1962,9 @@ model UrssafClientDossier {
   /// (« Transmission de DP possible depuis le JJ/MM/AAAA HH:mi:ss », Paris time). A
   /// session that starts before it is refused by URSSAF (`ERR_LIEN_PARTICULIER_PRESTATAIRE`).
   transmissionSince     DateTime? @map("transmission_since") @db.Timestamptz(6)
-  filledAt       DateTime  @default(now()) @map("filled_at") @db.Timestamptz(6)
-  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  user           User      @relation(fields: [userId], references: [id], onDelete: Restrict, map: "fk_urssaf_client_dossiers_user_id")
+  filledAt              DateTime  @default(now()) @map("filled_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Restrict, map: "fk_urssaf_client_dossiers_user_id")
 
   @@map("urssaf_client_dossiers")
 }
@@ -2094,33 +2119,33 @@ enum CancellationChargeStatus {
 /// cancelling a confirmed prestation inside the 48 h before it. A batch cooker who
 /// cancels owes nothing. One per booking, the amounts frozen when it is cancelled.
 model BookingCancellationCharge {
-  id                     String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  bookingId              String                   @unique(map: "uq_booking_cancellation_charges_booking_id") @map("booking_id") @db.Uuid
-  status                 CancellationChargeStatus @default(due)
+  id                String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId         String                   @unique(map: "uq_booking_cancellation_charges_booking_id") @map("booking_id") @db.Uuid
+  status            CancellationChargeStatus @default(due)
   /// 5000 between 48 h and 24 h before the start, 10000 under 24 h.
-  shareBps               Int                      @map("share_bps")
+  shareBps          Int                      @map("share_bps")
   /// The prestation's price it is a share of, VAT included.
-  baseCents              Int                      @map("base_cents")
-  amountTtcCents         Int                      @map("amount_ttc_cents")
+  baseCents         Int                      @map("base_cents")
+  amountTtcCents    Int                      @map("amount_ttc_cents")
   /// The prestation's VAT rate, frozen with the amount.
-  vatRateBps             Int                      @map("vat_rate_bps")
-  amountHtCents          Int                      @map("amount_ht_cents")
-  amountVatCents         Int                      @map("amount_vat_cents")
-  cancelledAt            DateTime                 @map("cancelled_at") @db.Timestamptz(6)
-  cancelledByUserId      String?                  @map("cancelled_by_user_id") @db.Uuid
+  vatRateBps        Int                      @map("vat_rate_bps")
+  amountHtCents     Int                      @map("amount_ht_cents")
+  amountVatCents    Int                      @map("amount_vat_cents")
+  cancelledAt       DateTime                 @map("cancelled_at") @db.Timestamptz(6)
+  cancelledByUserId String?                  @map("cancelled_by_user_id") @db.Uuid
   /// The card payment that settles it (the last attempt).
-  paymentId              String?                  @unique(map: "uq_booking_cancellation_charges_payment_id") @map("payment_id") @db.Uuid
-  waivedAt               DateTime?                @map("waived_at") @db.Timestamptz(6)
-  waivedByUserId         String?                  @map("waived_by_user_id") @db.Uuid
-  waivedReason           String?                  @map("waived_reason") @db.VarChar(500)
+  paymentId         String?                  @unique(map: "uq_booking_cancellation_charges_payment_id") @map("payment_id") @db.Uuid
+  waivedAt          DateTime?                @map("waived_at") @db.Timestamptz(6)
+  waivedByUserId    String?                  @map("waived_by_user_id") @db.Uuid
+  waivedReason      String?                  @map("waived_reason") @db.VarChar(500)
   /// The serious reason the client gave when cancelling (art. 16.5, MajorD 17/12).
-  claimedReason          String?                  @map("claimed_reason") @db.VarChar(500)
+  claimedReason     String?                  @map("claimed_reason") @db.VarChar(500)
   /// Nothing is charged before then: 5 days for the client to send their proof.
-  holdUntil              DateTime?                @map("hold_until") @db.Timestamptz(6)
-  createdAt              DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt              DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  booking                Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_booking_cancellation_charges_booking_id")
-  payment                Payment?                 @relation(fields: [paymentId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_booking_cancellation_charges_payment_id")
+  holdUntil         DateTime?                @map("hold_until") @db.Timestamptz(6)
+  createdAt         DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                 @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  booking           Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_booking_cancellation_charges_booking_id")
+  payment           Payment?                 @relation(fields: [paymentId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_booking_cancellation_charges_payment_id")
 
   @@index([status], map: "ix_booking_cancellation_charges_status")
   @@map("booking_cancellation_charges")
@@ -2670,6 +2695,132 @@ enum ChefBankAccountStatus {
   rejected
 
   @@map("chef_bank_account_status")
+}
+
+/// With or without the 12-month commitment.
+enum ChefSubscriptionPlan {
+  committed
+  monthly
+
+  @@map("chef_subscription_plan")
+}
+
+/// The subscription of a batch cooker (MajorD, 22/12/2026), one row at most. `billed`
+/// false: an admin only recorded the plan, no card is charged. The price is frozen when
+/// the batch cooker subscribes: the grid can change without touching it.
+///
+/// The API charges it itself, month by month, on the card saved at the first payment
+/// (`chef_subscription_charges`), as it does for prestations: no Stripe Billing.
+model ChefSubscription {
+  chefProfileId          String                @id @map("chef_profile_id") @db.Uuid
+  plan                   ChefSubscriptionPlan?
+  billed                 Boolean               @default(false)
+  priceTtcCents          Int?                  @map("price_ttc_cents")
+  vatRateBps             Int?                  @map("vat_rate_bps")
+  /// The day the months are counted from.
+  anchorAt               DateTime?             @map("anchor_at") @db.Timestamptz(6)
+  currentPeriodStart     DateTime?             @map("current_period_start") @db.Timestamptz(6)
+  currentPeriodEnd       DateTime?             @map("current_period_end") @db.Timestamptz(6)
+  commitmentEndsAt       DateTime?             @map("commitment_ends_at") @db.Timestamptz(6)
+  stripeCustomerId       String?               @map("stripe_customer_id") @db.VarChar(128)
+  stripePaymentMethodId  String?               @map("stripe_payment_method_id") @db.VarChar(128)
+  cardLast4              String?               @map("card_last4") @db.VarChar(4)
+  /// A change waiting for its date (lower tier, other plan, end of the subscription).
+  scheduledTier          ChefTier?             @map("scheduled_tier")
+  scheduledPlan          ChefSubscriptionPlan? @map("scheduled_plan")
+  scheduledPriceTtcCents Int?                  @map("scheduled_price_ttc_cents")
+  scheduledAt            DateTime?             @map("scheduled_at") @db.Timestamptz(6)
+  /// What the pause put aside: the tier, whether the storefront was on, and the months
+  /// of commitment not paid yet.
+  pausedTier             ChefTier?             @map("paused_tier")
+  pausedOnline           Boolean               @default(false) @map("paused_online")
+  pausedMonthsLeft       Int?                  @map("paused_months_left")
+  createdAt              DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  chefProfile            ChefProfile           @relation(fields: [chefProfileId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_subscriptions_chef_profile_id")
+
+  @@index([currentPeriodEnd], map: "ix_chef_subscriptions_current_period_end")
+  @@map("chef_subscriptions")
+}
+
+/// `pending`: a Stripe page is open. `processing`: the saved card is being charged.
+/// `failed`: a month still owed. `cancelled`: a change given up before it was paid.
+enum ChefSubscriptionChargeStatus {
+  pending
+  processing
+  paid
+  failed
+  cancelled
+
+  @@map("chef_subscription_charge_status")
+}
+
+enum ChefSubscriptionChargeKind {
+  start
+  upgrade
+  renewal
+  resume
+
+  @@map("chef_subscription_charge_kind")
+}
+
+/// One payment of a subscription. `start`, `upgrade` and `resume` take effect when paid,
+/// and only then. Once paid, the row is the invoice: number and content frozen.
+model ChefSubscriptionCharge {
+  id                    String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  chefProfileId         String                       @map("chef_profile_id") @db.Uuid
+  kind                  ChefSubscriptionChargeKind
+  status                ChefSubscriptionChargeStatus @default(pending)
+  tier                  ChefTier
+  plan                  ChefSubscriptionPlan
+  /// The full month; `amountTtcCents` is what is charged, less `creditTtcCents` (the
+  /// unused days of the month already paid, on an upgrade).
+  monthlyTtcCents       Int                          @map("monthly_ttc_cents")
+  creditTtcCents        Int                          @default(0) @map("credit_ttc_cents")
+  amountTtcCents        Int                          @map("amount_ttc_cents")
+  vatRateBps            Int                          @map("vat_rate_bps")
+  /// Months of commitment that start with this payment; null without commitment.
+  commitmentMonths      Int?                         @map("commitment_months")
+  periodStart           DateTime?                    @map("period_start") @db.Timestamptz(6)
+  periodEnd             DateTime?                    @map("period_end") @db.Timestamptz(6)
+  attempts              Int                          @default(0)
+  nextAttemptAt         DateTime?                    @map("next_attempt_at") @db.Timestamptz(6)
+  failureReason         String?                      @map("failure_reason")
+  stripePaymentIntentId String?                      @unique(map: "uq_chef_subscription_charges_payment_intent") @map("stripe_payment_intent_id") @db.VarChar(128)
+  checkoutSessionId     String?                      @map("checkout_session_id") @db.VarChar(255)
+  paidAt                DateTime?                    @map("paid_at") @db.Timestamptz(6)
+  invoiceNumber         String?                      @unique(map: "uq_chef_subscription_charges_invoice_number") @map("invoice_number") @db.VarChar(32)
+  invoiceSnapshot       Json?                        @map("invoice_snapshot")
+  /// An admin uploaded the invoice (`INVOICING_MODE=upload`): no snapshot, the PDF is in
+  /// the invoices bucket under this key, its number in `invoiceNumber`.
+  invoiceStoragePath    String?                      @map("invoice_storage_path") @db.VarChar(512)
+  invoiceDate           DateTime?                    @map("invoice_date") @db.Date
+  invoiceUploadedById   String?                      @map("invoice_uploaded_by_id") @db.Uuid
+  invoiceUploadedAt     DateTime?                    @map("invoice_uploaded_at") @db.Timestamptz(6)
+  createdAt             DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  chefProfile           ChefProfile                  @relation(fields: [chefProfileId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_subscription_charges_chef_profile_id")
+
+  @@index([chefProfileId, status], map: "ix_chef_subscription_charges_chef_status")
+  @@index([paidAt], map: "ix_chef_subscription_charges_paid_at")
+  @@map("chef_subscription_charges")
+}
+
+/// The monthly statement of a batch cooker (MajorD, 22/12/2026): what was paid out over
+/// the month, the commissions kept and the subscription. A recap, never an invoice.
+/// Frozen on the first days of the next month, drawn on demand.
+model ChefMonthlyStatement {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  chefProfileId String      @map("chef_profile_id") @db.Uuid
+  /// First day of the month.
+  month         DateTime    @db.Date
+  snapshot      Json
+  emailedAt     DateTime?   @map("emailed_at") @db.Timestamptz(6)
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  chefProfile   ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_monthly_statements_chef_profile_id")
+
+  @@unique([chefProfileId, month], map: "uq_chef_monthly_statements_chef_month")
+  @@map("chef_monthly_statements")
 }
 
 /// « Votre menu de la semaine »: the menu a client prepares before booking. One draft

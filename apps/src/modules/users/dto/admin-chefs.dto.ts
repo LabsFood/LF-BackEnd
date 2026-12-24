@@ -2,7 +2,7 @@ import { ApiProperty, ApiPropertyOptional, PickType } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsEnum, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
-import { ChefTier } from '../../../generated/prisma/client';
+import { ChefSubscriptionPlan, ChefTier } from '../../../generated/prisma/client';
 
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
 import { METROPOLITAN_REGIONS } from '../../chef-onboarding/domain/chef-onboarding.rules';
@@ -22,6 +22,17 @@ export class UpdateChefTierDto {
   })
   @IsEnum(ChefTier)
   tier!: ChefTier;
+
+  @ApiPropertyOptional({
+    enum: ChefSubscriptionPlan,
+    description:
+      'With (`committed`, 12 months) or without commitment (`monthly`). Only read for ' +
+      '`tier_2` and `tier_3`; left out, no plan is recorded. No card is charged.',
+    example: 'committed',
+  })
+  @IsOptional()
+  @IsEnum(ChefSubscriptionPlan)
+  plan?: ChefSubscriptionPlan;
 }
 
 /**

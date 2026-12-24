@@ -36,6 +36,7 @@ import { SubmissionLimit } from './services/submission-limit';
     SubmissionLimit,
   ],
   // KycStorageService: the private bucket, also where e-CESU proofs are kept.
-  exports: [ChefDocumentsService, KycStorageService],
+  // ChefDossierCron: a batch cooker back from a pause is put online by the dossier.
+  exports: [ChefDocumentsService, ChefDossierCron, KycStorageService],
 })
 export class ChefOnboardingModule {}

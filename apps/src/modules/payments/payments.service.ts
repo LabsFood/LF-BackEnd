@@ -298,7 +298,7 @@ export class PaymentsService {
 
   /** What Lab's Food keeps on this payment: the accepted offer's deal, or the rate in force. */
   private commissionOn(
-    booking: { id: string },
+    booking: { id: string; commissionBps: number | null },
     amountCents: number,
   ): Promise<CommissionBreakdown> {
     return commissionForPayment(this.prisma, booking, amountCents, {

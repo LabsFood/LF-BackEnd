@@ -90,7 +90,9 @@ export type ChefOnboardingEmail =
   | 'reviewDecisionChef'
   | 'reviewDecisionAuthor'
   // The invoice an admin uploaded for a session (INVOICING_MODE=upload, 08/12/2026).
-  | 'sessionInvoiceClient';
+  | 'sessionInvoiceClient'
+  // The monthly statement of a batch cooker is ready (MajorD 22/12).
+  | 'chefMonthlyStatement';
 
 @Injectable()
 export class BrevoService implements OnModuleInit {

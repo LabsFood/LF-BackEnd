@@ -46,6 +46,7 @@ import { householdPortions } from '../dishes/domain/recipes.rules';
 const DEFAULT_PORTIONS = 4;
 import { OFFERED_METHODS_SELECT, offeredMethods } from '../payments/chef-cesu-info';
 import { rateInForce } from '../payments/commission-policy';
+import { chefCommissionInForce } from '../platform-settings/chef-tier-grid';
 import { assertNoCommissionBlock } from '../payments/commission-standing';
 import { saleVatRateBps } from '../payments/legacy-invoicing';
 import { passMemosOn } from '../household/pass-memos';
@@ -461,6 +462,12 @@ export class BookingsService {
         rules,
       ),
     );
+    // The rate of the batch cooker's tier, kept on the booking so the net they are shown
+    // is the net they get. Null outside the grid: the platform commission, as before.
+    const commission = await chefCommissionInForce(this.prisma, offer.chefProfileId, {
+      clientId,
+      now,
+    });
     // The database refuses an overlap the check above could not see (same instant).
     const { id } = await this.withReference(now, (reference) =>
       this.prisma.$transaction(async (tx) => {
@@ -480,6 +487,7 @@ export class BookingsService {
             proposalAcceptBy,
             extraMeals: dto.extraMeals ?? 0,
             ...amounts,
+            commissionBps: commission.fromGrid ? commission.commissionBps : null,
             currency: offer.currency,
             ...consents,
             ...mandateProof(consents.deboursMandateAcceptedAt !== null, currentRequest()),

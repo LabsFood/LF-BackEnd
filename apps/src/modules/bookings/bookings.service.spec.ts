@@ -14,6 +14,7 @@ import type { CancellationFeesService } from '../payments/cancellation-fees.serv
 import { BookingAlertsService } from './booking-alerts.service';
 import { BookingCancellationsService } from './booking-cancellations.service';
 import { BookingsMailer } from './bookings.mailer';
+import { DEFAULT_CHEF_TIER_GRID } from '../platform-settings/chef-tier-grid';
 import { BookingsService, HOLD_MS, REMIND_AFTER_MS } from './bookings.service';
 
 const START = new Date('2030-03-12T08:00:00.000Z'); // 09:00 in Paris
@@ -374,6 +375,30 @@ describe('BookingsService', () => {
     beforeCgvV1();
 
     const dto = { serviceOfferId: 'offer-1', startsAt: START };
+
+    it('keeps the rate of the tier on the booking once the grid is active, else none', async () => {
+      const written = () => prisma.booking.create.mock.lastCall![0].data.commissionBps;
+
+      await service.create('client', 'clerk_1', dto);
+      expect(written()).toBeNull();
+
+      prisma.platformSetting.findUnique.mockImplementation(
+        async ({ where }: { where: { key: string } }) =>
+          where.key === 'chef_tier_grid'
+            ? { value: { ...DEFAULT_CHEF_TIER_GRID, active: true } }
+            : null,
+      );
+      Object.assign(prisma, {
+        chefProfile: {
+          findUnique: jest.fn().mockResolvedValue({ tier: 'tier_2', application: null }),
+        },
+        chefOwnClient: {
+          findUnique: jest.fn().mockResolvedValue({ clientId: 'client-1' }),
+        },
+      });
+      await service.create('client', 'clerk_1', dto);
+      expect(written()).toBe(800);
+    });
 
     it('takes the client’s open notes along, never when a batch cooker books', async () => {
       await service.create('client', 'clerk_1', dto);

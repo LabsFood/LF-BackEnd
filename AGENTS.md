@@ -464,6 +464,19 @@ pure rules).
   (seeded at 1500), read through `PlatformSettingsService`, changed with
   `PATCH /admin/settings/commission` (0 to 5000, audited). The fronts read
   `GET /pricing-rules`. The tax credit (`TAX_CREDIT_BPS`, 50 %) is the law's, not ours.
+- **Commission per tier** (MajorD, 22/12; `platform-settings/chef-tier-grid.ts`,
+  `GET|PUT /admin/settings/chef-tier-grid`, audited). Pilote (`tier_1`), Atelier
+  (`tier_2`), Master (`tier_3`): a rate on the clients of the showcase, a lower one on
+  the clients the batch cooker brought, two subscription prices, and a welcome rate for
+  the first days after approval (never above the tier's). `tier_4` is not decided and
+  keeps the platform commission. **Off until an admin activates it**: until then the
+  platform commission applies to everyone. The rate is kept on the offer
+  (`quote_offers.commission_bps`) and on the booking (`bookings.commission_bps`, null:
+  platform commission), so neither the grid, the tier nor the client's origin ever
+  changes a prestation already booked. A client is « vitrine » unless an admin marks
+  them (`PUT|DELETE /admin/chefs/:id/own-clients/:clientId`, table `chef_own_clients`).
+  For a batch cooker `GET /pricing-rules` answers their own rates. The
+  subscriptions are charged by `modules/chef-subscriptions` (see _Chef subscriptions_).
 - **One offer at a time**, history kept: `uq_quote_offers_one_active` allows a
   single `sent|viewed` offer per request (`409 OFFER_ALREADY_ACTIVE`). Opening the
   request as the client turns `sent` into `viewed`. An offer past `validUntil` is
@@ -625,6 +638,50 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
 | Batch cooker | `GET /me/chef/cesu-payments`, `POST …/:id/confirm\|reject`, `GET /me/chef/commission-invoices`, `…/stripe-connect/*`, `…/sepa-mandate*`, `GET\|PATCH /me/chef-profile/sap` |
 | Admin        | `GET /admin/urssaf/{overview,clients,requests[/:paymentId],calls}`, `POST /admin/urssaf/refresh` (console's URSSAF page), `GET /admin/urssaf-links`, `POST …/:id/decision`, `GET …/:id/dossier` (audited), `GET /admin/urssaf-payments`, `POST …/:id/transmitted` (manual mode), `POST …/:id/outcome`, `/admin/cesu-payments*`, `/admin/commission-invoices*`, `/admin/fiscal-attestations*`, `PATCH /admin/chefs/:id/sap-external-status`, `GET /admin/chefs/:id/transactions`, `POST /admin/chefs/:id/commissions/collect` |
 | Stripe       | `POST /webhooks/stripe`                                                                                                                            |
+
+### Chef subscriptions (MajorD, 22/12)
+
+Module `modules/chef-subscriptions/`: « Mon palier » in the batch cooker's space. The rules
+are pure (`domain/subscription.rules.ts`), the payments in `subscription-billing.service.ts`.
+
+- **Charged by the API, month by month**, on the card saved at the first payment (Stripe
+  Checkout, then off-session PaymentIntents, `metadata.purpose = chef_subscription`): no
+  Stripe Billing. The money goes to the platform account. One row per payment
+  (`chef_subscription_charges`).
+- **One invoice per payment.** `INVOICING_MODE=upload` (until an approved e-invoicing
+  platform is connected): the API issues none, an admin uploads the PDF with its number and
+  date (console, Transactions, « Factures batch cookers »), kept in the invoices bucket
+  under `subscriptions/`; a number is unique across every kind of invoice. `generated`:
+  `LF-ABO-<year>-NNNN`, content frozen, PDF drawn on demand (`SAS_VAT_NUMBER` prints the
+  SAS's VAT number). An issued `LF-ABO-` invoice is never replaced by an upload.
+- **Monthly statement** (`chef_monthly_statements`, `MonthlyStatementsService`, daily at
+  08:00 Paris): for the month that ended, the payouts made, the commissions kept and the
+  subscription, totals only. A recap, never an invoice. Written once, told in-app
+  (`chef_statement.ready`) and by e-mail (`BREVO_TPL_CHEF_MONTHLY_STATEMENT`, tried again the
+  next morning if it did not leave). No activity, no statement.
+- **The price is frozen** on `chef_subscriptions` when they subscribe: the grid can change
+  without touching it. The grid cannot be switched off while someone pays
+  (`409 GRID_HAS_SUBSCRIBERS`), and nobody can subscribe while it is off (`TIER_GRID_OFF`).
+- **Going up** starts once paid, less the unused days of the month, with a new 12-month
+  commitment if chosen (compulsory while one is running, `COMMITMENT_RUNNING`). **Anything
+  else is scheduled**: end of the commitment, or of the month paid; it can be given up
+  before. `tier_1` ends the subscription. Past the 12 months it goes on month by month at
+  the same price.
+- **Pause** (`chef_profiles.paused_at`): tier 1, `is_active` false, nothing charged, months
+  of commitment kept aside. Only the batch cooker undoes it: neither the dossier job nor
+  `PATCH /admin/chefs/:id/verification` does (`409 CHEF_PAUSED`). Resuming charges a month,
+  unless the one already paid is running; the dossier decides if the storefront comes back.
+- **A refused month** is told once in-app, tried again after 3, 7 and 14 days, then waits
+  for `POST …/pay`. The next months wait for it; the tier does not move by itself.
+- **An admin only records a plan** (`PATCH /admin/chefs/:id/tier` with `plan`), without
+  charging it, and not on someone who pays (`SUBSCRIPTION_BILLED`) or is paused.
+- A deleted account is never charged again. `ChefSubscriptionsCron` runs every hour.
+- Test on a real database: `SUBSCRIPTIONS_IT_DB=… npx jest chef-subscriptions.integration monthly-statements.integration`.
+
+| Actor        | Routes                                                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Batch cooker | `GET /me/chef/subscription[/preview]`, `POST …/change\|pay\|confirm\|pause\|resume`, `DELETE …/scheduled`, `GET …/invoices/:id/pdf`, `GET /me/chef/statements[/:month/pdf]` |
+| Admin        | `PATCH /admin/chefs/:id/tier`, `GET /admin/subscription-invoices[?month=]`, `POST …/:id/upload-url`, `PUT …/:id`, `GET …/:id/pdf` |
 
 ### Weekly menu and Artemis assistants
 

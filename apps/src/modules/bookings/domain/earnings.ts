@@ -20,6 +20,8 @@ export interface EarningsInput {
     amountTtc: number;
     commission: { amountTtcCents: number; rateBps?: number } | null;
   }[];
+  /** The rate agreed at booking under the tier grid; null: the platform's. */
+  commissionBps: number | null;
   /** The accepted offer, for a booking born from a custom request. */
   offer: OfferDeal | null;
 }
@@ -29,10 +31,12 @@ export interface EarningsInput {
  *
  * The paid part keeps the commission frozen when each payment was taken. The rest
  * is priced as the next payment would be: a custom request keeps its offer's deal,
- * any other booking the rate in force (`rates.rateBps`). `commissionEstimated`
+ * any other booking the rate agreed at
+ * booking, or else the rate in force (`rates.rateBps`). `commissionEstimated`
  * stays true until the booking is fully paid.
  */
-export function bookingEarnings(booking: EarningsInput, rates: EarningsRates) {
+export function bookingEarnings(booking: EarningsInput, inForce: EarningsRates) {
+  const rates = { ...inForce, rateBps: booking.commissionBps ?? inForce.rateBps };
   if (rates.saleVatRateBps > 0) return saleEarnings(booking, rates);
   const amount = booking.amountTtc ?? booking.priceCents;
   const paid = booking.payments.filter((payment) => payment.status === 'succeeded');

@@ -181,6 +181,7 @@ export interface AppConfig {
       bankAccountToReviewAdmin?: number;
       reviewDecisionChef?: number;
       sessionInvoiceClient?: number;
+      chefMonthlyStatement?: number;
       reviewDecisionAuthor?: number;
     };
     webhookToken?: string;
@@ -392,6 +393,7 @@ export const configLoader = (): AppConfig => ({
       bankAccountSaved: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_SAVED),
       bankAccountRejected: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_REJECTED),
       sessionInvoiceClient: optionalNumber(process.env.BREVO_TPL_SESSION_INVOICE_CLIENT),
+      chefMonthlyStatement: optionalNumber(process.env.BREVO_TPL_CHEF_MONTHLY_STATEMENT),
       bankAccountToReviewAdmin: optionalNumber(
         process.env.BREVO_TPL_BANK_ACCOUNT_TO_REVIEW_ADMIN,
       ),

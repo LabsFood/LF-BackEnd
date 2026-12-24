@@ -8,6 +8,7 @@ const booking = (overrides: Partial<EarningsInput> = {}): EarningsInput => ({
   amountTtc: 20_000,
   priceCents: 20_000,
   payments: [],
+  commissionBps: null,
   offer: null,
   ...overrides,
 });
@@ -22,6 +23,13 @@ describe('bookingEarnings', () => {
       commissionCents: 3_000,
       commissionEstimated: true,
     });
+  });
+
+  it('keeps the rate agreed at booking under the tier grid', () => {
+    const agreed = bookingEarnings(booking({ commissionBps: 4000 }), PRIX_NET);
+
+    expect(agreed).toEqual(bookingEarnings(booking(), { ...PRIX_NET, rateBps: 4000 }));
+    expect(agreed).not.toEqual(bookingEarnings(booking(), PRIX_NET));
   });
 
   it('prices a direct booking at the rate in force, VAT on the commission', () => {

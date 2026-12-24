@@ -3,11 +3,9 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomBytes } from 'node:crypto';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { parisToday, ymd } from '../../common/paris-time';
@@ -18,11 +16,15 @@ import { UsersService } from '../users/users.service';
 import { BookingPaymentsService } from './booking-payments.service';
 import { sentToUrssaf, sessionInvoiceProblems } from './domain/session-invoice.rules';
 import { invoicesUploaded } from './legacy-invoicing';
+import {
+  assertInvoicePdf,
+  assertInvoicesUploaded,
+  assertInvoiceUploaded,
+  invoiceNumberTaken,
+  invoiceStorageUnavailable,
+  signInvoiceUpload,
+} from './uploaded-invoices';
 
-const PDF = 'application/pdf';
-const MAX_BYTES = 10 * 1024 * 1024;
-/** Supabase fixes the upload token at two hours. */
-const UPLOAD_TTL_MS = 2 * 60 * 60 * 1000;
 const READ_TTL_SECONDS = 5 * 60;
 
 const pathOf = (bookingId: string, uploadId: string) =>
@@ -67,24 +69,10 @@ export class SessionInvoicesService {
 
   /** `POST /admin/bookings/{id}/session-invoice/upload-url`. */
   async uploadUrl(bookingId: string, contentType: string, sizeBytes: number) {
-    this.assertUploadMode();
+    assertInvoicesUploaded(this.config);
     await this.booking(bookingId);
-    assertPdf(contentType, sizeBytes);
-    const uploadId = `up_${randomBytes(12).toString('hex')}`;
-    const { data, error } = await this.bucket().createSignedUploadUrl(
-      pathOf(bookingId, uploadId),
-    );
-    if (error || !data) {
-      this.logger.error({ event: 'session_invoice.sign_upload_failed', bookingId });
-      throw unavailable();
-    }
-    return {
-      uploadId,
-      method: 'PUT' as const,
-      url: data.signedUrl,
-      headers: { 'Content-Type': PDF },
-      expiresAt: new Date(Date.now() + UPLOAD_TTL_MS),
-    };
+    assertInvoicePdf(contentType, sizeBytes);
+    return signInvoiceUpload(this.bucket(), (uploadId) => pathOf(bookingId, uploadId));
   }
 
   /** `PUT /admin/bookings/{id}/session-invoice`: records or replaces the invoice. */
@@ -94,7 +82,7 @@ export class SessionInvoicesService {
     input: SessionInvoiceToSave,
     requestId?: string,
   ) {
-    this.assertUploadMode();
+    assertInvoicesUploaded(this.config);
     const booking = await this.booking(bookingId);
     const invoiceNumber = input.invoiceNumber.trim();
 
@@ -124,11 +112,12 @@ export class SessionInvoicesService {
         where: { invoiceNumber, bookingId: { not: bookingId } },
         select: { id: true },
       })) !== null ||
-      (await this.prisma.paymentInvoice.count({ where: { invoiceNumber } })) > 0;
-    if (taken) throw numberTaken();
+      (await this.prisma.paymentInvoice.count({ where: { invoiceNumber } })) > 0 ||
+      (await this.prisma.chefSubscriptionCharge.count({ where: { invoiceNumber } })) > 0;
+    if (taken) throw invoiceNumberTaken();
 
     const storagePath = pathOf(bookingId, input.uploadId);
-    await this.assertUploaded(storagePath);
+    await assertInvoiceUploaded(this.bucket(), storagePath);
 
     const admin = await this.users.ensurePersistedFromClerk(adminClerkUserId);
     const data = {
@@ -149,7 +138,7 @@ export class SessionInvoicesService {
       });
     } catch (error) {
       // `uq_session_invoices_invoice_number`: another upload took it meanwhile.
-      if ((error as { code?: string }).code === 'P2002') throw numberTaken();
+      if ((error as { code?: string }).code === 'P2002') throw invoiceNumberTaken();
       throw error;
     }
 
@@ -302,7 +291,7 @@ export class SessionInvoicesService {
     );
     if (error || !data) {
       this.logger.error({ event: 'session_invoice.sign_failed', invoiceNumber });
-      throw unavailable();
+      throw invoiceStorageUnavailable();
     }
     return {
       url: data.signedUrl,
@@ -341,57 +330,8 @@ export class SessionInvoicesService {
     return booking;
   }
 
-  private async assertUploaded(storagePath: string): Promise<void> {
-    const { data, error } = await this.bucket().info(storagePath);
-    if (error || !data) {
-      throw new UnprocessableEntityException({
-        code: 'UPLOAD_NOT_CONFIRMED',
-        message: 'No uploaded file was found for this upload id. Upload it, then save.',
-      });
-    }
-    assertPdf(String(data.contentType ?? ''), Number(data.size ?? 0));
-  }
-
-  private assertUploadMode(): void {
-    if (!invoicesUploaded(this.config)) {
-      throw new ConflictException({
-        code: 'INVOICING_NOT_UPLOAD',
-        message: 'The platform generates the invoices on this server (INVOICING_MODE).',
-      });
-    }
-  }
-
   private bucket() {
-    if (!this.supabase.configured) throw unavailable();
+    if (!this.supabase.configured) throw invoiceStorageUnavailable();
     return this.supabase.getClient().storage.from(this.bucketName);
   }
-}
-
-function assertPdf(contentType: string, sizeBytes: number): void {
-  if (contentType !== PDF) {
-    throw new UnprocessableEntityException({
-      code: 'UNSUPPORTED_MEDIA_TYPE',
-      message: 'An invoice is uploaded as a PDF.',
-    });
-  }
-  if (!Number.isInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_BYTES) {
-    throw new UnprocessableEntityException({
-      code: 'FILE_TOO_LARGE',
-      message: 'A PDF of 10 MB at most.',
-    });
-  }
-}
-
-function numberTaken() {
-  return new ConflictException({
-    code: 'INVOICE_NUMBER_TAKEN',
-    message: 'Another invoice already carries this number.',
-  });
-}
-
-function unavailable() {
-  return new ServiceUnavailableException({
-    code: 'DOCUMENT_STORAGE_UNAVAILABLE',
-    message: 'The invoice could not be stored or read. Try again in a moment.',
-  });
 }

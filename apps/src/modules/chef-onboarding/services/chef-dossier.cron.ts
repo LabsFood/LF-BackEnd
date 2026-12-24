@@ -279,6 +279,8 @@ export class ChefDossierCron {
     if (
       !profile?.application ||
       !profile.isVerified ||
+      // Paused by the batch cooker: only their « reprendre » brings the storefront back.
+      profile.pausedAt ||
       profile.autoSuspendedAt === null
     ) {
       return false;
