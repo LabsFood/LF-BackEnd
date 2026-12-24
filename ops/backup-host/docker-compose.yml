@@ -1,0 +1,70 @@
+# The production stack on the backup host. Started by hand, by switch-on.sh only.
+#
+# restart: on-failure, never "always": a container that crashes comes back, but a
+# server that boots (weekly test, forgotten stack) never puts production back online.
+name: lf-backup
+
+x-service: &service
+  restart: on-failure
+  logging:
+    driver: json-file
+    options: { max-size: 20m, max-file: '5' }
+
+services:
+  caddy:
+    <<: *service
+    image: caddy:2-alpine
+    ports: ['80:80', '443:443', '443:443/udp']
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks:
+      default:
+        # The site and the console reach the API here whatever the public DNS still says.
+        aliases: [lf-api.labsfood.fr]
+    depends_on: [api, site, console]
+
+  api:
+    <<: *service
+    image: ghcr.io/labsfood/lf-backend:${API_TAG:-production}
+    env_file: [{ path: secrets/api.env, format: raw }]
+    environment:
+      API_HOST: 0.0.0.0
+      API_PORT: '8000'
+      REDIS_URL: redis://redis:6379/0
+    depends_on: [redis]
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8000/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 180s
+
+  site:
+    <<: *service
+    image: ghcr.io/labsfood/batchcooking-web:${SITE_TAG:-latest}
+    env_file: [{ path: secrets/site.env, format: raw }]
+    environment: &front
+      HOSTNAME: 0.0.0.0
+      PORT: '3000'
+    healthcheck: &front-health
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  console:
+    <<: *service
+    image: ghcr.io/labsfood/admin-dashboard:${CONSOLE_TAG:-latest}
+    env_file: [{ path: secrets/console.env, format: raw }]
+    environment: *front
+    healthcheck: *front-health
+
+  redis:
+    <<: *service
+    image: redis:7-alpine
+    command: [redis-server, --save, '', --maxmemory, 256mb, --maxmemory-policy, volatile-lru]
+
+volumes:
+  caddy-data:
