@@ -1175,6 +1175,7 @@ export class UsersService {
         id: true,
         isVerified: true,
         isActive: true,
+        pausedAt: true,
         application: { select: { status: true } },
       },
     });
@@ -1200,6 +1201,13 @@ export class UsersService {
       throw new ConflictException({
         code: 'CHEF_NOT_VERIFIED',
         message: 'An unverified batch cooker cannot be made active.',
+      });
+    }
+
+    if (input.isActive && profile.pausedAt) {
+      throw new ConflictException({
+        code: 'CHEF_PAUSED',
+        message: 'This batch cooker paused their activity: only they can resume it.',
       });
     }
 

@@ -138,6 +138,9 @@ export function chargeDueAt(
   return method === 'cb' && shortNotice ? acceptedAt : endsAt;
 }
 
+/** What a client can choose to pay with: a gift card comes on top, never on its own. */
+export type ChosenMethod = Exclude<PaymentMethod, 'carte_cadeau'>;
+
 export type MethodProblem =
   | 'METHOD_NOT_OFFERED'
   | 'CARD_NOT_AVAILABLE'
@@ -151,8 +154,8 @@ export type MethodProblem =
  * fallback. A link still under review at URSSAF is accepted (decision of 2026-11-19).
  */
 export function methodProblem(
-  method: PaymentMethod,
-  offered: Record<PaymentMethod, boolean>,
+  method: ChosenMethod,
+  offered: Record<ChosenMethod, boolean>,
   urssafLink: 'pending' | 'active' | 'refused' | null,
   dossierMissing: boolean,
 ): MethodProblem | null {
@@ -196,5 +199,8 @@ export function settlementPlan(booking: SettlementFacts, now: Date): SettlementS
       return now.getTime() >= booking.endsAt.getTime() + CESU_GRACE_MS
         ? 'card'
         : 'remind_cesu';
+    // Never chosen: a gift card settles on its own (`GiftCardsCron`).
+    case 'carte_cadeau':
+      return 'none';
   }
 }

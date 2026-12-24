@@ -1,3 +1,4 @@
+import { NO_CODES } from '../codes/testing/no-codes';
 import { randomUUID } from 'node:crypto';
 
 import { ConfigService } from '@nestjs/config';
@@ -72,6 +73,7 @@ suite('from the menu to the shopping list, on a real database', () => {
       notifications as never,
       {} as never,
       {} as never,
+      NO_CODES,
     );
     const client = await prisma.user.create({
       data: {

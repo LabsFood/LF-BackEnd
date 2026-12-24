@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { AuditService } from '../../common/audit/audit.service';
@@ -12,6 +12,13 @@ import {
 } from '../bookings/domain/pricing';
 import { validationFailed } from '../dishes/domain/content.errors';
 import { CESU_FEE_KEY, CesuFeeRules, cesuFeeRulesInForce } from './cesu-fee';
+import {
+  CHEF_TIER_GRID_KEY,
+  type ChefTierGrid,
+  chefCommissionInForce,
+  chefTierGridInForce,
+  GRID_TIERS,
+} from './chef-tier-grid';
 import { CHEF_TIERS_KEY, chefTierLabels, chefTierRules } from './chef-tiers';
 import { FRIDGE_ALERT_KEY, fridgeAlertDaysInForce } from './fridge-alert';
 import { GROCERIES_KEY, GroceriesRules, groceriesInForce } from './groceries';
@@ -57,9 +64,25 @@ export class PlatformSettingsService {
     return typeof row?.value === 'number' ? row.value : DEFAULT_COMMISSION_BPS;
   }
 
-  async pricingRules() {
+  /** The rate on what this batch cooker prices now, for this client. */
+  chefCommission(chefProfileId: string, clientId?: string) {
+    return chefCommissionInForce(this.prisma, chefProfileId, { clientId });
+  }
+
+  /** For a batch cooker, the rates of their own tier; the platform's for anyone else. */
+  async pricingRules(clerkUserId?: string) {
+    const chef = clerkUserId
+      ? await this.prisma.chefProfile.findFirst({
+          where: { user: { clerkUserId } },
+          select: { id: true },
+        })
+      : null;
+    const own = chef ? await this.chefCommission(chef.id) : null;
+    const platformBps = own ? null : await this.commissionBps();
     return {
-      commissionBps: await this.commissionBps(),
+      commissionBps: own?.showcaseBps ?? platformBps!,
+      /** On a client the batch cooker brought. */
+      ownClientCommissionBps: own?.ownClientBps ?? platformBps!,
       taxCreditBps: TAX_CREDIT_BPS,
       // The seller's VAT on what the household pays: an offer's client price adds it.
       saleVatRateBps: saleVatRateBps(this.config),
@@ -248,9 +271,97 @@ export class PlatformSettingsService {
     });
     return {
       labels: await chefTierLabels(this.prisma),
-      rules: chefTierRules(await this.commissionBps()),
+      rules: chefTierRules(
+        await this.commissionBps(),
+        await chefTierGridInForce(this.prisma),
+      ),
       updatedAt: row?.updatedAt ?? null,
     };
+  }
+
+  async chefTierGrid() {
+    const row = await this.prisma.platformSetting.findUnique({
+      where: { key: CHEF_TIER_GRID_KEY },
+    });
+    const [grid, labels, platformCommissionBps, chefs] = await Promise.all([
+      chefTierGridInForce(this.prisma),
+      chefTierLabels(this.prisma),
+      this.commissionBps(),
+      this.prisma.chefProfile.groupBy({
+        by: ['tier'],
+        where: { user: { deletedAt: null } },
+        _count: { _all: true },
+      }),
+    ]);
+    const chefCounts = { tier_1: 0, tier_2: 0, tier_3: 0, tier_4: 0 };
+    for (const { tier, _count } of chefs) chefCounts[tier] = _count._all;
+    return {
+      ...grid,
+      labels,
+      platformCommissionBps,
+      chefCounts,
+      updatedAt: row?.updatedAt ?? null,
+    };
+  }
+
+  /**
+   * The whole grid, every time. For what is booked or priced from now on: an offer and
+   * a booking keep the rate they were made with, stored on each.
+   */
+  async setChefTierGrid(grid: ChefTierGrid, adminUserId: string, requestId?: string) {
+    for (const tier of GRID_TIERS) {
+      const { committedMonthlyTtcCents, monthlyTtcCents } = grid.tiers[tier];
+      if (monthlyTtcCents < committedMonthlyTtcCents) {
+        throw validationFailed(
+          'Without commitment, a month costs at least the committed price.',
+          { field: `tiers.${tier}.monthlyTtcCents` },
+        );
+      }
+    }
+    // Off, everybody pays the platform commission: nobody may still pay for a tier.
+    if (!grid.active) {
+      const subscribers = await this.prisma.chefSubscription.count({
+        where: { billed: true, chefProfile: { user: { deletedAt: null } } },
+      });
+      if (subscribers > 0) {
+        throw new ConflictException({
+          code: 'GRID_HAS_SUBSCRIBERS',
+          message: `${subscribers} batch cooker(s) pay a subscription: the grid stays on.`,
+          subscribers,
+        });
+      }
+    }
+    const previous = await chefTierGridInForce(this.prisma);
+    const price = (tier: (typeof GRID_TIERS)[number]) => ({
+      showcaseCommissionBps: grid.tiers[tier].showcaseCommissionBps,
+      ownClientCommissionBps: grid.tiers[tier].ownClientCommissionBps,
+      committedMonthlyTtcCents: grid.tiers[tier].committedMonthlyTtcCents,
+      monthlyTtcCents: grid.tiers[tier].monthlyTtcCents,
+    });
+    const value = {
+      active: grid.active,
+      welcome: { days: grid.welcome.days, commissionBps: grid.welcome.commissionBps },
+      subscriptionVatRateBps: grid.subscriptionVatRateBps,
+      tiers: {
+        tier_1: price('tier_1'),
+        tier_2: price('tier_2'),
+        tier_3: price('tier_3'),
+      },
+    };
+    await this.prisma.platformSetting.upsert({
+      where: { key: CHEF_TIER_GRID_KEY },
+      update: { value, updatedByUserId: adminUserId },
+      create: { key: CHEF_TIER_GRID_KEY, value, updatedByUserId: adminUserId },
+    });
+    await this.audit.record({
+      actorType: 'admin',
+      actorUserId: adminUserId,
+      action: 'settings.chef_tier_grid_changed',
+      subjectType: 'platform_setting',
+      metadata: { from: { ...previous }, to: value },
+      requestId,
+    });
+    return this.chefTierGrid();
   }
 
   /** Renames the tiers: the codes stored on each batch cooker never change. */

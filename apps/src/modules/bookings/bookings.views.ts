@@ -22,6 +22,7 @@ import {
 } from '../allergies/domain/allergies.rules';
 import { shortName } from '../messaging/domain/messaging.rules';
 import { CHEF_CESU_INFO_SELECT, toChefCesuInfo } from '../payments/chef-cesu-info';
+import { afterTaxCredit } from '../quotes/domain/quote.rules';
 import { ACCEPTED_OFFER } from '../payments/commission-policy';
 import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.views';
 import { kitchenView } from '../users/domain/kitchen.rules';
@@ -75,8 +76,15 @@ export const BOOKING_LIST_INCLUDE = {
       method: true,
       status: true,
       amountTtc: true,
+      giftCard: { select: { codeLast4: true, balanceCents: true } },
       commission: { select: { amountTtcCents: true, rateBps: true } },
     },
+  },
+  // The promo or referral reduction (MajorD, 23/12): one live per booking at most.
+  discounts: {
+    where: { side: 'client', releasedAt: null },
+    take: 1,
+    select: { source: true, kind: true, value: true, code: true, amountCents: true },
   },
   quote: { select: { allergies: true, diet: true, offers: ACCEPTED_OFFER } },
   // Recettes lot 6: where the groceries stand; the detail is at …/groceries.
@@ -222,6 +230,33 @@ const checkOf = (booking: ListRow) =>
     booking.quote?.allergies ?? [],
   );
 
+/**
+ * What came off the price (MajorD, 23/12). `amountTtc` is the total with the reduction
+ * already off; `toPayCents` is what is left of it for a card, a CESU or the immediate
+ * advance once the gift cards have paid, and the tax credit is on that part only.
+ */
+function reductionsOf(booking: ListRow, audience: Audience) {
+  const total = booking.amountTtc ?? booking.priceCents;
+  const cards = booking.payments.filter((payment) => payment.method === 'carte_cadeau');
+  const giftCents = cards.reduce((sum, payment) => sum + payment.amountTtc, 0);
+  const toPayCents = total - giftCents;
+  return {
+    /** Offered by Lab’s Food: the batch cooker's net does not move. */
+    reduction: booking.discounts?.[0] ?? null,
+    grossTtcCents: total + booking.discountCents,
+    ...(audience !== 'chef' && {
+      giftCards: cards.map((payment) => ({
+        last4: payment.giftCard?.codeLast4 ?? '',
+        amountCents: payment.amountTtc,
+        balanceCents: payment.giftCard?.balanceCents ?? 0,
+      })),
+      giftCents,
+      toPayCents,
+      taxCreditCents: toPayCents - afterTaxCredit(toPayCents),
+    }),
+  };
+}
+
 /** A row of "Mes prestations", of a client's bookings, or of the admin list. */
 export function toBookingListItem(
   booking: ListRow,
@@ -261,6 +296,7 @@ export function toBookingListItem(
     groceriesAmountCents: booking.groceriesAmountCents,
     amountTtc: booking.amountTtc,
     amountAfterTax: booking.amountAfterTax,
+    ...reductionsOf(booking, audience),
     currency: booking.currency,
     arrivedAt: booking.arrivedAt,
     createdAt: booking.createdAt,

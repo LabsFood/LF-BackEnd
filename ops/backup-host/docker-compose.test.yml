@@ -1,0 +1,56 @@
+# Weekly rehearsal, started by test.sh. Same images as production, but:
+# - a throwaway database held in memory, filled from the latest encrypted backup;
+# - no production setting at all (no secrets/*.env), so no real key;
+# - an internal network: nothing in it can reach the internet, hence neither the real
+#   database, nor Stripe, Brevo or URSSAF.
+name: lf-test
+
+networks:
+  default:
+    internal: true
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: lf, POSTGRES_PASSWORD: lf, POSTGRES_DB: lf }
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      # -h: the temporary server of the first start listens on the socket only.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'lf', '-d', 'lf']
+      interval: 2s
+      retries: 30
+
+  api:
+    image: ghcr.io/labsfood/lf-backend:${API_TAG:-production}
+    environment:
+      ENVIRONMENT: production
+      API_HOST: 0.0.0.0
+      API_PORT: '8000'
+      SUPABASE_DB_URL: postgresql://lf:lf@db:5432/lf
+      SUPABASE_DB_MIGRATION_URL: postgresql://lf:lf@db:5432/lf
+      CLERK_SECRET_KEY: sk_test_placeholder
+      CORS_ORIGINS: https://www.labsfood.fr
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8000/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 180s
+
+  site:
+    image: ghcr.io/labsfood/batchcooking-web:${SITE_TAG:-latest}
+    environment: &front
+      HOSTNAME: 0.0.0.0
+      PORT: '3000'
+      CLERK_SECRET_KEY: sk_test_placeholder
+    healthcheck: &front-health
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/',{redirect:'manual'}).then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  console:
+    image: ghcr.io/labsfood/admin-dashboard:${CONSOLE_TAG:-latest}
+    environment: *front
+    healthcheck: *front-health

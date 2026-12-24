@@ -47,6 +47,8 @@ describe('StripeWebhooksService', () => {
     handleDispute: jest.Mock;
     handleSetupIntentSucceeded: jest.Mock;
   };
+  let subscriptions: { handleIntent: jest.Mock };
+  let giftCards: { handleIntent: jest.Mock; handleDispute: jest.Mock };
   let constructEvent: jest.Mock;
   let stripe: { configured: boolean; webhookSecrets: string[]; getClient: jest.Mock };
   let service: StripeWebhooksService;
@@ -83,6 +85,11 @@ describe('StripeWebhooksService', () => {
       handleDispute: jest.fn().mockResolvedValue(false),
       handleSetupIntentSucceeded: jest.fn().mockResolvedValue(false),
     };
+    subscriptions = { handleIntent: jest.fn().mockResolvedValue(false) };
+    giftCards = {
+      handleIntent: jest.fn().mockResolvedValue(false),
+      handleDispute: jest.fn().mockResolvedValue(false),
+    };
     constructEvent = jest.fn();
     stripe = {
       configured: true,
@@ -102,7 +109,18 @@ describe('StripeWebhooksService', () => {
         handleSetupIntentSucceeded: jest.fn().mockResolvedValue(false),
         handleSetupIntentFailed: bookingCardFailed,
       } as never,
+      subscriptions as never,
+      giftCards as never,
     );
+  });
+
+  it('leaves a batch cooker subscription to its own service', async () => {
+    subscriptions.handleIntent.mockResolvedValue(true);
+    await service.handleVerifiedEvent(event('payment_intent.succeeded', { id: 'pi_s' }));
+    expect(subscriptions.handleIntent).toHaveBeenCalledWith('payment_intent.succeeded', {
+      id: 'pi_s',
+    });
+    expect(payments.handlePaymentIntentSucceeded).not.toHaveBeenCalled();
   });
 
   describe('groceries (Recettes lot 6)', () => {

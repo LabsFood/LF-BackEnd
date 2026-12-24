@@ -18,6 +18,7 @@ export const TAGS = {
   household: 'My fridge, notes and statistics',
   bookings: 'Bookings',
   payments: 'Payments',
+  codes: 'Codes and gift cards',
   missions: 'Prestations — recipe sheet and shopping list',
   quotes: 'Quotes',
   messaging: 'Messaging',
@@ -29,6 +30,7 @@ export const TAGS = {
   adminCatalog: 'Admin — catalog',
   adminBookings: 'Admin — bookings',
   adminQuotes: 'Admin — quotes',
+  adminCodes: 'Admin — codes and gift cards',
   adminMessaging: 'Admin — messaging',
   adminContact: 'Admin — contact inbox',
   adminDashboard: 'Admin — dashboard',
@@ -76,6 +78,9 @@ export const TAG_DESCRIPTIONS: Record<keyof typeof TAGS, string> = {
     'Paying a prestation: card, prefinanced CESU and URSSAF immediate advance. ' +
     'Also the batch cooker’s payout account, the commission invoices collected by ' +
     'SEPA direct debit, and the fiscal data of services à la personne.',
+  codes:
+    'Promo and referral codes, gift cards: buying one, the account’s balance, and the ' +
+    'price of a booking with them.',
   messaging:
     'Conversations of the signed-in client or batch cooker: one per client and cook, ' +
     'plus one with the Lab’s Food team. New messages are pushed over the `/ws` WebSocket.',
@@ -91,6 +96,8 @@ export const TAG_DESCRIPTIONS: Record<keyof typeof TAGS, string> = {
     'Every booking on the platform: list, open, create for a client, change any field ' +
     'or status. Admins only.',
   adminQuotes: 'Price and follow up quote requests. Admins only.',
+  adminCodes:
+    'Campaign codes, referral rates, gift cards, and the codes of one client. Admins only.',
   contact:
     'The contact forms of the public sites. No account needed: the message lands in ' +
     'the admin inbox.',

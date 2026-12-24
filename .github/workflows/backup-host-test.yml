@@ -1,0 +1,117 @@
+name: Backup host test
+
+# Once a week, prove that the switched-off backup server could take over: power it on,
+# let it restore the latest encrypted backup into a throwaway database and start the
+# production images on it (ops/backup-host/test.sh), then power it off. Nothing in the
+# test can reach the real database, Stripe, Brevo or URSSAF. A failure emails whoever
+# last edited this schedule. Setup and settings: ops/backup-host/README.md.
+
+on:
+  schedule:
+    - cron: '17 4 * * 1' # Monday, after the 02:00 UTC backup
+  workflow_dispatch:
+
+concurrency:
+  group: backup-host-test
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SERVER_API: https://api.scaleway.com/instance/v1/zones/${{ vars.BACKUP_HOST_ZONE || 'fr-par-1' }}/servers/${{ vars.BACKUP_HOST_SERVER_ID }}
+
+jobs:
+  test:
+    # Skipped until the server exists.
+    if: vars.BACKUP_HOST_SERVER_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Holds RAILWAY_TOKEN (deploy-production.yml), read here for the names of the settings.
+    environment:
+      name: production
+    env:
+      SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
+      HOST_IP: ${{ vars.BACKUP_HOST_IP }}
+    steps:
+      - name: Prepare SSH
+        env:
+          SSH_KEY: ${{ secrets.BACKUP_HOST_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.BACKUP_HOST_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/backup-host)
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host backup-host
+            HostName $HOST_IP
+            User root
+            IdentityFile ~/.ssh/backup-host
+            IdentitiesOnly yes
+            BatchMode yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 10
+            ServerAliveInterval 30
+          EOF
+
+      # A server that is already on is in use, or was forgotten on: leave it alone.
+      - name: Power on
+        id: power
+        run: |
+          set -euo pipefail
+          state() { curl -fsS --retry 3 -H "X-Auth-Token: $SCW_SECRET_KEY" "$SERVER_API" | jq -r .server.state; }
+          now="$(state)"
+          [ "$now" = stopped ] || { echo "::error::The backup server is \"$now\", expected \"stopped\": in use, or left on and billed."; exit 1; }
+          curl -fsS -o /dev/null -X POST -H "X-Auth-Token: $SCW_SECRET_KEY" -H 'Content-Type: application/json' \
+            -d '{"action":"poweron"}' "$SERVER_API/action"
+          echo "started=true" >> "$GITHUB_OUTPUT"
+          for _ in $(seq 1 60); do
+            ssh backup-host status 2>/dev/null && exit 0
+            sleep 10
+          done
+          echo "::error::The server does not answer 10 minutes after power on (state: $(state))."
+          exit 1
+
+      - name: Test
+        run: |
+          set -euo pipefail
+          ssh backup-host test 2>&1 | tee test.log
+          grep -qx 'RESULT: ok' test.log
+
+      # A setting added on Railway and forgotten here would only show on the day of the switch.
+      - name: Same API settings as Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          set -euo pipefail
+          sed -n 's/^API_SETTING //p' test.log | LC_ALL=C sort -u > server.txt
+          [ -s server.txt ] || { echo "::error::secrets/api.env is missing on the backup server."; exit 1; }
+          # Names only: the values are dropped by jq and never written anywhere.
+          curl -fsS https://backboard.railway.com/graphql/v2 \
+            -H "Project-Access-Token: $RAILWAY_TOKEN" -H 'Content-Type: application/json' \
+            -d '{"query":"{ variables(projectId: \"0cb42708-b02d-470a-96f2-702b665ac675\", environmentId: \"4175ab36-c142-41f2-a07f-7e0a39cd8ee3\", serviceId: \"ecce1ccc-2d7c-4fcd-ad0c-ace08abb4007\") }"}' \
+            | jq -r 'if .errors then error(.errors[0].message) else .data.variables | keys[] end' \
+            | { grep -vE '^RAILWAY_|^REDIS_URL$' || true; } | LC_ALL=C sort -u > railway.txt
+          [ -s railway.txt ] || { echo "::error::Railway returned no setting."; exit 1; }
+          missing="$(LC_ALL=C comm -13 server.txt railway.txt | paste -sd ' ')"
+          extra="$(LC_ALL=C comm -23 server.txt railway.txt | paste -sd ' ')"
+          [ -z "$extra" ] || echo "::warning::On the backup server only: $extra"
+          [ -z "$missing" ] || { echo "::error::Missing on the backup server: $missing. Run ./set-env.sh api again."; exit 1; }
+
+      # Never while production runs there: an outage may have started during the test.
+      - name: Power off
+        if: always() && steps.power.outputs.started == 'true'
+        run: |
+          set -euo pipefail
+          use="$(ssh backup-host status || echo unreachable)"
+          [ "$use" = idle ] || { echo "::error::Server left on and billed: $use. Check it, then power it off in the Scaleway console."; exit 1; }
+          curl -fsS --retry 3 -o /dev/null -X POST -H "X-Auth-Token: $SCW_SECRET_KEY" -H 'Content-Type: application/json' \
+            -d '{"action":"poweroff"}' "$SERVER_API/action"
+          for _ in $(seq 1 30); do
+            state="$(curl -fsS --retry 3 -H "X-Auth-Token: $SCW_SECRET_KEY" "$SERVER_API" | jq -r .server.state)"
+            [ "$state" = stopped ] && exit 0
+            sleep 10
+          done
+          echo "::error::The server is still \"$state\" 5 minutes after power off: it may still be billed."
+          exit 1

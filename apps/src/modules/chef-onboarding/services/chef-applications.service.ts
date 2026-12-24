@@ -20,6 +20,7 @@ import {
 import { AuditService } from '../../../common/audit/audit.service';
 import { countryOfPostcode } from '../../../common/commune.rules';
 import { ClerkService } from '../../../integrations/clerk.service';
+import { CodesService } from '../../codes/codes.service';
 import { GeoService } from '../../../integrations/geo.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
@@ -71,6 +72,7 @@ export class ChefApplicationsService {
     private readonly clerk: ClerkService,
     private readonly documents: ChefDocumentsService,
     private readonly geo: GeoService,
+    private readonly codes: CodesService,
   ) {}
 
   /**
@@ -134,6 +136,9 @@ export class ChefApplicationsService {
 
     const email = payload.identity.email.trim().toLowerCase();
     await this.assertEmailFree(email);
+    const referralCode = payload.referralCode?.trim()
+      ? await this.codes.checkChefCode(payload.referralCode)
+      : null;
 
     const answers = this.answers(payload, email);
     const fullName = `${answers.firstName} ${answers.lastName}`;
@@ -186,8 +191,10 @@ export class ChefApplicationsService {
               ...answers,
               reference: await this.nextReference(tx),
               chefProfileId: profile.id,
+              referralCode,
             },
           });
+          if (referralCode) await this.codes.redeemChefCode(tx, user.id, referralCode);
           return { userId: user.id, application };
         }),
       );

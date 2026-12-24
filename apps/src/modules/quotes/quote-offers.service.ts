@@ -17,6 +17,7 @@ import { MessagingService } from '../messaging/services/messaging.service';
 import { findCommissionBlock } from '../payments/commission-standing';
 import { saleVatRateBps } from '../payments/legacy-invoicing';
 import { PlatformSettingsService } from '../platform-settings/platform-settings.service';
+import { BookingCodesService } from '../codes/booking-codes.service';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import {
   ACTIVE_OFFER,
@@ -76,6 +77,7 @@ export class QuoteOffersService {
     private readonly audit: AuditService,
     private readonly config: ConfigService,
     private readonly shoppingLists: ShoppingListsService,
+    private readonly bookingCodes: BookingCodesService,
   ) {}
 
   // ── Batch cooker ──────────────────────────────────────────────────────────
@@ -290,6 +292,7 @@ export class QuoteOffersService {
             status: 'confirmed',
             concludedAt: now,
             ...consents,
+            commissionBps: offer.commissionBps,
             priceCents: offer.clientPriceCents,
             amountTtc: offer.clientPriceCents,
             amountAfterTax: offer.afterTaxCreditCents,
@@ -320,6 +323,8 @@ export class QuoteOffersService {
           data: { status: 'accepted', bookingId: booking.id },
         });
         await passMemosOn(tx, quote.clientId, booking.id);
+        // The client's codes are for the catalogue: only the batch cooker's relief here.
+        await this.bookingCodes.onCreated(tx, booking.id, null);
         return booking.id;
       });
     } catch (error) {
@@ -455,7 +460,10 @@ export class QuoteOffersService {
       });
     }
 
-    const commissionBps = await this.settings.commissionBps();
+    const { commissionBps } = await this.settings.chefCommission(
+      chef.chefProfileId,
+      quote.clientId,
+    );
     const { netCents, ...price } = this.priceOf(dto, commissionBps);
     const validUntil = new Date(
       Date.now() + (dto.validityDays ?? DEFAULT_VALIDITY_DAYS) * DAY_MS,

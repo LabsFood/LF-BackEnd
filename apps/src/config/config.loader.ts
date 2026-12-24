@@ -52,6 +52,10 @@ export interface AppConfig {
     ttlMs: number;
     limit: number;
   };
+  giftCards: {
+    /** Every gift card code is worked out from it: losing it loses them all. */
+    secret?: string;
+  };
   clerk: {
     secretKey?: string;
     webhookSigningSecret?: string;
@@ -186,6 +190,10 @@ export interface AppConfig {
       bankAccountToReviewAdmin?: number;
       reviewDecisionChef?: number;
       sessionInvoiceClient?: number;
+      chefMonthlyStatement?: number;
+      giftCard?: number;
+      giftCardBuyer?: number;
+      giftCardExpiring?: number;
       reviewDecisionAuthor?: number;
     };
     webhookToken?: string;
@@ -273,6 +281,8 @@ export const configLoader = (): AppConfig => ({
     ttlMs: Number(process.env.PAYMENTS_THROTTLE_TTL_MS ?? 60_000),
     limit: Number(process.env.PAYMENTS_THROTTLE_LIMIT ?? 20),
   },
+
+  giftCards: { secret: process.env.GIFT_CARD_SECRET },
 
   clerk: {
     secretKey: process.env.CLERK_SECRET_KEY,
@@ -402,6 +412,10 @@ export const configLoader = (): AppConfig => ({
       bankAccountSaved: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_SAVED),
       bankAccountRejected: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_REJECTED),
       sessionInvoiceClient: optionalNumber(process.env.BREVO_TPL_SESSION_INVOICE_CLIENT),
+      chefMonthlyStatement: optionalNumber(process.env.BREVO_TPL_CHEF_MONTHLY_STATEMENT),
+      giftCard: optionalNumber(process.env.BREVO_TPL_GIFT_CARD),
+      giftCardBuyer: optionalNumber(process.env.BREVO_TPL_GIFT_CARD_BUYER),
+      giftCardExpiring: optionalNumber(process.env.BREVO_TPL_GIFT_CARD_EXPIRING),
       bankAccountToReviewAdmin: optionalNumber(
         process.env.BREVO_TPL_BANK_ACCOUNT_TO_REVIEW_ADMIN,
       ),

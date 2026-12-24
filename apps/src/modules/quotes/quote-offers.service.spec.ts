@@ -1,3 +1,4 @@
+import { NO_CODES } from '../codes/testing/no-codes';
 import { ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -88,6 +89,7 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
       audit as unknown as AuditService,
       { get: jest.fn() } as unknown as ConfigService,
       lists as unknown as ShoppingListsService,
+      NO_CODES,
     );
     // The conversation and the emails that follow are not under test here.
     jest
@@ -174,6 +176,7 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
     $transaction: jest.Mock;
   };
   let tx: Record<string, Record<string, jest.Mock>>;
+  let chefCommission: jest.Mock;
   let service: QuoteOffersService;
 
   beforeEach(() => {
@@ -204,17 +207,19 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
       load: jest.fn().mockResolvedValue({}),
       view: jest.fn().mockReturnValue({}),
     };
+    chefCommission = jest.fn().mockResolvedValue({ commissionBps: 1500 });
     service = new QuoteOffersService(
       prisma as unknown as PrismaService,
       quotes as unknown as QuotesService,
       {
-        commissionBps: jest.fn().mockResolvedValue(1500),
+        chefCommission,
       } as unknown as PlatformSettingsService,
       {} as MessagingService,
       { offerForClient: jest.fn() } as unknown as QuotesMailer,
       { record: jest.fn() } as unknown as AuditService,
       { get: jest.fn() } as unknown as ConfigService,
       {} as ShoppingListsService,
+      NO_CODES,
     );
   });
 
@@ -252,6 +257,19 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
     await expect(
       service.createAsChef('clerk_chef', 'quote-1', { clientPriceCents: 1_050 }),
     ).rejects.toMatchObject({ response: { code: 'NET_TOO_LOW' } });
+  });
+
+  it('takes the rate of the batch cooker’s tier for this client out of that price', async () => {
+    chefCommission.mockResolvedValue({ commissionBps: 800 });
+    await service.createAsChef('clerk_chef', 'quote-1', { clientPriceCents: 16_500 });
+
+    const { data } = tx.quoteOffer.create.mock.calls[0][0] as {
+      data: { netCents: number; vatCents: number; commissionBps: number };
+    };
+    expect(chefCommission).toHaveBeenCalledWith(expect.any(String), expect.any(String));
+    expect(data.commissionBps).toBe(800);
+    const htCents = 16_500 - data.vatCents;
+    expect(data.netCents).toBe(htCents - Math.round(htCents * 0.08));
   });
 
   it("accepts only published dishes, or the request's express dishes not dropped", async () => {
@@ -358,6 +376,7 @@ describe('QuoteOffersService.createFreeAsChef', () => {
       { record: jest.fn() } as unknown as AuditService,
       { get: jest.fn() } as unknown as ConfigService,
       {} as ShoppingListsService,
+      NO_CODES,
     );
 
     await expect(

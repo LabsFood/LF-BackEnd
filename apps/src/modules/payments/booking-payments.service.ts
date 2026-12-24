@@ -22,6 +22,7 @@ import { UsersService } from '../users/users.service';
 import { CommissionDebitsService } from './commission-debits.service';
 import { cesuCollector } from './cesu-collector';
 import { advanceAccepted, cesuAccepted, sasCollects, sasSapSet } from './chef-cesu-info';
+import { discountShare } from '../codes/domain/codes.rules';
 import { commissionForPayment } from './commission-policy';
 import { commissionDueAutomatically } from './domain/urssaf-mode.rules';
 import {
@@ -214,7 +215,7 @@ export class BookingPaymentsService {
           where: {
             bookingId: booking.id,
             purpose: 'service',
-            method: { not: 'avance_immediate' },
+            method: { notIn: ['avance_immediate', 'carte_cadeau'] },
             status: { not: 'failed' },
             NOT: { method: 'cb', status: 'pending' },
           },
@@ -456,7 +457,11 @@ export class BookingPaymentsService {
               chefProfileId: chef.id,
               // « Prix net »: the SAS receives this money and keeps its part when it
               // pays the batch cooker, so nothing is invoiced to them or debited.
-              ...withheldCommission(amountTtc, commission.rateBps),
+              ...withheldCommission(
+                amountTtc,
+                commission.rateBps,
+                discountShare(booking, amountTtc),
+              ),
               status: 'pending',
             },
           },

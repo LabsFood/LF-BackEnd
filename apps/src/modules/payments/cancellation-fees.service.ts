@@ -29,6 +29,7 @@ const CHARGE_SELECT = {
       id: true,
       reference: true,
       currency: true,
+      commissionBps: true,
       clientId: true,
       chefProfileId: true,
       stripeCustomerId: true,

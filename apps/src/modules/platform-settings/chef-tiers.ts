@@ -1,12 +1,13 @@
 import { ChefTier, Prisma } from '../../generated/prisma/client';
+import type { ChefTierGrid } from './chef-tier-grid';
 
 export const CHEF_TIERS_KEY = 'chef_tiers';
 
-/** Neutral until product names the tiers (Recettes R34): only the labels change. */
+/** The names of 22/12/2026. Tier 4 stays neutral: it is not decided. */
 export const DEFAULT_CHEF_TIER_LABELS: Record<ChefTier, string> = {
-  tier_1: 'Palier 1',
-  tier_2: 'Palier 2',
-  tier_3: 'Palier 3',
+  tier_1: 'Pilote',
+  tier_2: 'Atelier',
+  tier_3: 'Master',
   tier_4: 'Palier 4',
 };
 
@@ -23,21 +24,24 @@ export const CHEF_CAPABILITIES = [
 ] as const;
 
 /**
- * BLK-26, decided 2026-11-10: every batch cooker is tier 1, with every capability,
- * at the platform commission. Tiers 2 to 4 are not decided (`decided: false`): they
- * restrict nothing and pay the same rate, so the console shows them as provisional.
+ * Tiers 1 to 3 are decided (MajorD, 22/12/2026) and priced by `chef-tier-grid.ts`;
+ * tier 4 is not, and pays the platform commission. Every tier has every capability.
  *
- * ponytail: one commission for every tier, read from `commission_bps`. A per-tier
- * rate goes into pricing (domain/pricing.ts) once product sets the tier grid.
+ * `commissionBps` is the rate on a client of the showcase, `ownClientCommissionBps` on
+ * a client the batch cooker brought. While the grid is off, both are the platform's.
  */
-export const DECIDED_CHEF_TIERS: readonly ChefTier[] = ['tier_1'];
+export const DECIDED_CHEF_TIERS: readonly ChefTier[] = ['tier_1', 'tier_2', 'tier_3'];
 
-export function chefTierRules(commissionBps: number) {
-  const rule = (tier: ChefTier) => ({
-    decided: DECIDED_CHEF_TIERS.includes(tier),
-    commissionBps,
-    capabilities: CHEF_CAPABILITIES,
-  });
+export function chefTierRules(platformBps: number, grid: ChefTierGrid) {
+  const rule = (tier: ChefTier) => {
+    const price = grid.active && tier !== 'tier_4' ? grid.tiers[tier] : null;
+    return {
+      decided: DECIDED_CHEF_TIERS.includes(tier),
+      commissionBps: price?.showcaseCommissionBps ?? platformBps,
+      ownClientCommissionBps: price?.ownClientCommissionBps ?? platformBps,
+      capabilities: CHEF_CAPABILITIES,
+    };
+  };
   return {
     tier_1: rule('tier_1'),
     tier_2: rule('tier_2'),

@@ -22,9 +22,13 @@ import {
 } from 'class-validator';
 
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
-import type { BookingStatus, PaymentMethod } from '../../../generated/prisma/client';
+import type { BookingStatus } from '../../../generated/prisma/client';
 import { PhotoConfirmDto } from '../../dishes/dto/photo.dto';
-import { REQUEST_STATES, type RequestState } from '../domain/booking-request.rules';
+import {
+  REQUEST_STATES,
+  type ChosenMethod,
+  type RequestState,
+} from '../domain/booking-request.rules';
 import { RESCHEDULE_REASONS, type RescheduleReason } from '../domain/reschedule.rules';
 import { BOOKING_STATUSES } from '../domain/booking-status';
 
@@ -313,7 +317,40 @@ export class NewBookingDto {
   })
   @IsOptional()
   @IsIn(['cb', 'avance_immediate', 'cesu'])
-  paymentMethod?: PaymentMethod;
+  paymentMethod?: ChosenMethod;
+
+  @ApiPropertyOptional({
+    maxLength: 40,
+    example: 'NOEL10',
+    description:
+      'A promo code or someone’s referral code (23/12). One per booking, on top of a gift ' +
+      'card. 422 `CODE_FORMAT`, `CODE_NOT_VALID`, `CODE_IS_YOURS`, `CODE_MIN_ORDER` ' +
+      '(`minOrderCents`), `CODE_NEW_CLIENTS_ONLY`, `CODE_NOT_HERE`, `CODE_OWN_CLIENT`; ' +
+      '429 `CODE_ATTEMPTS_BLOCKED` (`blockedUntil`). Ignored when a batch cooker or an ' +
+      'admin books, as the two below.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  promoCode?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'True: leave the reduction waiting for the client (`GET /me/codes`) for a later ' +
+      'booking. Without it, it applies when no `promoCode` is sent.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  skipReduction?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'True: the gift cards of the account pay first, the rest is due by ' +
+      '`paymentMethod`. Ignored without a `paymentMethod`.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  useGiftCard?: boolean;
 }
 
 export class NewBookingForClientDto extends NewBookingDto {

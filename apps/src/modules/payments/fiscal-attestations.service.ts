@@ -202,6 +202,8 @@ export class FiscalAttestationsService {
         purpose: 'service',
         // `paidAt`, not `createdAt`: an intent created on 31 December and settled on
         // 1 January belongs to the later tax year.
+        // A session paid with a gift card gives no tax credit (MajorD, 23/12).
+        method: { not: 'carte_cadeau' },
         paidAt: {
           gte: new Date(Date.UTC(year, 0, 1)),
           lt: new Date(Date.UTC(year + 1, 0, 1)),

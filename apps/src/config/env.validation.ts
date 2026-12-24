@@ -219,6 +219,8 @@ export const envValidationSchema = Joi.object({
   SAS_LEGAL_NAME: Joi.string().trim().max(255).allow('').optional(),
   SAS_SIREN: Joi.string().trim().max(14).allow('').optional(),
   SAS_ADDRESS: Joi.string().trim().max(255).allow('').optional(),
+  /** Printed on the batch cookers' subscription invoices. */
+  SAS_VAT_NUMBER: Joi.string().trim().max(20).allow('').optional(),
   /**
    * E-invoicing through a platform approved by the DGFiP (plateforme agréée). `none`
    * (default): nothing is sent. `b2brouter`: needs the key and account below.
