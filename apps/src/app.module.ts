@@ -42,6 +42,7 @@ import { MealPlansModule } from './modules/meal-plans/meal-plans.module';
 import { MessagingModule } from './modules/messaging/messaging.module';
 import { AllergiesModule } from './modules/allergies/allergies.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
+import { PushModule } from './modules/push/push.module';
 import { ReviewsModule } from './modules/reviews/reviews.module';
 import { PlatformSettingsModule } from './modules/platform-settings/platform-settings.module';
 import { AiModule } from './modules/ai/ai.module';
@@ -113,6 +114,7 @@ import { RedisThrottlerStorage } from './redis/redis-throttler.storage';
     ServiceOffersModule,
     MessagingModule,
     NotificationsModule,
+    PushModule,
     ReviewsModule,
     AllergiesModule,
     ContactModule,

@@ -34,6 +34,11 @@ export interface AppConfig {
    * this process, which is right for one instance and for local development.
    */
   redisUrl?: string;
+  push: {
+    vapidPublicKey?: string;
+    vapidPrivateKey?: string;
+    vapidSubject: string;
+  };
   cors: {
     origins: string[];
   };
@@ -260,6 +265,11 @@ export const configLoader = (): AppConfig => ({
     port: Number(process.env.API_PORT ?? process.env.PORT ?? 8000),
   },
   redisUrl: process.env.REDIS_URL || undefined,
+  push: {
+    vapidPublicKey: process.env.VAPID_PUBLIC_KEY || undefined,
+    vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || undefined,
+    vapidSubject: process.env.VAPID_SUBJECT || 'mailto:contact@labsfood.fr',
+  },
   cors: {
     origins: resolveAllowedOrigins(process.env.CORS_ORIGINS, process.env.ENVIRONMENT),
   },

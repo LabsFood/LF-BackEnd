@@ -32,6 +32,13 @@ export const envValidationSchema = Joi.object({
     .uri({ scheme: ['postgres', 'postgresql'] })
     .optional(),
 
+  /** Notifications on the phone. Both keys or none; unset, they are off. */
+  VAPID_PUBLIC_KEY: Joi.string().allow('').optional(),
+  VAPID_PRIVATE_KEY: Joi.string().allow('').optional(),
+  VAPID_SUBJECT: Joi.string()
+    .uri({ scheme: ['mailto', 'https'] })
+    .optional(),
+
   /** Optional: messaging falls back to in-process rate limiting and fan-out. */
   REDIS_URL: Joi.string()
     .uri({ scheme: ['redis', 'rediss'] })

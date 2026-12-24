@@ -448,6 +448,7 @@ export class UsersService {
         },
       }),
       // The menus being prepared, the notes and the tastes Artemis kept go at once.
+      this.prisma.pushSubscription.deleteMany({ where: { userId: user.id } }),
       this.prisma.mealPlan.deleteMany({ where: { clientId: user.id } }),
       this.prisma.clientTasteNote.deleteMany({ where: { clientId: user.id } }),
       this.prisma.clientMemo.deleteMany({ where: { clientId: user.id } }),

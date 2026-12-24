@@ -44,6 +44,7 @@ describe('UsersService', () => {
     urssafClientDossier: { deleteMany: jest.Mock };
     notification: { deleteMany: jest.Mock };
     mealPlan: { deleteMany: jest.Mock };
+    pushSubscription: { deleteMany: jest.Mock };
     clientMemo: { deleteMany: jest.Mock };
     clientTasteNote: { deleteMany: jest.Mock };
     chefProfile: {
@@ -92,6 +93,7 @@ describe('UsersService', () => {
       urssafClientDossier: { deleteMany: jest.fn() },
       notification: { deleteMany: jest.fn() },
       mealPlan: { deleteMany: jest.fn() },
+      pushSubscription: { deleteMany: jest.fn() },
       clientMemo: { deleteMany: jest.fn() },
       clientTasteNote: { deleteMany: jest.fn() },
       chefProfile: {
@@ -1820,6 +1822,7 @@ describe('UsersService', () => {
       });
       prisma.user.update.mockReturnValue('user-write');
       prisma.clientProfile.updateMany.mockReturnValue('client-write');
+      prisma.pushSubscription.deleteMany.mockReturnValue('phones-write');
       prisma.mealPlan.deleteMany.mockReturnValue('menus-write');
       prisma.clientTasteNote.deleteMany.mockReturnValue('tastes-write');
       prisma.clientMemo.deleteMany.mockReturnValue('memos-write');
@@ -1854,6 +1857,7 @@ describe('UsersService', () => {
       expect(prisma.$transaction).toHaveBeenCalledWith([
         'user-write',
         'client-write',
+        'phones-write',
         'menus-write',
         'tastes-write',
         'memos-write',

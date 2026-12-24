@@ -56,6 +56,7 @@ model User {
   urssafLinks                UrssafLink[]              @relation("UrssafLinkClient")
   urssafDossier              UrssafClientDossier?
   notifications              Notification[]
+  pushSubscriptions          PushSubscription[]
   reviewsWritten             Review[]                  @relation("ReviewAuthor")
   reviewsModerated           Review[]                  @relation("ReviewModerator")
   mealPlans                  MealPlan[]
@@ -324,10 +325,10 @@ model Booking {
   cardLast4                 String?                    @map("card_last4") @db.VarChar(4)
   cardSavedAt               DateTime?                  @map("card_saved_at") @db.Timestamptz(6)
   /// The last time the bank refused to save this booking's card, with Stripe's code.
-  cardFailedAt              DateTime?               @map("card_failed_at") @db.Timestamptz(6)
-  cardFailureCode           String?                 @map("card_failure_code") @db.VarChar(64)
+  cardFailedAt              DateTime?                  @map("card_failed_at") @db.Timestamptz(6)
+  cardFailureCode           String?                    @map("card_failure_code") @db.VarChar(64)
   /// The one email that invites the client to try again, claimed here.
-  cardRetrySentAt           DateTime?               @map("card_retry_sent_at") @db.Timestamptz(6)
+  cardRetrySentAt           DateTime?                  @map("card_retry_sent_at") @db.Timestamptz(6)
   /// When the request reached the batch cooker (card saved), and their deadline (5.2).
   requestedAt               DateTime?                  @map("requested_at") @db.Timestamptz(6)
   acceptBy                  DateTime?                  @map("accept_by") @db.Timestamptz(6)
@@ -346,6 +347,9 @@ model Booking {
   /// reminder (the 30th day) went out, mail and bell, so each goes out once.
   reviewInviteSentAt        DateTime?                  @map("review_invite_sent_at") @db.Timestamptz(6)
   reviewReminderSentAt      DateTime?                  @map("review_reminder_sent_at") @db.Timestamptz(6)
+  /// Notifications du téléphone : « Session confirmée » et le rappel de la veille.
+  confirmedPushAt           DateTime?                  @map("confirmed_push_at") @db.Timestamptz(6)
+  evePushAt                 DateTime?                  @map("eve_push_at") @db.Timestamptz(6)
   createdAt                 DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                 DateTime                   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookingMeals              BookingMeal[]
@@ -2228,6 +2232,20 @@ model Notification {
   @@map("notifications")
 }
 
+/// A phone or browser that accepted notifications (Web Push). One row per device.
+model PushSubscription {
+  id        String   @id(map: "pk_push_subscriptions") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  endpoint  String   @unique(map: "uq_push_subscriptions_endpoint") @db.VarChar(1024)
+  p256dh    String   @db.VarChar(128)
+  auth      String   @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_push_subscriptions_user_id")
+
+  @@index([userId, createdAt], map: "ix_push_subscriptions_user_id")
+  @@map("push_subscriptions")
+}
+
 /// Recettes lot 3 (LF-0270): every « à manger avant » date a batch cooker set on a
 /// dish of a prestation, oldest first: who, when, which value (null: back to the
 /// platform's date). Ids only, never a name; kept while the booking is.
@@ -2850,26 +2868,26 @@ model ChefMonthlyStatement {
 /// « Votre menu de la semaine »: the menu a client prepares before booking. One draft
 /// per client (partial unique index in the migration); booking it stamps `bookingId`.
 model MealPlan {
-  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  clientId       String         @map("client_id") @db.Uuid
-  chefProfileId  String         @map("chef_profile_id") @db.Uuid
-  serviceOfferId String         @map("service_offer_id") @db.Uuid
-  persons        Int
-  bookingId      String?        @unique(map: "uq_meal_plans_booking_id") @map("booking_id") @db.Uuid
+  id                   String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId             String         @map("client_id") @db.Uuid
+  chefProfileId        String         @map("chef_profile_id") @db.Uuid
+  serviceOfferId       String         @map("service_offer_id") @db.Uuid
+  persons              Int
+  bookingId            String?        @unique(map: "uq_meal_plans_booking_id") @map("booking_id") @db.Uuid
   /// What the client says is already at home: `PantryItem[]` in pantry.rules.ts.
-  pantry         Json           @default("[]")
+  pantry               Json           @default("[]")
   /// « Courses ≤ 45 € »: what the client wants to spend on the groceries at most.
-  groceriesBudgetCents Int?     @map("groceries_budget_cents")
+  groceriesBudgetCents Int?           @map("groceries_budget_cents")
   /// The menu Artemis prepared by itself: when, and what it left out (sentences).
-  preparedAt     DateTime?      @map("prepared_at") @db.Timestamptz(6)
-  leftOut        String[]       @default([]) @map("left_out")
-  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-  client         User           @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_meal_plans_client_id")
-  chefProfile    ChefProfile    @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plans_chef_profile_id")
-  serviceOffer   ServiceOffer   @relation(fields: [serviceOfferId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plans_service_offer_id")
-  booking        Booking?       @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plans_booking_id")
-  items          MealPlanItem[]
+  preparedAt           DateTime?      @map("prepared_at") @db.Timestamptz(6)
+  leftOut              String[]       @default([]) @map("left_out")
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  client               User           @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_meal_plans_client_id")
+  chefProfile          ChefProfile    @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plans_chef_profile_id")
+  serviceOffer         ServiceOffer   @relation(fields: [serviceOfferId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plans_service_offer_id")
+  booking              Booking?       @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_meal_plans_booking_id")
+  items                MealPlanItem[]
 
   @@index([clientId], map: "ix_meal_plans_client_id")
   @@index([chefProfileId], map: "ix_meal_plans_chef_profile_id")
