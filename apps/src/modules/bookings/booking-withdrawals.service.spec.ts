@@ -1,3 +1,4 @@
+import { NO_CODES } from '../codes/testing/no-codes';
 import { AuditService } from '../../common/audit/audit.service';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -73,6 +74,7 @@ describe('BookingWithdrawalsService', () => {
       mailer as unknown as BookingsMailer,
       audit as unknown as AuditService,
       alerts as unknown as BookingAlertsService,
+      NO_CODES,
     );
   });
   afterEach(() => jest.useRealTimers());

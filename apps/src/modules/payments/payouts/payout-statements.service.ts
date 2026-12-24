@@ -39,7 +39,7 @@ type Tx = Prisma.TransactionClient;
 /** The payout rows a statement is drawn from. */
 export interface StatementPayout {
   id: string;
-  method: 'cb' | 'cesu' | 'avance_immediate';
+  method: 'cb' | 'cesu' | 'avance_immediate' | 'carte_cadeau';
   receivedAt: Date;
   amountTtcCents: number;
   vatRateBps: number;

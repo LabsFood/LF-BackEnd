@@ -12,6 +12,7 @@ import { PaymentStatus, Prisma } from '../../generated/prisma/client';
 import { StripeService } from '../../integrations/stripe.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
+import { discountShare } from '../codes/domain/codes.rules';
 import { commissionForPayment } from './commission-policy';
 import { assertNoCommissionBlock } from './commission-standing';
 import type { CommissionBreakdown } from './commission.util';
@@ -298,7 +299,7 @@ export class PaymentsService {
 
   /** What Lab's Food keeps on this payment: the accepted offer's deal, or the rate in force. */
   private commissionOn(
-    booking: { id: string; commissionBps: number | null },
+    booking: { id: string; commissionBps: number | null; commissionReliefBps: number },
     amountCents: number,
   ): Promise<CommissionBreakdown> {
     return commissionForPayment(this.prisma, booking, amountCents, {
@@ -313,7 +314,13 @@ export class PaymentsService {
    * rewrite history.
    */
   private openCardPayment(
-    booking: { id: string; currency: string },
+    booking: {
+      id: string;
+      currency: string;
+      discountCents: number;
+      amountTtc: number | null;
+      priceCents: number;
+    },
     chefProfileId: string,
     amountTtc: number,
     commission: CommissionBreakdown,
@@ -348,7 +355,11 @@ export class PaymentsService {
                     amountTtcCents: commission.amountTtcCents,
                     collectionMethod: 'stripe_application_fee' as const,
                   }
-                : withheldCommission(amountTtc, commission.rateBps)),
+                : withheldCommission(
+                    amountTtc,
+                    commission.rateBps,
+                    discountShare(booking, amountTtc),
+                  )),
             },
           },
         },

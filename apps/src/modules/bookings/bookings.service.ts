@@ -15,12 +15,7 @@ import { stackOf } from '../../common/logging/app-logger';
 import { currentRequest } from '../../common/logging/request-context';
 import { buildPaginationMeta, resolvePageBounds } from '../../common/dto/pagination.dto';
 import { parisHhmm, parisToday } from '../../common/paris-time';
-import {
-  BookingStatus,
-  MealStatus,
-  type PaymentMethod,
-  Prisma,
-} from '../../generated/prisma/client';
+import { BookingStatus, MealStatus, Prisma } from '../../generated/prisma/client';
 import { CARD_ONLY_OUTSIDE_FRANCE } from '../../common/commune.rules';
 import { cardOnlyForClient } from '../users/french-tax-resident';
 import { GeoService } from '../../integrations/geo.service';
@@ -46,6 +41,7 @@ import { householdPortions } from '../dishes/domain/recipes.rules';
 const DEFAULT_PORTIONS = 4;
 import { OFFERED_METHODS_SELECT, offeredMethods } from '../payments/chef-cesu-info';
 import { rateInForce } from '../payments/commission-policy';
+import { BookingCodesService } from '../codes/booking-codes.service';
 import { chefCommissionInForce } from '../platform-settings/chef-tier-grid';
 import { assertNoCommissionBlock } from '../payments/commission-standing';
 import { saleVatRateBps } from '../payments/legacy-invoicing';
@@ -87,6 +83,7 @@ import {
   ACCEPT_WINDOW_MS,
   CARD_WAIT_MS,
   methodProblem,
+  type ChosenMethod,
   type MethodProblem,
   REQUEST_STATES,
   type RequestState,
@@ -228,6 +225,7 @@ export class BookingsService {
     private readonly notifications: NotificationsService,
     private readonly alerts: BookingAlertsService,
     private readonly cancellations: BookingCancellationsService,
+    private readonly bookingCodes: BookingCodesService,
   ) {}
 
   // ── By audience ───────────────────────────────────────────────────────────
@@ -468,6 +466,18 @@ export class BookingsService {
       clientId,
       now,
     });
+    // A wrong code is counted here; the transaction reads it again before using it.
+    if (caller.role === 'client') {
+      await this.bookingCodes.check(
+        {
+          clientId,
+          chefProfileId: offer.chefProfileId,
+          addressCity: address.addressCity ?? null,
+          grossTtcCents: amounts.amountTtc,
+        },
+        dto.promoCode,
+      );
+    }
     // The database refuses an overlap the check above could not see (same instant).
     const { id } = await this.withReference(now, (reference) =>
       this.prisma.$transaction(async (tx) => {
@@ -506,6 +516,20 @@ export class BookingsService {
         // Recettes lot 3 (LF-0268): the menu is written, so each dish is pinned now,
         // version and allergens, in the same transaction.
         if (dto.meals?.length) await this.lists.pinRecipes(created.id, { db: tx });
+        // Promo code, gift card, and what the batch cooker is let off (MajorD, 23/12).
+        await this.bookingCodes.onCreated(
+          tx,
+          created.id,
+          caller.role === 'client'
+            ? {
+                promoCode: dto.promoCode,
+                skipWaiting: dto.skipReduction,
+                // Without a method the booking waits for its payment to be confirmed: a
+                // gift card, which settles after the session, would leave it waiting.
+                useGiftCard: dto.useGiftCard && paymentMethod !== null,
+              }
+            : null,
+        );
         if (caller.role === 'client') await passMemosOn(tx, clientId, created.id);
         if (dto.mealPlanId && caller.role === 'client') {
           await takePlanOver(
@@ -843,6 +867,11 @@ export class BookingsService {
               !booking.arrivedAt && { arrivedAt: now }),
           },
         });
+        if (repriced || fields.amountTtc !== undefined) {
+          await this.bookingCodes.onRepriced(tx, id, {
+            fixed: fields.amountTtc !== undefined,
+          });
+        }
         if (teamMove) {
           await clearHandSetDates(tx, id);
           // A proposal still waiting is overtaken by the team's choice.
@@ -898,7 +927,10 @@ export class BookingsService {
       ms: Date.now() - now.getTime(),
     });
     // A cancelled prestation: the other side must not miss it (MajorD 06/12).
-    if (moving && status === 'cancelled') await this.alertCancelled(caller.role, id);
+    if (moving && status === 'cancelled') {
+      await this.bookingCodes.onCancelled(id);
+      await this.alertCancelled(caller.role, id);
+    }
     if (lateChargeId) await this.cancellations.afterCancel(lateChargeId);
     if (teamMove) {
       for (const userId of [booking.clientId, booking.chefProfile.userId]) {
@@ -1171,7 +1203,7 @@ export class BookingsService {
   private async assertPaymentMethod(
     chefProfileId: string,
     clientId: string,
-    method: PaymentMethod,
+    method: ChosenMethod,
   ) {
     const chef = await this.prisma.chefProfile.findUniqueOrThrow({
       where: { id: chefProfileId },

@@ -11,6 +11,7 @@ import {
   IsString,
   Length,
   Matches,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
 
@@ -278,6 +279,18 @@ export class CreateChefApplicationDto {
   @ValidateNested()
   @Type(() => ApplicationConsentDto)
   consent!: ApplicationConsentDto;
+
+  @ApiPropertyOptional({
+    maxLength: 40,
+    example: 'CAMILLE-R5K2',
+    description:
+      'A batch cooker’s referral code, or a campaign for new batch cookers (23/12). ' +
+      '422 `CODE_FORMAT`, `CODE_NOT_VALID`; 429 `CODE_ATTEMPTS_BLOCKED`.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  referralCode?: string;
 }
 
 /**

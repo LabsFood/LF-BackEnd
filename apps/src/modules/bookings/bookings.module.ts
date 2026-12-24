@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { CalendarModule } from '../calendar/calendar.module';
+import { CodesCoreModule } from '../codes/codes-core.module';
 import { MessagingModule } from '../messaging/messaging.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentsModule } from '../payments/payments.module';
@@ -36,6 +37,7 @@ import { MeBookingsController } from './me-bookings.controller';
     NotificationsModule,
     PaymentsModule,
     MessagingModule,
+    CodesCoreModule,
   ],
   controllers: [
     MeBookingsController,

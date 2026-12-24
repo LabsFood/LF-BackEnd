@@ -1,3 +1,4 @@
+import { NO_CODES } from '../codes/testing/no-codes';
 import { ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -88,6 +89,7 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
       audit as unknown as AuditService,
       { get: jest.fn() } as unknown as ConfigService,
       lists as unknown as ShoppingListsService,
+      NO_CODES,
     );
     // The conversation and the emails that follow are not under test here.
     jest
@@ -217,6 +219,7 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
       { record: jest.fn() } as unknown as AuditService,
       { get: jest.fn() } as unknown as ConfigService,
       {} as ShoppingListsService,
+      NO_CODES,
     );
   });
 
@@ -373,6 +376,7 @@ describe('QuoteOffersService.createFreeAsChef', () => {
       { record: jest.fn() } as unknown as AuditService,
       { get: jest.fn() } as unknown as ConfigService,
       {} as ShoppingListsService,
+      NO_CODES,
     );
 
     await expect(

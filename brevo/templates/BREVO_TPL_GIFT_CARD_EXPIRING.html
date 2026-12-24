@@ -1,0 +1,9 @@
+<!-- subject: Il vous reste {{ params.balance }} sur votre carte cadeau -->
+{% comment %}
+params: recipientName balance last4 expiresLong menuUrl
+To whoever holds a gift card with money left, a month before it expires.
+{% endcomment %}
+<h1 class="h1" style="margin:0 0 20px;font-family:'Fraunces',Georgia,'Times New Roman',serif;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-0.01em;color:#2C3E50;">Votre carte cadeau expire bientôt</h1>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">Bonjour {{ params.recipientName }},</p>
+<p style="margin:0 0 16px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:15px;line-height:1.65;color:#1F2A37;">Il vous reste <strong>{{ params.balance }}</strong> sur la carte cadeau •••• {{ params.last4 }}, à utiliser avant le <strong>{{ params.expiresLong }}</strong>. Réservez avant cette date, même pour une session plus tard.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 20px;"><tr><td align="center" style="border-radius:12px;background:#F39C12;"><a href="{{ params.menuUrl }}" style="display:block;padding:16px 24px;font-family:'Montserrat','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:16px;line-height:1.2;font-weight:700;color:#2C3E50;text-decoration:none;border-radius:12px;">Choisir mes menus&nbsp;&nbsp;→</a></td></tr></table>

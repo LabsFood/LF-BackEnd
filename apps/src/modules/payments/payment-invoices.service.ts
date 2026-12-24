@@ -37,6 +37,7 @@ const METHOD_LABEL: Record<string, string> = {
   cb: 'carte bancaire',
   cesu: 'CESU',
   avance_immediate: 'avance immédiate',
+  carte_cadeau: 'carte cadeau',
 };
 
 export interface IssuedInvoice {
@@ -132,6 +133,7 @@ export class PaymentInvoicesService {
             amountTtc: true,
             priceCents: true,
             shoppingFeeCents: true,
+            discountCents: true,
             extraPersonsCents: true,
             extraMealsCents: true,
             extraPortionsCents: true,
@@ -193,6 +195,7 @@ export class PaymentInvoicesService {
               offerName: booking.serviceOffer.name,
               amountTtcCents: booking.amountTtc ?? booking.priceCents,
               shoppingFeeCents: booking.shoppingFeeCents,
+              discountCents: booking.discountCents,
               extraPersonsCents: booking.extraPersonsCents,
               extraMealsCents: booking.extraMealsCents,
               extraPortionsCents: booking.extraPortionsCents,

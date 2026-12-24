@@ -1,3 +1,4 @@
+import { NO_CODES } from '../codes/testing/no-codes';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -237,6 +238,7 @@ describe('BookingsService', () => {
         notifications as unknown as NotificationsService,
         audit as unknown as AuditService,
       ),
+      NO_CODES,
     );
   });
 

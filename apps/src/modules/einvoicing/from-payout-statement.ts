@@ -5,6 +5,7 @@ const METHOD_LABEL = {
   cb: 'carte',
   cesu: 'CESU',
   avance_immediate: 'avance immédiate',
+  carte_cadeau: 'carte cadeau',
 } as const;
 
 /**

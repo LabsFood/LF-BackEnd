@@ -267,6 +267,7 @@ describe('ChefPayoutsService', () => {
       chefProfileId: 'chef-1',
       payment: {
         stripeChargeId: 'ch_1',
+        amountTtc: 9900,
         currency: 'EUR',
         bookingId: 'bk-1',
         booking: {},

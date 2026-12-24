@@ -7,6 +7,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { changedMeanwhile } from '../dishes/dishes.service';
 import { coveredAmount } from '../payments/payment-settlement';
+import { BookingCodesService } from '../codes/booking-codes.service';
 import { UsersService } from '../users/users.service';
 import { BookingAlertsService } from './booking-alerts.service';
 import { BookingsMailer } from './bookings.mailer';
@@ -52,6 +53,7 @@ export class BookingWithdrawalsService {
     private readonly mailer: BookingsMailer,
     private readonly audit: AuditService,
     private readonly alerts: BookingAlertsService,
+    private readonly bookingCodes: BookingCodesService,
   ) {}
 
   /** `POST /me/bookings/{id}/withdrawal`: the « Confirmer la rétractation » step. */
@@ -85,6 +87,7 @@ export class BookingWithdrawalsService {
         },
       })
       .catch(changedMeanwhile);
+    await this.bookingCodes.onCancelled(id);
 
     const facts = {
       paidCents,

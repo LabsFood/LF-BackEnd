@@ -58,9 +58,15 @@ model User {
   notifications              Notification[]
   reviewsWritten             Review[]                  @relation("ReviewAuthor")
   reviewsModerated           Review[]                  @relation("ReviewModerator")
-  mealPlans                 MealPlan[]
-  clientMemos               ClientMemo[]
-  tasteNotes                ClientTasteNote[]
+  mealPlans                  MealPlan[]
+  clientMemos                ClientMemo[]
+  tasteNotes                 ClientTasteNote[]
+  referralCode               ReferralCode?
+  referralsMade              Referral[]                @relation("ReferralSponsor")
+  referredBy                 Referral?                 @relation("ReferralReferee")
+  codeGrants                 CodeGrant[]
+  bookingDiscounts           BookingDiscount[]
+  giftCardsOwned             GiftCard[]
 
   @@map("users")
 }
@@ -167,9 +173,10 @@ model ChefProfile {
   payoutStatements        PayoutStatement[]
   reviews                 Review[]
   ownClients              ChefOwnClient[]
-  mealPlans              MealPlan[]
-  clientTasteNotes       ClientTasteNote[]
-  insights               ChefInsight[]
+  mealPlans               MealPlan[]
+  clientTasteNotes        ClientTasteNote[]
+  insights                ChefInsight[]
+  promoCodes              PromoCode[]
 
   @@map("chef_profiles")
 }
@@ -241,6 +248,11 @@ model Booking {
   amountAfterTax            Int?                       @map("amount_after_tax")
   /// The rate agreed at booking under the tier grid (22/12). Null: the platform commission.
   commissionBps             Int?                       @map("commission_bps")
+  /// The promo or referral reduction, VAT included, already taken off `amountTtc` (23/12).
+  /// Lab’s Food bears it: the batch cooker's net is worked out on the price before it.
+  discountCents             Int                        @default(0) @map("discount_cents")
+  /// The share of the commission the batch cooker is let off on this one (500 = 5 % of it).
+  commissionReliefBps       Int                        @default(0) @map("commission_relief_bps")
   currency                  String                     @default("EUR") @db.VarChar(3)
   shoppingByClient          Boolean                    @default(false) @map("shopping_by_client")
   /// The offer's shopping fee, shown apart; already counted in `amountTtc`. 0 when the
@@ -354,6 +366,9 @@ model Booking {
   review                    Review?
   mealPlan                  MealPlan?
   clientMemos               ClientMemo[]
+  discounts                 BookingDiscount[]
+  giftCardMovements         GiftCardMovement[]
+  referrals                 Referral[]
 
   @@index([clientId, startsAt], map: "ix_bookings_client_starts_at")
   @@index([chefProfileId, startsAt], map: "ix_bookings_provider_starts_at")
@@ -901,6 +916,8 @@ model ChefApplication {
   sapDeclarationNumber String?          @map("sap_declaration_number") @db.VarChar(16)
   /// Type-b route: the cooperative that covers the candidate (proof only, 08/12/2026).
   sapCooperativeName   String?          @map("sap_cooperative_name") @db.VarChar(120)
+  /// The referral or campaign code the candidate typed (23/12), for the team to read.
+  referralCode         String?          @map("referral_code") @db.VarChar(24)
 
   /// Proof of consent, kept verbatim as sent by the form (FLOW-01 §8, 5 years).
   consentPrivacyPolicy Boolean  @map("consent_privacy_policy")
@@ -1459,6 +1476,8 @@ model Payment {
   groceryRun              GroceryRun?                @relation("GroceryRunHold")
   cancellationCharge      BookingCancellationCharge?
   groceryDisputes         GroceryDispute[]
+  giftCardId              String?                    @map("gift_card_id") @db.Uuid
+  giftCard                GiftCard?                  @relation(fields: [giftCardId], references: [id], onDelete: Restrict, map: "fk_payments_gift_card_id")
 
   /// `uq_payments_live_cesu_booking_id` — a partial unique index on
   /// (booking_id) WHERE method = 'cesu' AND status <> 'failed' AND purpose = 'service' —
@@ -1754,6 +1773,8 @@ enum PaymentMethod {
   cb
   avance_immediate
   cesu
+  /// A gift card spent on a session (23/12): `Payment.giftCardId`, never a tax credit.
+  carte_cadeau
 
   @@map("payment_method")
 }
@@ -2539,6 +2560,9 @@ model ChefPayout {
   cesuFeeBps        Int              @default(0) @map("cesu_fee_bps")
   cesuFeeCents      Int              @default(0) @map("cesu_fee_cents")
   netCents          Int              @map("net_cents")
+  /// What Lab’s Food offered on this payment, before VAT: already off `commissionCents`,
+  /// which goes below zero when the reduction is worth more than the commission.
+  discountHtCents   Int              @default(0) @map("discount_ht_cents")
   status            ChefPayoutStatus @default(payable)
   /// When the money reached the SAS: the payment's `paidAt`.
   receivedAt        DateTime         @map("received_at") @db.Timestamptz(6)
@@ -2940,4 +2964,273 @@ model JobLease {
   expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
 
   @@map("job_leases")
+}
+
+/// Promo codes, referral and gift cards (MajorD, 18/12 and 23/12/2026). Module `codes/`.
+
+/// `percent` and `amount` come off the total TTC; `commission`: a share of the
+/// commission of a batch cooker's first prestation.
+enum PromoCodeKind {
+  percent
+  amount
+  commission
+
+  @@map("promo_code_kind")
+}
+
+enum PromoCodeAudience {
+  new_clients
+  all_clients
+  new_chefs
+
+  @@map("promo_code_audience")
+}
+
+/// A campaign code of the console. Never deleted once used: `archivedAt` hides it.
+model PromoCode {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code            String            @unique(map: "uq_promo_codes_code") @db.VarChar(24)
+  kind            PromoCodeKind
+  /// Basis points for `percent` and `commission`, cents for `amount`.
+  value           Int
+  minOrderCents   Int?              @map("min_order_cents")
+  startsOn        DateTime          @map("starts_on") @db.Date
+  /// Last day included, Paris time.
+  endsOn          DateTime          @map("ends_on") @db.Date
+  maxUses         Int               @map("max_uses")
+  maxPerPerson    Int?              @map("max_per_person")
+  audience        PromoCodeAudience
+  city            String?           @db.VarChar(120)
+  chefProfileId   String?           @map("chef_profile_id") @db.Uuid
+  /// Moved with a conditional UPDATE only, so it never passes `maxUses`.
+  usedCount       Int               @default(0) @map("used_count")
+  stoppedAt       DateTime?         @map("stopped_at") @db.Timestamptz(6)
+  archivedAt      DateTime?         @map("archived_at") @db.Timestamptz(6)
+  createdByUserId String?           @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  chefProfile     ChefProfile?      @relation(fields: [chefProfileId], references: [id], onDelete: Restrict, map: "fk_promo_codes_chef_profile_id")
+  grants          CodeGrant[]
+  discounts       BookingDiscount[]
+
+  @@index([chefProfileId], map: "ix_promo_codes_chef_profile_id")
+  @@map("promo_codes")
+}
+
+/// A person's own referral code, given on first need and kept.
+model ReferralCode {
+  userId    String   @id @map("user_id") @db.Uuid
+  code      String   @unique(map: "uq_referral_codes_code") @db.VarChar(24)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict, map: "fk_referral_codes_user_id")
+
+  @@map("referral_codes")
+}
+
+enum ReferralStatus {
+  pending
+  settled
+
+  @@map("referral_status")
+}
+
+/// One person brought by another, once in a lifetime. Rates are frozen here.
+model Referral {
+  id            String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sponsorUserId String            @map("sponsor_user_id") @db.Uuid
+  sponsorRole   UserRole          @map("sponsor_role")
+  refereeUserId String            @unique(map: "uq_referrals_referee_user_id") @map("referee_user_id") @db.Uuid
+  refereeRole   UserRole          @map("referee_role")
+  refereeBps    Int               @map("referee_bps")
+  sponsorBps    Int               @map("sponsor_bps")
+  /// The referee's first session. Null: a batch cooker who has none yet.
+  bookingId     String?           @map("booking_id") @db.Uuid
+  status        ReferralStatus    @default(pending)
+  /// The first session is paid: the sponsor's reduction is theirs.
+  settledAt     DateTime?         @map("settled_at") @db.Timestamptz(6)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  sponsor       User              @relation("ReferralSponsor", fields: [sponsorUserId], references: [id], onDelete: Restrict, map: "fk_referrals_sponsor_user_id")
+  referee       User              @relation("ReferralReferee", fields: [refereeUserId], references: [id], onDelete: Restrict, map: "fk_referrals_referee_user_id")
+  booking       Booking?          @relation(fields: [bookingId], references: [id], onDelete: Restrict, map: "fk_referrals_booking_id")
+  grants        CodeGrant[]
+  discounts     BookingDiscount[]
+
+  @@index([sponsorUserId, createdAt], map: "ix_referrals_sponsor_user_id")
+  @@index([status], map: "ix_referrals_status")
+  @@index([bookingId], map: "ix_referrals_booking_id")
+  @@map("referrals")
+}
+
+enum DiscountSide {
+  client
+  chef
+
+  @@map("discount_side")
+}
+
+enum DiscountSource {
+  campaign
+  referral_referee
+  referral_sponsor
+
+  @@map("discount_source")
+}
+
+/// A reduction waiting for its booking: a sponsor's, a referred batch cooker's, or one
+/// the team gave a client for their next session.
+model CodeGrant {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String            @map("user_id") @db.Uuid
+  side            DiscountSide
+  source          DiscountSource
+  /// `amount` in cents, else basis points of the total (client) or of the commission (chef).
+  kind            PromoCodeKind
+  value           Int
+  promoCodeId     String?           @map("promo_code_id") @db.Uuid
+  referralId      String?           @map("referral_id") @db.Uuid
+  grantedByUserId String?           @map("granted_by_user_id") @db.Uuid
+  /// Set while a booking carries it, cleared if that booking is cancelled.
+  usedAt          DateTime?         @map("used_at") @db.Timestamptz(6)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  user            User              @relation(fields: [userId], references: [id], onDelete: Restrict, map: "fk_code_grants_user_id")
+  promoCode       PromoCode?        @relation(fields: [promoCodeId], references: [id], onDelete: Restrict, map: "fk_code_grants_promo_code_id")
+  referral        Referral?         @relation(fields: [referralId], references: [id], onDelete: Restrict, map: "fk_code_grants_referral_id")
+  discounts       BookingDiscount[]
+
+  @@unique([referralId, source], map: "uq_code_grants_referral_source")
+  @@index([userId, side, usedAt], map: "ix_code_grants_user_side_used")
+  @@index([promoCodeId], map: "ix_code_grants_promo_code_id")
+  @@map("code_grants")
+}
+
+/// A reduction a booking carries. `uq_booking_discounts_live` (migration only): one live
+/// reduction per booking and side.
+model BookingDiscount {
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  bookingId       String         @map("booking_id") @db.Uuid
+  userId          String         @map("user_id") @db.Uuid
+  side            DiscountSide
+  source          DiscountSource
+  kind            PromoCodeKind
+  value           Int
+  /// The code as typed, or null for a sponsor's own reduction.
+  code            String?        @db.VarChar(24)
+  /// Client side: off the total TTC. Batch cooker side: off the commission (no VAT on it).
+  amountCents     Int            @map("amount_cents")
+  promoCodeId     String?        @map("promo_code_id") @db.Uuid
+  referralId      String?        @map("referral_id") @db.Uuid
+  grantId         String?        @map("grant_id") @db.Uuid
+  /// The person was new when they used it: the console counts them apart.
+  newcomer        Boolean        @default(false)
+  appliedByUserId String?        @map("applied_by_user_id") @db.Uuid
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  /// The booking was cancelled: the code, or the reduction, is free again.
+  releasedAt      DateTime?      @map("released_at") @db.Timestamptz(6)
+  booking         Booking        @relation(fields: [bookingId], references: [id], onDelete: Restrict, map: "fk_booking_discounts_booking_id")
+  user            User           @relation(fields: [userId], references: [id], onDelete: Restrict, map: "fk_booking_discounts_user_id")
+  promoCode       PromoCode?     @relation(fields: [promoCodeId], references: [id], onDelete: Restrict, map: "fk_booking_discounts_promo_code_id")
+  referral        Referral?      @relation(fields: [referralId], references: [id], onDelete: Restrict, map: "fk_booking_discounts_referral_id")
+  grant           CodeGrant?     @relation(fields: [grantId], references: [id], onDelete: Restrict, map: "fk_booking_discounts_grant_id")
+
+  @@index([bookingId], map: "ix_booking_discounts_booking_id")
+  @@index([userId], map: "ix_booking_discounts_user_id")
+  @@index([promoCodeId], map: "ix_booking_discounts_promo_code_id")
+  @@index([referralId], map: "ix_booking_discounts_referral_id")
+  @@index([grantId], map: "ix_booking_discounts_grant_id")
+  @@map("booking_discounts")
+}
+
+enum GiftCardStatus {
+  /// Bought, not paid yet: worth nothing.
+  pending
+  active
+  refunded
+  /// Never paid: the purchase was given up.
+  abandoned
+
+  @@map("gift_card_status")
+}
+
+/// The code itself is never stored: `codeHash` finds it, `codeLast4` shows it, and the
+/// server works it out again from `GIFT_CARD_SECRET` to send the e-mail.
+model GiftCard {
+  id                    String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  codeHash              String             @unique(map: "uq_gift_cards_code_hash") @map("code_hash") @db.VarChar(64)
+  codeLast4             String             @map("code_last4") @db.VarChar(4)
+  /// `GIFT_CARD_SECRET` changed after a leak: this card got a new code that day.
+  codeRenewedAt         DateTime?          @map("code_renewed_at") @db.Timestamptz(6)
+  status                GiftCardStatus     @default(pending)
+  amountCents           Int                @map("amount_cents")
+  /// Moved with a conditional UPDATE only; the database refuses a negative one.
+  balanceCents          Int                @default(0) @map("balance_cents")
+  /// VAT due at the sale (single-purpose voucher). 0 on a card Lab’s Food gives.
+  vatRateBps            Int                @map("vat_rate_bps")
+  buyerName             String             @map("buyer_name") @db.VarChar(120)
+  buyerEmail            String?            @map("buyer_email") @db.VarChar(320)
+  recipientName         String             @map("recipient_name") @db.VarChar(120)
+  recipientEmail        String             @map("recipient_email") @db.VarChar(320)
+  message               String?            @db.VarChar(400)
+  /// The day chosen by the buyer; null: as soon as it is paid.
+  sendOn                DateTime?          @map("send_on") @db.Date
+  sentAt                DateTime?          @map("sent_at") @db.Timestamptz(6)
+  activatedAt           DateTime?          @map("activated_at") @db.Timestamptz(6)
+  /// End of the last day it can be used, six months after it is active.
+  expiresAt             DateTime?          @map("expires_at") @db.Timestamptz(6)
+  expiryReminderSentAt  DateTime?          @map("expiry_reminder_sent_at") @db.Timestamptz(6)
+  receiptSentAt         DateTime?          @map("receipt_sent_at") @db.Timestamptz(6)
+  /// The account it was added to: it can only be spent there from then on.
+  ownerUserId           String?            @map("owner_user_id") @db.Uuid
+  attachedAt            DateTime?          @map("attached_at") @db.Timestamptz(6)
+  /// Set when the team issued it: nothing was sold.
+  issuedByUserId        String?            @map("issued_by_user_id") @db.Uuid
+  checkoutSessionId     String?            @unique(map: "uq_gift_cards_checkout_session_id") @map("checkout_session_id") @db.VarChar(255)
+  stripePaymentIntentId String?            @unique(map: "uq_gift_cards_payment_intent_id") @map("stripe_payment_intent_id") @db.VarChar(128)
+  refundedAt            DateTime?          @map("refunded_at") @db.Timestamptz(6)
+  createdAt             DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  owner                 User?              @relation(fields: [ownerUserId], references: [id], onDelete: Restrict, map: "fk_gift_cards_owner_user_id")
+  movements             GiftCardMovement[]
+  payments              Payment[]
+
+  @@index([ownerUserId], map: "ix_gift_cards_owner_user_id")
+  @@index([status, expiresAt], map: "ix_gift_cards_status_expires_at")
+  @@map("gift_cards")
+}
+
+enum GiftCardMovementKind {
+  /// Added to an account: for the history, the balance does not move.
+  added
+  /// Set aside for a session.
+  spent
+  /// Given back: the session was cancelled or costs less.
+  returned
+  refunded
+  expired
+
+  @@map("gift_card_movement_kind")
+}
+
+model GiftCardMovement {
+  id          String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  giftCardId  String               @map("gift_card_id") @db.Uuid
+  kind        GiftCardMovementKind
+  amountCents Int                  @map("amount_cents")
+  bookingId   String?              @map("booking_id") @db.Uuid
+  createdAt   DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  giftCard    GiftCard             @relation(fields: [giftCardId], references: [id], onDelete: Restrict, map: "fk_gift_card_movements_gift_card_id")
+  booking     Booking?             @relation(fields: [bookingId], references: [id], onDelete: Restrict, map: "fk_gift_card_movements_booking_id")
+
+  @@index([giftCardId, createdAt], map: "ix_gift_card_movements_card_created")
+  @@index([bookingId], map: "ix_gift_card_movements_booking_id")
+  @@map("gift_card_movements")
+}
+
+/// Wrong codes typed by an account or an address (hashed): five, then fifteen minutes.
+model CodeAttempt {
+  subject      String    @id @db.VarChar(80)
+  failures     Int       @default(0)
+  firstAt      DateTime  @default(now()) @map("first_at") @db.Timestamptz(6)
+  blockedUntil DateTime? @map("blocked_until") @db.Timestamptz(6)
+
+  @@map("code_attempts")
 }

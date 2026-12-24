@@ -683,6 +683,46 @@ are pure (`domain/subscription.rules.ts`), the payments in `subscription-billing
 | Batch cooker | `GET /me/chef/subscription[/preview]`, `POST …/change\|pay\|confirm\|pause\|resume`, `DELETE …/scheduled`, `GET …/invoices/:id/pdf`, `GET /me/chef/statements[/:month/pdf]` |
 | Admin        | `PATCH /admin/chefs/:id/tier`, `GET /admin/subscription-invoices[?month=]`, `POST …/:id/upload-url`, `PUT …/:id`, `GET …/:id/pdf` |
 
+### Promo codes, referral and gift cards (MajorD, 18/12 and 23/12)
+
+Module `modules/codes/`. `CodesCoreModule` (codes, balance, attempts) is what bookings,
+custom requests and candidatures import; `CodesModule` holds the routes, the sale and the
+clock. Pure rules in `domain/`.
+
+- **Lab’s Food pays the reduction.** It comes off the total TTC (`bookings.discount_cents`,
+  `amount_ttc` is the reduced total) and off the commission; the batch cooker's net is
+  worked out on the price before it (`netPrice`, `discountShare`). URSSAF, the invoice and
+  the tax credit use the reduced price. Never more than half the total: the batch cooker is
+  paid from the payments.
+- **One code per booking**, promo or referral, on top of a gift card, for the clients of the
+  showcase only (`CODE_OWN_CLIENT`). A client brought by a batch cooker's code counts as a
+  showcase client for that session. Rates and values are kept on `booking_discounts`.
+- **Referral** (`referral_codes`, one per person): the friend's reduction on the first
+  session, the sponsor's (`code_grants`) once that session is paid. A batch cooker sponsor or
+  referee is let off a share of the commission (`bookings.commission_relief_bps`), a sponsor
+  on one prestation a month. Rates: `platform_settings.referral_rates`, with periods.
+- **Gift cards** (30 to 300 €, 6 months, several uses, `gift_cards`): the code is never
+  stored nor shown, only its hash and last four characters; `GIFT_CARD_SECRET` works it out
+  again for the e-mail. **If that secret leaks, replace it**: within 10 minutes
+  (`renewCodes`) every card not yet on an account gets a new code by e-mail and the former
+  one stops working; a card already on an account is untouched. Attached to one
+  account. The balance is set aside at booking (payment `carte_cadeau`, `pending`), settled
+  once the session took place, given back on a cancellation. What is left goes by card, CESU
+  or immediate advance, and only that part is sent to URSSAF, invoiced and gives a tax
+  credit. VAT is due at the sale. Refund: 14 days, unused.
+- **Guessing**: five wrong codes per account (30 per IP, kept hashed), then 15 minutes
+  (`429 CODE_ATTEMPTS_BLOCKED`). One answer for unknown, stopped, over and used up.
+- `CodesCron` (10 minutes): settlement, referrals, codes of cancelled bookings, e-mails of
+  the day, expiry reminder and expiry.
+- Test on a real database: `CODES_IT_DB=… npx jest codes.integration`.
+
+| Actor        | Routes |
+| ------------ | ------ |
+| Public       | `POST /gift-cards`, `GET /gift-cards/confirm` |
+| Client       | `GET /me/codes`, `POST /me/gift-cards`, `POST /me/checkout/price`; `promoCode`, `skipReduction`, `useGiftCard` on `POST /me/bookings` |
+| Batch cooker | `GET /me/chef/codes`; `referralCode` on `POST /chef-applications` |
+| Admin        | `/admin/promo-codes` (`/stats`, `/gains`, `/:id/stop`), `GET /admin/referrals`, `GET\|PUT /admin/settings/referral-rates`, `/admin/gift-cards` (`/stats`, `/:id/refund`), `GET\|POST /admin/clients/:id/codes` (`/preview`, `/unblock`) |
+
 ### Weekly menu and Artemis assistants
 
 Modules `meal-plans/` (the client's menu, its assistant, what Artemis remembers),

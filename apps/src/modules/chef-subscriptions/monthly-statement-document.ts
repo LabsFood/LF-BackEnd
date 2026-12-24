@@ -145,6 +145,11 @@ export function renderMonthlyStatementPdf(
         sub: `${percent(c.rateBps)} du prix HT (${money(c.amountHtCents)})`,
       });
     }
+    if (sessions.discountHtCents) {
+      line('Réductions offertes par Lab’s Food', `+ ${money(sessions.discountHtCents)}`, {
+        sub: 'Codes promo de vos clients : votre net ne change pas',
+      });
+    }
     if (sessions.cesuFeeCents > 0) line('Frais CESU', less(sessions.cesuFeeCents));
     total('Net versé', sessions.netCents);
   }
