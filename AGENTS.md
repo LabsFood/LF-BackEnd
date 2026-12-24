@@ -681,6 +681,27 @@ cooker's side). Every model call goes through `AiGateway` with the poste
 | Client       | `GET /me/fridge`, `PUT /me/fridge/:bookingId/:mealId`, `GET /me/household-stats`, `GET\|POST /me/memos`, `PATCH\|DELETE /me/memos/:id`, `GET /me/taste-memory`, `PUT …/consent`, `DELETE …/notes/:id`                                       |
 | Batch cooker | `GET /me/chef/today`, `GET /chef-missions/:id/{session-plan,client-tastes}`, `POST /me/conversations/:id/draft-reply`, `POST /me/chef/quotes/:id/offer-draft`, `GET /me/chef/feedback`, `GET /me/chef/recipe-idea`, `POST …/recipe-idea/dismiss` |
 
+### Phone notifications (web push)
+
+Module `modules/push/`. A device subscribes from the settings of the site; it works in a
+browser on Android and on a computer, and on iPhone only in the installed app.
+
+- **Three notices**: a new message (`MessagingService`), a prestation confirmed and the
+  reminder of the day before, 18:00 to 22:00 Paris (`BookingPushCron`, every minute,
+  claimed on the booking: `confirmed_push_at`, `eve_push_at`).
+- **A notice shows on a locked screen**: it says who wrote, never what, and nothing about
+  allergies, addresses or amounts.
+- **One row per device** (`push_subscriptions`), 10 at most per account, deleted when the
+  push service answers `404`/`410`, at sign-out and when the account is archived. The
+  endpoint must belong to a known push service (`isPushEndpoint`): the API calls it.
+- **Best-effort**: `PushService.send` never throws. Without `VAPID_PUBLIC_KEY` and
+  `VAPID_PRIVATE_KEY`, `GET /me/push` answers `publicKey: null` and the site offers nothing.
+  Changing the pair cuts every device off until its owner turns the setting on again.
+
+| Actor     | Routes                                                    |
+| --------- | --------------------------------------------------------- |
+| Signed in | `GET /me/push`, `PUT\|DELETE /me/push/subscriptions` |
+
 ### Contact forms
 
 The contact forms of the public sites (`labsfood.fr`, `batchcooking.labsfood.fr`)

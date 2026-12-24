@@ -55,6 +55,7 @@ model User {
   urssafLinks                UrssafLink[]              @relation("UrssafLinkClient")
   urssafDossier              UrssafClientDossier?
   notifications              Notification[]
+  pushSubscriptions          PushSubscription[]
   reviewsWritten             Review[]                  @relation("ReviewAuthor")
   reviewsModerated           Review[]                  @relation("ReviewModerator")
   mealPlans                 MealPlan[]
@@ -308,6 +309,9 @@ model Booking {
   /// reminder (the 30th day) went out, mail and bell, so each goes out once.
   reviewInviteSentAt        DateTime?               @map("review_invite_sent_at") @db.Timestamptz(6)
   reviewReminderSentAt      DateTime?               @map("review_reminder_sent_at") @db.Timestamptz(6)
+  /// Notifications du téléphone : « Session confirmée » et le rappel de la veille.
+  confirmedPushAt           DateTime?               @map("confirmed_push_at") @db.Timestamptz(6)
+  evePushAt                 DateTime?               @map("eve_push_at") @db.Timestamptz(6)
   createdAt                 DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                 DateTime                @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookingMeals              BookingMeal[]
@@ -2180,6 +2184,20 @@ model Notification {
 
   @@index([userId, createdAt], map: "ix_notifications_user_id_created_at")
   @@map("notifications")
+}
+
+/// A phone or browser that accepted notifications (Web Push). One row per device.
+model PushSubscription {
+  id        String   @id(map: "pk_push_subscriptions") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  endpoint  String   @unique(map: "uq_push_subscriptions_endpoint") @db.VarChar(1024)
+  p256dh    String   @db.VarChar(128)
+  auth      String   @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_push_subscriptions_user_id")
+
+  @@index([userId, createdAt], map: "ix_push_subscriptions_user_id")
+  @@map("push_subscriptions")
 }
 
 /// Recettes lot 3 (LF-0270): every « à manger avant » date a batch cooker set on a

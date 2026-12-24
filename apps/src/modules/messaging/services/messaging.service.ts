@@ -14,6 +14,8 @@ import { BrevoService } from '../../../integrations/brevo.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { allergyLabels } from '../../allergies/domain/allergies.rules';
 import { kitchenView } from '../../users/domain/kitchen.rules';
+import { messageNotice } from '../../push/domain/push.rules';
+import { PushService } from '../../push/push.service';
 import { UsersService } from '../../users/users.service';
 import {
   detectContact,
@@ -51,6 +53,9 @@ import { MessagingStorageService } from './messaging-storage.service';
 import { homeCityPage, type PageZone } from '../../dishes/domain/city-pages.rules';
 
 export const SUPPORT_NAME = 'Support Lab’s Food';
+
+/** A phone switched off longer than this finds the message in the app. */
+const MESSAGE_PUSH_TTL_S = 24 * 3600;
 
 /** A custom request the two sides may still talk about. */
 /** A number sent in pieces is looked for among the sender's last messages of this window. */
@@ -142,6 +147,7 @@ export class MessagingService {
     private readonly events: MessagingEventsService,
     private readonly brevo: BrevoService,
     config: ConfigService,
+    private readonly push: PushService,
   ) {
     this.teamEmail = config.get<string>('contact.notificationEmail') || undefined;
     this.adminSiteUrl = config
@@ -489,8 +495,46 @@ export class MessagingService {
       },
     });
     if (alertTeam) void this.alertTeam(conversation, message.body);
+    void this.pushToOthers(conversation, sender);
 
     return { message, masked };
+  }
+
+  /** On the phone of whoever did not write it. Says who, never what. */
+  private async pushToOthers(conversation: LoadedConversation, sender: Sender) {
+    if (!this.push.enabled) return;
+    try {
+      const others = await this.prisma.conversationParticipant.findMany({
+        where: { conversationId: conversation.id, userId: { not: sender.userId } },
+        select: { userId: true, user: { select: { role: true } } },
+      });
+      await Promise.all(
+        others.map(({ userId, user }) => {
+          // The account's role: in a support thread the participant's says nothing.
+          const role = user.role === 'chef' ? 'chef' : 'client';
+          const senderName =
+            sender.isAdmin || conversation.type === 'support'
+              ? SUPPORT_NAME
+              : role === 'client'
+                ? (conversation.chefProfile?.displayName ?? 'Votre batch cooker')
+                : shortName(conversation.client?.fullName);
+          return this.push.send(
+            userId,
+            messageNotice({
+              conversationId: conversation.id,
+              senderName,
+              role,
+            }),
+            MESSAGE_PUSH_TTL_S,
+          );
+        }),
+      );
+    } catch (error) {
+      this.logger.error(
+        { event: 'message.push_failed', conversationId: conversation.id },
+        stackOf(error),
+      );
+    }
   }
 
   /**
