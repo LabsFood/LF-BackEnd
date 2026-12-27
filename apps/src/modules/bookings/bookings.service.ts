@@ -45,6 +45,7 @@ import { BookingCodesService } from '../codes/booking-codes.service';
 import { chefCommissionInForce } from '../platform-settings/chef-tier-grid';
 import { assertNoCommissionBlock } from '../payments/commission-standing';
 import { saleVatRateBps } from '../payments/legacy-invoicing';
+import { COVERING_PAYMENT } from '../payments/payment-settlement';
 import { passMemosOn } from '../household/pass-memos';
 import { NotificationsService } from '../notifications/notifications.service';
 import { shoppingDeadline } from '../shopping-lists/domain/shopping-list.rules';
@@ -128,7 +129,7 @@ const MONEY_IN = {
   // The prestation's money: a courses hold (lot 6) is released with the booking.
   purpose: 'service',
   OR: [
-    { status: 'succeeded' },
+    ...COVERING_PAYMENT.OR,
     { status: 'pending', method: { in: ['cesu', 'avance_immediate'] } },
   ],
 } satisfies Prisma.PaymentWhereInput;
@@ -263,7 +264,7 @@ export class BookingsService {
       ],
     };
     // The agenda reads forward; a client and the back office want the latest first.
-    const order = role === 'chef' ? 'asc' : 'desc';
+    const order = query.order ?? (role === 'chef' ? 'asc' : 'desc');
     const [rows, total, rates] = await Promise.all([
       this.prisma.booking.findMany({
         where,

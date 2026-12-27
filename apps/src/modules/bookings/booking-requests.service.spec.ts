@@ -37,7 +37,8 @@ const row = (over: Record<string, unknown> = {}) => ({
 
 describe('BookingRequestsService', () => {
   let prisma: Record<string, Record<string, jest.Mock>>;
-  let payments: { chargeSavedCard: jest.Mock };
+  let payments: { chargeSavedCard: jest.Mock; recoverSavedCardCharges: jest.Mock };
+  let queryRaw: jest.Mock;
   let bookingPayments: { settleWithUrssafFor: jest.Mock };
   let mailer: Record<string, jest.Mock>;
   let service: BookingRequestsService;
@@ -60,7 +61,11 @@ describe('BookingRequestsService', () => {
       },
       urssafLink: { findUnique: jest.fn().mockResolvedValue(null) },
     };
-    payments = { chargeSavedCard: jest.fn().mockResolvedValue({ ok: true }) };
+    payments = {
+      chargeSavedCard: jest.fn().mockResolvedValue({ ok: true }),
+      recoverSavedCardCharges: jest.fn().mockResolvedValue([]),
+    };
+    queryRaw = jest.fn().mockResolvedValue([]);
     bookingPayments = { settleWithUrssafFor: jest.fn().mockResolvedValue({}) };
     mailer = {
       requestDeclined: jest.fn(),
@@ -72,7 +77,7 @@ describe('BookingRequestsService', () => {
     sessions = { expire: jest.fn().mockResolvedValue({}), retrieve: jest.fn() };
     notify = jest.fn().mockResolvedValue(undefined);
     service = new BookingRequestsService(
-      prisma as never,
+      { ...prisma, $queryRaw: queryRaw } as never,
       { chefIdentity: jest.fn().mockResolvedValue({ chefProfileId: 'chef-1' }) } as never,
       { configured: true, getClient: () => ({ checkout: { sessions } }) } as never,
       {} as never,
@@ -84,6 +89,10 @@ describe('BookingRequestsService', () => {
       bookingPayments as never,
     );
   });
+
+  /** The first read looks for stopped claims, the second for money left to take. */
+  const withMoneyLeft = (id: string) =>
+    queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id }]);
 
   afterEach(() => jest.useRealTimers());
 
@@ -236,7 +245,7 @@ describe('BookingRequestsService', () => {
       startsAt: new Date(NOW.getTime() - 4 * H),
       endsAt: new Date(NOW.getTime() - H),
     };
-    prisma.booking.findMany.mockResolvedValue([{ id: 'b1' }]);
+    withMoneyLeft('b1');
     prisma.booking.findUniqueOrThrow.mockResolvedValue(
       row({
         ...ended,
@@ -256,7 +265,7 @@ describe('BookingRequestsService', () => {
       startsAt: new Date(NOW.getTime() - 4 * H),
       endsAt: new Date(NOW.getTime() - H),
     };
-    prisma.booking.findMany.mockResolvedValue([{ id: 'b1' }]);
+    withMoneyLeft('b1');
     prisma.booking.findUniqueOrThrow.mockResolvedValue(
       row({
         ...ended,
@@ -275,12 +284,47 @@ describe('BookingRequestsService', () => {
     );
   });
 
+  it('after the session: Stripe silent, nobody is asked to pay', async () => {
+    withMoneyLeft('b1');
+    prisma.booking.findUniqueOrThrow.mockResolvedValue(
+      row({
+        startsAt: new Date(NOW.getTime() - 4 * H),
+        endsAt: new Date(NOW.getTime() - H),
+        status: 'confirmed',
+        acceptedAt: new Date(NOW.getTime() - 9 * 24 * H),
+      }),
+    );
+    payments.chargeSavedCard.mockResolvedValue({
+      ok: false,
+      code: 'CHARGE_UNANSWERED',
+      unanswered: true,
+    });
+    await service.settleDue(NOW);
+    expect(mailer.chargeFailed).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('a charge looked up later: refused is told, never sent is taken again', async () => {
+    payments.recoverSavedCardCharges.mockResolvedValue([
+      { bookingId: 'b1', outcome: 'refused' },
+      { bookingId: 'b2', outcome: 'retry' },
+      { bookingId: 'b3', outcome: 'paid' },
+    ]);
+    queryRaw.mockResolvedValueOnce([{ id: 'b4' }]);
+    await service.settleDue(NOW);
+    expect(mailer.chargeFailed).toHaveBeenCalledTimes(1);
+    expect(prisma.booking.update.mock.calls.map(([call]) => call)).toEqual([
+      { where: { id: 'b2' }, data: { autoChargedAt: null } },
+      { where: { id: 'b4' }, data: { autoChargedAt: null } },
+    ]);
+  });
+
   it('after the session: reminds a CESU client instead of charging', async () => {
     const ended = {
       startsAt: new Date(NOW.getTime() - 4 * H),
       endsAt: new Date(NOW.getTime() - H),
     };
-    prisma.booking.findMany.mockResolvedValue([{ id: 'b1' }]);
+    withMoneyLeft('b1');
     prisma.booking.findUniqueOrThrow.mockResolvedValue(
       row({
         ...ended,

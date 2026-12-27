@@ -10,6 +10,7 @@ import type {
 } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { TeamAlertsService } from '../notifications/team-alerts.service';
 import { CancellationFeesService } from '../payments/cancellation-fees.service';
 import { SERVICE_VAT_RATE_BPS } from '../payments/payouts/net-price';
 import { UsersService } from '../users/users.service';
@@ -21,6 +22,13 @@ import {
   lateCancellationTerms,
 } from './domain/late-cancellation.rules';
 import { withdrawalFor } from './domain/withdrawal.rules';
+
+const EUR = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+const DEADLINE = new Intl.DateTimeFormat('fr-FR', {
+  dateStyle: 'long',
+  timeStyle: 'short',
+  timeZone: 'Europe/Paris',
+});
 
 /** What the terms need of a booking. */
 export interface CancellableBooking {
@@ -139,6 +147,7 @@ export class BookingCancellationsService {
     private readonly fees: CancellationFeesService,
     private readonly notifications: NotificationsService,
     private readonly audit: AuditService,
+    private readonly team: TeamAlertsService,
   ) {}
 
   /** The pure terms for a booking already read. */
@@ -268,7 +277,7 @@ export class BookingCancellationsService {
           amountTtcCents: true,
           shareBps: true,
           holdUntil: true,
-          booking: { select: { id: true, clientId: true } },
+          booking: { select: { id: true, clientId: true, reference: true } },
         },
       });
       this.logger.log({
@@ -293,6 +302,17 @@ export class BookingCancellationsService {
           'booking.cancellation_fee_on_hold',
           { type: 'booking', id: charge.booking.id },
         );
+        await this.team.send({
+          label: 'cancellation-fee-held',
+          title: 'Annulation pour motif grave à examiner',
+          message:
+            `Le client a annulé à moins de 48 h en invoquant un motif grave. ` +
+            `Sans décision de votre part avant le ${DEADLINE.format(charge.holdUntil)}, ` +
+            `les frais de ${EUR.format(charge.amountTtcCents / 100)} TTC seront prélevés sur sa carte.`,
+          note: 'Le motif est affiché sur la fiche de la réservation.',
+          reference: charge.booking.reference,
+          path: `/reservations/${charge.booking.id}`,
+        });
         return;
       }
       await this.charge(chargeId, charge.booking);
@@ -306,26 +326,32 @@ export class BookingCancellationsService {
 
   /**
    * Hourly: a fee held for a proof that never came is charged once the 5 days are
-   * over (art. 16.5). Each is claimed by clearing `hold_until`, so two runs never
-   * charge the same fee; a waived fee is no longer `due` and is left alone.
+   * over (art. 16.5). `chargeSavedCard` claims the fee, so two runs never charge it
+   * twice; `hold_until` is cleared after, so a run that stops half-way is taken again.
+   * A waived fee is no longer `due` and is left alone. Charges Stripe never answered
+   * are looked up first.
    */
   @Cron(CronExpression.EVERY_HOUR, { name: 'cancellation-fees-hold' })
   async chargeHeld(now: Date = new Date()): Promise<number> {
     const started = Date.now();
     let charged = 0;
     try {
+      for (const chargeId of await this.fees.recover(now)) {
+        const { booking } = await this.prisma.bookingCancellationCharge.findUniqueOrThrow(
+          {
+            where: { id: chargeId },
+            select: { booking: { select: { id: true, clientId: true } } },
+          },
+        );
+        await this.tellFeeDue(booking);
+      }
       const due = await this.prisma.bookingCancellationCharge.findMany({
         where: { status: 'due', holdUntil: { lte: now } },
         select: { id: true, booking: { select: { id: true, clientId: true } } },
         take: 100,
       });
       for (const row of due) {
-        const { count } = await this.prisma.bookingCancellationCharge.updateMany({
-          where: { id: row.id, status: 'due', holdUntil: { lte: now } },
-          data: { holdUntil: null },
-        });
-        if (count === 0) continue;
-        await this.charge(row.id, row.booking);
+        await this.charge(row.id, row.booking, true);
         charged += 1;
       }
       this.logger.log({
@@ -343,25 +369,33 @@ export class BookingCancellationsService {
   private async charge(
     chargeId: string,
     booking: { id: string; clientId: string },
+    held = false,
   ): Promise<void> {
     try {
       const outcome = await this.fees.chargeSavedCard(chargeId);
-      if (outcome !== 'charged') {
-        await this.notifications.notify(
-          booking.clientId,
-          'booking.cancellation_fee_due',
-          {
-            type: 'booking',
-            id: booking.id,
-          },
-        );
+      // Another run has it, or Stripe has not answered: nothing to tell yet.
+      const toPay = outcome === 'no_card' || outcome === 'refused';
+      if (held && outcome !== 'busy') {
+        const { count } = await this.prisma.bookingCancellationCharge.updateMany({
+          where: { id: chargeId, holdUntil: { not: null } },
+          data: { holdUntil: null },
+        });
+        if (count === 0) return;
       }
+      if (toPay) await this.tellFeeDue(booking);
     } catch (error) {
       this.logger.error(
         { event: 'booking.late_cancellation_failed', chargeId },
         stackOf(error),
       );
     }
+  }
+
+  private async tellFeeDue(booking: { id: string; clientId: string }) {
+    await this.notifications.notify(booking.clientId, 'booking.cancellation_fee_due', {
+      type: 'booking',
+      id: booking.id,
+    });
   }
 
   /** `POST /me/bookings/:id/cancellation-fee/checkout`. */

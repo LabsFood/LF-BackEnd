@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { ChefOnboardingModule } from '../chef-onboarding/chef-onboarding.module';
 import { EInvoicingModule } from '../einvoicing/einvoicing.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
 import {
   AdminUrssafController,
@@ -18,6 +19,8 @@ import { FiscalAttestationsController } from './fiscal-attestations.controller';
 import { FiscalAttestationsService } from './fiscal-attestations.service';
 import { PaymentInvoicesController } from './payment-invoices.controller';
 import { PaymentInvoicesService } from './payment-invoices.service';
+import { PaymentIncidentsController } from './payment-incidents.controller';
+import { PaymentIncidentsService } from './payment-incidents.service';
 import { PaymentsController } from './payments.controller';
 import { CancellationFeesService } from './cancellation-fees.service';
 import { PaymentsService } from './payments.service';
@@ -69,7 +72,7 @@ import { SessionInvoicesService } from './session-invoices.service';
 @Module({
   // ChefOnboardingModule lends its private-bucket storage to the e-CESU proofs and
   // the clients' sealed URSSAF dossiers.
-  imports: [UsersModule, ChefOnboardingModule, EInvoicingModule],
+  imports: [UsersModule, NotificationsModule, ChefOnboardingModule, EInvoicingModule],
   controllers: [
     PaymentsController,
     BookingPaymentsController,
@@ -85,6 +88,7 @@ import { SessionInvoicesService } from './session-invoices.service';
     SepaMandatesController,
     FiscalAttestationsController,
     PaymentInvoicesController,
+    PaymentIncidentsController,
     AdminSessionInvoicesController,
     AdminChefPayoutsController,
     ChefPayoutStatementsController,
@@ -95,6 +99,7 @@ import { SessionInvoicesService } from './session-invoices.service';
   ],
   providers: [
     PaymentsService,
+    PaymentIncidentsService,
     CancellationFeesService,
     BookingPaymentsService,
     UrssafApiClient,
@@ -121,6 +126,7 @@ import { SessionInvoicesService } from './session-invoices.service';
   ],
   exports: [
     PaymentsService,
+    PaymentIncidentsService,
     CancellationFeesService,
     BookingPaymentsService,
     CesuPaymentsService,

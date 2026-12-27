@@ -2,6 +2,7 @@ import { discountShare, relievedBps } from '../../codes/domain/codes.rules';
 import { commissionFor, type OfferDeal } from '../../payments/commission-policy';
 import type { CommissionRates } from '../../payments/commission.util';
 import { netPrice } from '../../payments/payouts/net-price';
+import { coversBooking } from '../../payments/payment-settlement';
 
 /**
  * The rates a net is shown with: the commission in force, and the VAT the seller
@@ -15,9 +16,10 @@ export interface EarningsRates extends CommissionRates {
 export interface EarningsInput {
   amountTtc: number | null;
   priceCents: number;
-  /** The booking's `pending` and `succeeded` payments. */
+  /** The booking's `pending` payments and those that cover it. */
   payments: {
     status: string;
+    method?: string;
     amountTtc: number;
     commission: { amountTtcCents: number; rateBps?: number } | null;
   }[];
@@ -43,7 +45,7 @@ export function bookingEarnings(booking: EarningsInput, inForce: EarningsRates) 
   const rates = { ...inForce, rateBps: booking.commissionBps ?? inForce.rateBps };
   if (rates.saleVatRateBps > 0) return saleEarnings(booking, rates);
   const amount = booking.amountTtc ?? booking.priceCents;
-  const paid = booking.payments.filter((payment) => payment.status === 'succeeded');
+  const paid = booking.payments.filter(coversBooking);
   const paidCents = paid.reduce((sum, payment) => sum + payment.amountTtc, 0);
   const remaining = Math.max(0, amount - paidCents);
 
@@ -74,7 +76,7 @@ export function bookingEarnings(booking: EarningsInput, inForce: EarningsRates) 
  */
 function saleEarnings(booking: EarningsInput, rates: EarningsRates) {
   const amount = booking.amountTtc ?? booking.priceCents;
-  const paid = booking.payments.filter((payment) => payment.status === 'succeeded');
+  const paid = booking.payments.filter(coversBooking);
   const paidCents = paid.reduce((sum, payment) => sum + payment.amountTtc, 0);
   const remaining = Math.max(0, amount - paidCents);
   const rateAhead = relievedBps(

@@ -51,6 +51,7 @@ describe('StripeWebhooksService', () => {
   let giftCards: { handleIntent: jest.Mock; handleDispute: jest.Mock };
   let constructEvent: jest.Mock;
   let stripe: { configured: boolean; webhookSecrets: string[]; getClient: jest.Mock };
+  let incidents: { handleDispute: jest.Mock };
   let service: StripeWebhooksService;
 
   beforeEach(() => {
@@ -97,6 +98,7 @@ describe('StripeWebhooksService', () => {
       getClient: jest.fn(() => ({ webhooks: { constructEvent } })),
     };
 
+    incidents = { handleDispute: jest.fn().mockResolvedValue(false) };
     service = new StripeWebhooksService(
       stripe as unknown as StripeService,
       payments as unknown as PaymentsService,
@@ -111,6 +113,7 @@ describe('StripeWebhooksService', () => {
       } as never,
       subscriptions as never,
       giftCards as never,
+      incidents as never,
     );
   });
 

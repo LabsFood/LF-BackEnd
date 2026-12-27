@@ -13,6 +13,7 @@ import { GiftCardSalesService } from '../codes/gift-card-sales.service';
 import { GroceriesService } from '../groceries/groceries.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CommissionDebitsService } from '../payments/commission-debits.service';
+import { PaymentIncidentsService } from '../payments/payment-incidents.service';
 import { idOf, PaymentsService } from '../payments/payments.service';
 import { SepaMandatesService } from '../payments/sepa-mandates.service';
 import { StripeConnectService } from '../payments/stripe-connect.service';
@@ -50,6 +51,7 @@ export class StripeWebhooksService {
     private readonly bookingRequests: BookingRequestsService,
     private readonly subscriptions: SubscriptionBillingService,
     private readonly giftCards: GiftCardSalesService,
+    private readonly incidents: PaymentIncidentsService,
   ) {}
 
   /**
@@ -112,6 +114,7 @@ export class StripeWebhooksService {
       case 'charge.dispute.created': {
         if (await this.groceries.handleDispute('created', event.data.object)) return;
         if (await this.giftCards.handleDispute(event.data.object)) return;
+        if (await this.incidents.handleDispute('created', event.data.object)) return;
         const debit = await this.debitForDispute(event.data.object);
         if (debit) {
           await this.commissionDebits.handleDebitDisputed(debit);
@@ -120,6 +123,7 @@ export class StripeWebhooksService {
       }
       case 'charge.dispute.closed': {
         if (await this.groceries.handleDispute('closed', event.data.object)) return;
+        if (await this.incidents.handleDispute('closed', event.data.object)) return;
         const debit = await this.debitForDispute(event.data.object);
         if (debit) {
           await this.commissionDebits.handleDebitDisputeClosed(debit, event.data.object);

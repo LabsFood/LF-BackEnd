@@ -144,6 +144,11 @@ function setup(
     registration as unknown as UrssafRegistrationService,
     requests as unknown as UrssafPaymentRequestsService,
     payments as unknown as PaymentsService,
+    {
+      recordRefund: jest.fn(),
+      recordReprise: jest.fn(),
+      lostToDisputes: jest.fn().mockResolvedValue(0),
+    } as never,
   );
   return { service, prisma, commissionDebits, audit, registration, requests };
 }

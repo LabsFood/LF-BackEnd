@@ -228,6 +228,15 @@ export class QuoteOffersService {
       });
     }
     const window = slotWindow(day, slot);
+    // An offer may outlive the day it is for: it is over once the session would have begun.
+    if (window.startsAt.getTime() <= now.getTime()) {
+      await this.expire([offer.id]);
+      throw new ConflictException({
+        code: 'OFFER_EXPIRED',
+        message: 'The day of this offer has passed. The batch cooker can send a new one.',
+      });
+    }
+    await this.assertChefWorks(offer.chefProfileId);
     // CGV art. 5.1: accepting concludes the contract now, so the boxes come with it.
     // A custom prestation has no shopping by the batch cooker: no débours mandate.
     const consents = acceptedConsents(consentsInput, now);
@@ -460,13 +469,27 @@ export class QuoteOffersService {
       });
     }
 
+    const day = proposedDate ?? quote.desiredDate;
+    const slot = (dto.proposedTimeSlot ?? quote.timeSlot) as TimeSlot | null;
+    const sessionStart = day && slot ? slotWindow(day, slot).startsAt : null;
+    if (sessionStart && sessionStart.getTime() <= Date.now()) {
+      throw new UnprocessableEntityException({
+        code: 'DATE_TOO_SOON',
+        message: 'The day asked for has passed: send another one in proposedDate.',
+      });
+    }
+
     const { commissionBps } = await this.settings.chefCommission(
       chef.chefProfileId,
       quote.clientId,
     );
     const { netCents, ...price } = this.priceOf(dto, commissionBps);
+    // Never open past the session it is for.
     const validUntil = new Date(
-      Date.now() + (dto.validityDays ?? DEFAULT_VALIDITY_DAYS) * DAY_MS,
+      Math.min(
+        Date.now() + (dto.validityDays ?? DEFAULT_VALIDITY_DAYS) * DAY_MS,
+        sessionStart?.getTime() ?? Infinity,
+      ),
     );
     const chosen = await this.chosenDishes(quote, chef, dto);
     const express = dto.expressDishes ?? [];
@@ -643,6 +666,26 @@ export class QuoteOffersService {
       });
     }
     return chosen;
+  }
+
+  /** The batch cooker can still cook: verified, not paused, not suspended, not deleted. */
+  private async assertChefWorks(chefProfileId: string) {
+    const working = await this.prisma.chefProfile.count({
+      where: {
+        id: chefProfileId,
+        isVerified: true,
+        pausedAt: null,
+        // Suspended and not back since; offline by choice does not stop custom requests.
+        OR: [{ autoSuspendedAt: null }, { isActive: true }],
+        user: { deletedAt: null },
+      },
+    });
+    if (working === 0) {
+      throw new ConflictException({
+        code: 'CHEF_NOT_AVAILABLE',
+        message: 'This batch cooker does not take prestations at the moment.',
+      });
+    }
   }
 
   /** The offer the client is answering: the active one, and the one they named. */

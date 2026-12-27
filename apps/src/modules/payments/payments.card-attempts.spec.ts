@@ -31,6 +31,11 @@ function setup(attempts: object[]) {
     {} as PaymentInvoicesService,
     {} as ChefPayoutsService,
     {} as unknown as CancellationFeesService,
+    {
+      recordRefund: jest.fn(),
+      recordReprise: jest.fn(),
+      lostToDisputes: jest.fn().mockResolvedValue(0),
+    } as never,
   );
   return { service, client, tx };
 }

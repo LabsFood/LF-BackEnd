@@ -16,7 +16,7 @@ export interface SettleablePayment {
 }
 
 export interface SettlementOutcome {
-  /** Sum of every `succeeded` payment on the booking, this one included. */
+  /** Sum of every payment that covers the booking, this one included. */
   coveredAmountCents: number;
   bookingAmountTtcCents: number;
   /** Amount the client still owes on the booking. Never negative. */
@@ -89,7 +89,43 @@ export async function settlePayment(
 }
 
 /**
- * What a booking has actually been paid, counting **`succeeded` payments only**.
+ * Payments that settled what they covered. A refund by Lab’s Food is a gesture, or the
+ * end of a dispute: the client never owes that part again. The one exception is the
+ * immediate advance: URSSAF taking the money back (status 120) makes the prestation due.
+ */
+export const COVERING_PAYMENT = {
+  OR: [
+    { status: { in: ['succeeded', 'partially_refunded'] } },
+    { status: 'refunded', method: { not: 'avance_immediate' } },
+  ],
+} satisfies Prisma.PaymentWhereInput;
+
+/** `COVERING_PAYMENT`, for payments already read. */
+export const coversBooking = (payment: { status: string; method?: string }): boolean =>
+  payment.status === 'succeeded' ||
+  payment.status === 'partially_refunded' ||
+  (payment.status === 'refunded' && payment.method !== 'avance_immediate');
+
+/** What Lab’s Food still holds of a payment, once refunds are off. */
+export const keptCents = (payment: {
+  amountTtc: number;
+  refundedAmount?: number | null;
+}): number => Math.max(0, payment.amountTtc - (payment.refundedAmount ?? 0));
+
+/** What the client has paid and not got back: the ceiling of any further refund. */
+export async function netReceivedCents(
+  db: Pick<Prisma.TransactionClient, 'payment'>,
+  bookingId: string,
+): Promise<number> {
+  const payments = await db.payment.findMany({
+    where: { bookingId, purpose: 'service', ...COVERING_PAYMENT },
+    select: { amountTtc: true, refundedAmount: true },
+  });
+  return payments.reduce((sum, payment) => sum + keptCents(payment), 0);
+}
+
+/**
+ * What a booking has actually been paid (`COVERING_PAYMENT`).
  *
  * Deliberately not "everything that is not `failed`": `findReusableIntent` abandons a
  * `pending` row whenever `paymentIntents.retrieve` throws, and that row stays `pending`
@@ -102,7 +138,7 @@ export async function coveredAmount(
 ): Promise<number> {
   const covered = await db.payment.aggregate({
     // Recettes lot 6: what is left to pay counts the service only, never the groceries.
-    where: { bookingId, status: 'succeeded', purpose: 'service' },
+    where: { bookingId, purpose: 'service', ...COVERING_PAYMENT },
     _sum: { amountTtc: true },
   });
   return covered._sum.amountTtc ?? 0;
@@ -120,7 +156,7 @@ export async function coveredOrReserved(
     where: {
       bookingId,
       purpose: 'service',
-      OR: [{ status: 'succeeded' }, { status: 'pending', method: 'carte_cadeau' }],
+      OR: [...COVERING_PAYMENT.OR, { status: 'pending', method: 'carte_cadeau' }],
     },
     _sum: { amountTtc: true },
   });

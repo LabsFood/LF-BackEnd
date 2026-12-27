@@ -237,6 +237,7 @@ describe('BookingsService', () => {
         fees as unknown as CancellationFeesService,
         notifications as unknown as NotificationsService,
         audit as unknown as AuditService,
+        { send: jest.fn() } as never,
       ),
       NO_CODES,
     );

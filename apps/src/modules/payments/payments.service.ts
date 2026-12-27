@@ -24,6 +24,14 @@ import {
 import { assertPayable, commissionBlockApplies, CONTRACT_SELECT } from './payment-rules';
 import { assertOwnSiteUrl } from './own-site-url';
 import { CancellationFeesService } from './cancellation-fees.service';
+import {
+  AUTO_CHARGE,
+  intentOfAttempt,
+  isStripeRefusal,
+  refusalCode,
+  UNANSWERED_AFTER_MS,
+} from './saved-card-charge';
+import { PaymentIncidentsService } from './payment-incidents.service';
 import { PaymentInvoicesService } from './payment-invoices.service';
 import { ChefPayoutsService } from './payouts/chef-payouts.service';
 import { withheldCommission } from './payouts/net-price';
@@ -60,6 +68,7 @@ export class PaymentsService {
     private readonly invoices: PaymentInvoicesService,
     private readonly payouts: ChefPayoutsService,
     private readonly cancellationFees: CancellationFeesService,
+    private readonly incidents: PaymentIncidentsService,
   ) {}
 
   /**
@@ -190,6 +199,23 @@ export class PaymentsService {
     // already have paid part of it in CESU, and charging the full amount again would
     // overcharge them.
     await assertNoPendingCesu(this.prisma, booking.id);
+    // The saved card is being charged and Stripe has not answered: a page opened now
+    // could take the same money twice.
+    const charging = await this.prisma.payment.count({
+      where: {
+        bookingId: booking.id,
+        method: 'cb',
+        purpose: 'service',
+        status: 'pending',
+        metadata: { path: ['autoCharge'], equals: true },
+      },
+    });
+    if (charging > 0) {
+      throw new ConflictException({
+        code: 'CARD_PAYMENT_UNDER_WAY',
+        message: 'A card payment of this booking is already under way.',
+      });
+    }
     const coverage = await bookingCoverage(this.prisma, booking);
     const amountTtc = coverage.remainingAmountCents;
     if (amountTtc <= 0) {
@@ -213,11 +239,14 @@ export class PaymentsService {
    * and seeds the idempotency key, so a replay is the same charge, never a second one.
    *
    * Never throws for a refused card: the outcome says so, and the client settles on the
-   * payment screen (7.5).
+   * payment screen (7.5). `unanswered`: Stripe did not say; the attempt stays `pending`
+   * and `recoverSavedCardCharges` finds out, so nobody is asked to pay twice.
    */
   async chargeSavedCard(
     bookingId: string,
-  ): Promise<{ ok: true; paymentId: string } | { ok: false; code: string }> {
+  ): Promise<
+    { ok: true; paymentId: string } | { ok: false; code: string; unanswered?: true }
+  > {
     if (!this.stripe.configured) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' };
     const booking = await this.prisma.booking.findUnique({
       where: { id: bookingId },
@@ -242,13 +271,9 @@ export class PaymentsService {
     if (amountTtc <= 0) return { ok: false, code: 'ALREADY_PAID' };
 
     const commission = await this.commissionOn(booking, amountTtc);
-    const payment = await this.openCardPayment(
-      booking,
-      chef.id,
-      amountTtc,
-      commission,
-      {},
-    );
+    const payment = await this.openCardPayment(booking, chef.id, amountTtc, commission, {
+      autoCharge: true,
+    });
     let intent: Stripe.PaymentIntent | null = null;
     let code = 'card_error';
     try {
@@ -273,8 +298,16 @@ export class PaymentsService {
       );
       code = intent.status;
     } catch (error) {
-      const failure = error as { code?: string; decline_code?: string };
-      code = failure.decline_code ?? failure.code ?? code;
+      if (!isStripeRefusal(error)) {
+        this.logger.error({
+          event: 'booking.card_charge_unanswered',
+          bookingId,
+          paymentId: payment.id,
+          reason: error instanceof Error ? error.message : 'unknown error',
+        });
+        return { ok: false, code: 'CHARGE_UNANSWERED', unanswered: true };
+      }
+      code = refusalCode(error);
     }
 
     if (intent) {
@@ -292,9 +325,83 @@ export class PaymentsService {
       });
       return { ok: true, paymentId: payment.id };
     }
+    // The bank wants the client there (3-D Secure): they pay on the payment screen, so
+    // this intent must not be payable any more.
+    if (intent) await this.cancelIntent(intent.id);
     await this.retireAttempt(payment.id, `Off-session charge refused: ${code}.`);
     this.logger.warn({ event: 'booking.card_charge_refused', bookingId, code });
     return { ok: false, code };
+  }
+
+  /**
+   * The attempts whose answer was lost (the API stopped, or Stripe did not answer), read
+   * back from Stripe. Paid: settled as the webhook would. Refused: the client pays on
+   * their screen. Unknown to Stripe: never charged, the booking may be charged again.
+   */
+  async recoverSavedCardCharges(
+    now: Date,
+  ): Promise<{ bookingId: string; outcome: 'paid' | 'refused' | 'retry' }[]> {
+    if (!this.stripe.configured) return [];
+    const attempts = await this.prisma.payment.findMany({
+      where: {
+        method: 'cb',
+        purpose: 'service',
+        status: 'pending',
+        createdAt: { lte: new Date(now.getTime() - UNANSWERED_AFTER_MS) },
+        metadata: { path: ['autoCharge'], equals: true },
+      },
+      include: { booking: { select: { stripeCustomerId: true } } },
+      orderBy: { createdAt: 'asc' },
+      take: 50,
+    });
+    const outcomes: { bookingId: string; outcome: 'paid' | 'refused' | 'retry' }[] = [];
+    for (const { booking, ...attempt } of attempts) {
+      const { bookingId } = attempt;
+      try {
+        const intent = booking.stripeCustomerId
+          ? await intentOfAttempt(
+              this.stripe.getClient(),
+              booking.stripeCustomerId,
+              attempt,
+            )
+          : null;
+        if (intent?.status === 'processing') continue;
+        if (intent?.status === 'succeeded') {
+          await this.handlePaymentIntentSucceeded(intent);
+          outcomes.push({ bookingId, outcome: 'paid' });
+          continue;
+        }
+        if (intent && intent.status !== 'canceled') await this.cancelIntent(intent.id);
+        await this.retireAttempt(
+          attempt.id,
+          intent
+            ? `Off-session charge refused: ${intent.status}.`
+            : 'Off-session charge never reached Stripe.',
+        );
+        outcomes.push({ bookingId, outcome: intent ? 'refused' : 'retry' });
+      } catch (error) {
+        // Stripe still silent: the next run asks again.
+        this.logger.error({
+          event: 'booking.card_charge_recovery_failed',
+          bookingId,
+          paymentId: attempt.id,
+          reason: error instanceof Error ? error.message : 'unknown error',
+        });
+      }
+    }
+    return outcomes;
+  }
+
+  private async cancelIntent(intentId: string): Promise<void> {
+    try {
+      await this.stripe.getClient().paymentIntents.cancel(intentId);
+    } catch (error) {
+      this.logger.warn({
+        event: 'booking.intent_cancel_failed',
+        intentId,
+        reason: error instanceof Error ? error.message : 'unknown error',
+      });
+    }
   }
 
   /** What Lab's Food keeps on this payment: the accepted offer's deal, or the rate in force. */
@@ -324,7 +431,7 @@ export class PaymentsService {
     chefProfileId: string,
     amountTtc: number,
     commission: CommissionBreakdown,
-    stripe: { stripePaymentIntentId?: string },
+    stripe: { stripePaymentIntentId?: string; autoCharge?: boolean },
   ) {
     return this.prisma.$transaction(async (tx) => {
       const created = await tx.payment.create({
@@ -337,6 +444,7 @@ export class PaymentsService {
           ...(stripe.stripePaymentIntentId
             ? { stripePaymentIntentId: stripe.stripePaymentIntentId }
             : {}),
+          ...(stripe.autoCharge ? { metadata: AUTO_CHARGE } : {}),
           commission: {
             create: {
               chefProfileId,
@@ -820,24 +928,37 @@ export class PaymentsService {
       return;
     }
 
-    const status: PaymentStatus =
-      charge.amount_refunded >= charge.amount ? 'refunded' : 'partially_refunded';
-    if (payment.status === status && payment.refundedAmount === charge.amount_refunded) {
-      return;
-    }
-
-    await this.prisma.payment.update({
-      where: { id: payment.id },
-      data: {
-        status,
-        stripeChargeId: payment.stripeChargeId ?? charge.id,
-        refundedAmount: charge.amount_refunded,
-        refundedAt: new Date(),
-      },
-    });
-
-    this.logger.log(
-      `Payment ${payment.id} ${status} (${charge.amount_refunded}/${charge.amount}).`,
+    // What the bank gave back in a lost dispute is not in Stripe's `amount_refunded`.
+    const refundedAmount = Math.min(
+      charge.amount,
+      charge.amount_refunded + (await this.incidents.lostToDisputes(payment.id)),
     );
+    const status: PaymentStatus =
+      refundedAmount >= charge.amount ? 'refunded' : 'partially_refunded';
+    const recorded =
+      payment.status === status && payment.refundedAmount === refundedAmount;
+    if (!recorded) {
+      await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: {
+          status,
+          stripeChargeId: payment.stripeChargeId ?? charge.id,
+          refundedAmount,
+          refundedAt: new Date(),
+        },
+      });
+      this.logger.log(
+        `Payment ${payment.id} ${status} (${refundedAmount}/${charge.amount}).`,
+      );
+    }
+    // Outside the check: a delivery that stopped half-way finishes on the next one.
+    // The courses are settled line by line by the grocery flow.
+    if (payment.purpose !== 'courses') {
+      await this.incidents.recordRefund({
+        payment,
+        chargeId: charge.id,
+        cumulativeCents: charge.amount_refunded,
+      });
+    }
   }
 }

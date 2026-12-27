@@ -107,6 +107,11 @@ function setup(booking: object = DONE_BOOKING) {
     } as unknown as PaymentInvoicesService,
     { payCardNow: jest.fn() } as unknown as ChefPayoutsService,
     {} as unknown as CancellationFeesService,
+    {
+      recordRefund: jest.fn(),
+      recordReprise: jest.fn(),
+      lostToDisputes: jest.fn().mockResolvedValue(0),
+    } as never,
   );
   return { service, prisma, tx, sessions };
 }

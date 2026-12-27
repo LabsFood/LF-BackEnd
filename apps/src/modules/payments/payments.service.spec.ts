@@ -163,6 +163,11 @@ describe('PaymentsService', () => {
       invoices as unknown as PaymentInvoicesService,
       payouts as unknown as ChefPayoutsService,
       {} as unknown as CancellationFeesService,
+      {
+        recordRefund: jest.fn(),
+        recordReprise: jest.fn(),
+        lostToDisputes: jest.fn().mockResolvedValue(0),
+      } as never,
     );
   });
 
@@ -272,6 +277,7 @@ describe('PaymentsService', () => {
         invoices as unknown as PaymentInvoicesService,
         payouts as unknown as ChefPayoutsService,
         {} as unknown as CancellationFeesService,
+        {} as never,
       );
 
       await service.createIntentForBooking('clerk_1', 'booking-1');

@@ -777,7 +777,11 @@ describe('CesuPaymentsService', () => {
         where: {
           bookingId: 'booking-1',
           purpose: 'service',
-          OR: [{ status: 'succeeded' }, { status: 'pending', method: 'carte_cadeau' }],
+          OR: [
+            { status: { in: ['succeeded', 'partially_refunded'] } },
+            { status: 'refunded', method: { not: 'avance_immediate' } },
+            { status: 'pending', method: 'carte_cadeau' },
+          ],
         },
         _sum: { amountTtc: true },
       });

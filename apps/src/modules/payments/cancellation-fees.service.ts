@@ -14,6 +14,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { commissionForPayment } from './commission-policy';
 import { invoicesUploaded, legacyInvoicingEnabled } from './legacy-invoicing';
 import { assertOwnSiteUrl } from './own-site-url';
+import {
+  intentOfAttempt,
+  isStripeRefusal,
+  refusalCode,
+  UNANSWERED_AFTER_MS,
+} from './saved-card-charge';
 import { PaymentInvoicesService } from './payment-invoices.service';
 import { ChefPayoutsService } from './payouts/chef-payouts.service';
 import { withheldCommission } from './payouts/net-price';
@@ -55,6 +61,12 @@ const idOf = (value: string | { id: string } | null | undefined) =>
  *
  * The rules (who owes what, when) are the bookings module's; this only moves money.
  */
+/**
+ * `busy`: another call is charging it. `unanswered`: Stripe did not say, the fee stays
+ * `processing` until `recover` finds out.
+ */
+export type FeeChargeOutcome = 'charged' | 'no_card' | 'refused' | 'busy' | 'unanswered';
+
 @Injectable()
 export class CancellationFeesService {
   private readonly logger = new Logger(CancellationFeesService.name);
@@ -71,7 +83,7 @@ export class CancellationFeesService {
    * Charges the card saved at booking (CGV 7.2), off session, once. A refusal or no
    * card leaves the fee `failed` or `due`: the client pays it from their screen.
    */
-  async chargeSavedCard(chargeId: string): Promise<'charged' | 'no_card' | 'refused'> {
+  async chargeSavedCard(chargeId: string): Promise<FeeChargeOutcome> {
     if (!this.stripe.configured) return 'refused';
     const charge = await this.load(chargeId);
     const { booking } = charge;
@@ -81,7 +93,7 @@ export class CancellationFeesService {
       where: { id: chargeId, status: { in: ['due', 'failed'] } },
       data: { status: 'processing' },
     });
-    if (claimed.count !== 1) return 'refused';
+    if (claimed.count !== 1) return 'busy';
 
     const payment = await this.openPayment(charge);
     let intent: Stripe.PaymentIntent | null = null;
@@ -104,8 +116,16 @@ export class CancellationFeesService {
       );
       code = intent.status;
     } catch (error) {
-      const failure = error as { code?: string; decline_code?: string };
-      code = failure.decline_code ?? failure.code ?? code;
+      if (!isStripeRefusal(error)) {
+        this.logger.error({
+          event: 'cancellation_fee.unanswered',
+          chargeId,
+          paymentId: payment.id,
+          reason: error instanceof Error ? error.message : 'unknown error',
+        });
+        return 'unanswered';
+      }
+      code = refusalCode(error);
     }
     if (intent) {
       await this.prisma.payment.updateMany({
@@ -121,9 +141,92 @@ export class CancellationFeesService {
       });
       return 'charged';
     }
+    if (intent) await this.cancelIntent(intent.id);
     await this.failAttempt(chargeId, payment.id, `Off-session charge refused: ${code}.`);
     this.logger.warn({ event: 'cancellation_fee.refused', chargeId, code });
     return 'refused';
+  }
+
+  /**
+   * Fees left `processing` by a stop or a silent Stripe, read back from Stripe: paid,
+   * refused, or never charged and then charged again. Returns those the client must pay.
+   */
+  async recover(now: Date): Promise<string[]> {
+    if (!this.stripe.configured) return [];
+    const stuck = await this.prisma.bookingCancellationCharge.findMany({
+      where: {
+        status: 'processing',
+        updatedAt: { lte: new Date(now.getTime() - UNANSWERED_AFTER_MS) },
+      },
+      select: {
+        id: true,
+        paymentId: true,
+        booking: { select: { stripeCustomerId: true } },
+      },
+      orderBy: { updatedAt: 'asc' },
+      take: 50,
+    });
+    const refused: string[] = [];
+    for (const { id, paymentId, booking } of stuck) {
+      try {
+        const payment = paymentId
+          ? await this.prisma.payment.findUnique({ where: { id: paymentId } })
+          : null;
+        const intent =
+          payment?.status === 'pending' && booking.stripeCustomerId
+            ? await intentOfAttempt(
+                this.stripe.getClient(),
+                booking.stripeCustomerId,
+                payment,
+              )
+            : null;
+        if (intent?.status === 'processing') continue;
+        if (payment && intent?.status === 'succeeded') {
+          await this.prisma.payment.updateMany({
+            where: { id: payment.id, stripePaymentIntentId: null },
+            data: { stripePaymentIntentId: intent.id },
+          });
+          await this.handleSucceeded(payment, intent);
+          continue;
+        }
+        if (intent && intent.status !== 'canceled') await this.cancelIntent(intent.id);
+        if (payment?.status === 'pending') {
+          await this.failAttempt(
+            id,
+            payment.id,
+            intent
+              ? `Off-session charge refused: ${intent.status}.`
+              : 'Off-session charge never reached Stripe.',
+          );
+        } else {
+          await this.prisma.bookingCancellationCharge.updateMany({
+            where: { id, status: 'processing' },
+            data: { status: 'failed' },
+          });
+        }
+        const outcome = intent ? 'refused' : await this.chargeSavedCard(id);
+        if (outcome === 'refused' || outcome === 'no_card') refused.push(id);
+      } catch (error) {
+        this.logger.error({
+          event: 'cancellation_fee.recovery_failed',
+          chargeId: id,
+          reason: error instanceof Error ? error.message : 'unknown error',
+        });
+      }
+    }
+    return refused;
+  }
+
+  private async cancelIntent(intentId: string): Promise<void> {
+    try {
+      await this.stripe.getClient().paymentIntents.cancel(intentId);
+    } catch (error) {
+      this.logger.warn({
+        event: 'cancellation_fee.intent_cancel_failed',
+        intentId,
+        reason: error instanceof Error ? error.message : 'unknown error',
+      });
+    }
   }
 
   /** The client pays an unpaid fee on a Stripe Checkout page. */

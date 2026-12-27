@@ -7,6 +7,7 @@ import { DAY_MS } from '../../common/paris-time';
 import type { GiftCard, Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CodeAttemptsService } from './code-attempts.service';
+import { COVERING_PAYMENT } from '../payments/payment-settlement';
 import type { CodesDb } from './codes.service';
 import { codeRefused } from './domain/code-errors';
 import { formatGiftCode, giftCardShare, lettersOf, readCode } from './domain/codes.rules';
@@ -155,7 +156,7 @@ export class GiftCardLedgerService {
       where: {
         bookingId,
         purpose: 'service',
-        OR: [{ status: 'succeeded' }, { status: 'pending', method: 'carte_cadeau' }],
+        OR: [...COVERING_PAYMENT.OR, { status: 'pending', method: 'carte_cadeau' }],
       },
       _sum: { amountTtc: true },
     });

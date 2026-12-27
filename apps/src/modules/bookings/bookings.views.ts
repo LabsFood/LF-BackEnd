@@ -24,6 +24,11 @@ import { shortName } from '../messaging/domain/messaging.rules';
 import { CHEF_CESU_INFO_SELECT, toChefCesuInfo } from '../payments/chef-cesu-info';
 import { afterTaxCredit } from '../quotes/domain/quote.rules';
 import { ACCEPTED_OFFER } from '../payments/commission-policy';
+import {
+  COVERING_PAYMENT,
+  coversBooking,
+  keptCents,
+} from '../payments/payment-settlement';
 import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.views';
 import { kitchenView } from '../users/domain/kitchen.rules';
 import { bookingEarnings, type EarningsRates } from './domain/earnings';
@@ -71,11 +76,15 @@ export const BOOKING_LIST_INCLUDE = {
   // Money that came in, or a declaration waiting for its answer.
   // Recettes lot 6: the service only; groceries are paid apart.
   payments: {
-    where: { status: { in: ['pending', 'succeeded'] }, purpose: 'service' },
+    where: {
+      purpose: 'service',
+      OR: [{ status: 'pending' }, ...COVERING_PAYMENT.OR],
+    },
     select: {
       method: true,
       status: true,
       amountTtc: true,
+      refundedAmount: true,
       giftCard: { select: { codeLast4: true, balanceCents: true } },
       commission: { select: { amountTtcCents: true, rateBps: true } },
     },
@@ -263,7 +272,7 @@ export function toBookingListItem(
   audience: Audience,
   rates: EarningsRates | null,
 ) {
-  const paid = booking.payments.filter((payment) => payment.status === 'succeeded');
+  const paid = booking.payments.filter(coversBooking);
   const check = checkOf(booking);
   const move = booking.reschedules.find((row) => row.status === 'pending');
   return {
@@ -343,7 +352,7 @@ export function toBookingListItem(
     // in, or a CESU or URSSAF answer awaited, says how the booking is paid.
     paymentMethods: unique(
       booking.payments
-        .filter((payment) => payment.status === 'succeeded' || payment.method !== 'cb')
+        .filter((payment) => coversBooking(payment) || payment.method !== 'cb')
         .map((payment) => payment.method),
     ),
     paidCents: paid.reduce((sum, payment) => sum + payment.amountTtc, 0),
@@ -529,10 +538,11 @@ function issueView(issue: DetailRow['issues'][number] | undefined) {
   };
 }
 
+/** Refunds off: what a withdrawal still has to give back. */
 const paidOf = (booking: ListRow) =>
   booking.payments
-    .filter((payment) => payment.status === 'succeeded')
-    .reduce((sum, payment) => sum + payment.amountTtc, 0);
+    .filter(coversBooking)
+    .reduce((sum, payment) => sum + keptCents(payment), 0);
 
 /**
  * The « Se rétracter » button (CGV art. 15.2): offered while `open`, until

@@ -18,6 +18,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { BookingAlertsService } from '../bookings/booking-alerts.service';
 import { BookingDocumentsService } from '../bookings/booking-documents.service';
 import { assertOwnSiteUrl } from '../payments/own-site-url';
+import { COVERING_PAYMENT } from '../payments/payment-settlement';
 import { KycStorageService } from '../chef-onboarding/services/kyc-storage.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { groceriesInForce } from '../platform-settings/groceries';
@@ -978,7 +979,7 @@ export class GroceriesService {
         bookingId: booking.id,
         purpose: 'service',
         OR: [
-          { status: 'succeeded' },
+          ...COVERING_PAYMENT.OR,
           { status: 'pending', method: { in: ['cesu', 'avance_immediate'] } },
         ],
       },

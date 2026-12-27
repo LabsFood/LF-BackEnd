@@ -29,7 +29,7 @@ const booking = (over: Record<string, unknown> = {}) => ({
 describe('BookingWithdrawalsService', () => {
   let prisma: {
     booking: { findFirst: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
-    payment: { aggregate: jest.Mock };
+    payment: { findMany: jest.Mock };
   };
   let mailer: { withdrawalAck: jest.Mock; withdrawalAdmin: jest.Mock };
   let audit: { record: jest.Mock };
@@ -55,7 +55,7 @@ describe('BookingWithdrawalsService', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       payment: {
-        aggregate: jest.fn().mockResolvedValue({ _sum: { amountTtc: 12_000 } }),
+        findMany: jest.fn().mockResolvedValue([{ amountTtc: 12_000 }]),
       },
     };
     mailer = {

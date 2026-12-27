@@ -94,6 +94,15 @@ export class AdminBookingsQueryDto extends ChefBookingsQueryDto {
   reschedule?: 'pending' | 'late';
 
   @ApiPropertyOptional({
+    enum: ['asc', 'desc'],
+    default: 'desc',
+    description: 'By start time. `asc` with `from`: the next prestations first.',
+  })
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  order?: 'asc' | 'desc';
+
+  @ApiPropertyOptional({
     minLength: 2,
     maxLength: 100,
     example: 'LF-2026',

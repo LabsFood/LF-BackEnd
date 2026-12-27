@@ -171,6 +171,7 @@ model ChefProfile {
   calendarFeed            ChefCalendarFeed?
   recipeImports           RecipeImport[]
   chefPayouts             ChefPayout[]
+  paymentIncidents        PaymentIncident[]
   payoutStatements        PayoutStatement[]
   reviews                 Review[]
   ownClients              ChefOwnClient[]
@@ -1480,6 +1481,7 @@ model Payment {
   groceryRun              GroceryRun?                @relation("GroceryRunHold")
   cancellationCharge      BookingCancellationCharge?
   groceryDisputes         GroceryDispute[]
+  incidents               PaymentIncident[]
   giftCardId              String?                    @map("gift_card_id") @db.Uuid
   giftCard                GiftCard?                  @relation(fields: [giftCardId], references: [id], onDelete: Restrict, map: "fk_payments_gift_card_id")
 
@@ -2600,6 +2602,39 @@ model ChefPayout {
   @@index([status, receivedAt], map: "ix_chef_payouts_status_received")
   @@index([statementId], map: "ix_chef_payouts_statement_id")
   @@map("chef_payouts")
+}
+
+/// Money that went back after a payment: a refund, a reversal by URSSAF, or a bank
+/// dispute. What it takes off the batch cooker's net (pro rata, MajorD 27/12) and the
+/// credit note the team still has to issue are followed here.
+model PaymentIncident {
+  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// `refund`, `reprise` (URSSAF status 120) or `dispute`.
+  kind              String      @db.VarChar(16)
+  /// What makes the event unique at its source, so a replay writes nothing twice.
+  externalId        String      @unique(map: "uq_payment_incidents_external_id") @map("external_id") @db.VarChar(255)
+  /// Null for a batch cooker's subscription, which is not a booking payment.
+  paymentId         String?     @map("payment_id") @db.Uuid
+  chefProfileId     String      @map("chef_profile_id") @db.Uuid
+  amountCents       Int         @map("amount_cents")
+  reason            String?     @db.VarChar(255)
+  /// A dispute: `open`, `won` or `lost`. Anything else is `closed` from the start.
+  status            String      @default("closed") @db.VarChar(16)
+  /// The batch cooker's share of it.
+  chefShareCents    Int         @default(0) @map("chef_share_cents")
+  /// `none`, `recovered`, or `pending`: to take back by hand.
+  recoveryStatus    String      @default("none") @map("recovery_status") @db.VarChar(16)
+  recoveryReference String?     @map("recovery_reference") @db.VarChar(255)
+  /// The number of the credit note issued to the client; null while it is awaited.
+  creditNoteNumber  String?     @map("credit_note_number") @db.VarChar(64)
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  payment           Payment?    @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_payment_incidents_payment_id")
+  chefProfile       ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_payment_incidents_chef_profile_id")
+
+  @@index([paymentId], map: "ix_payment_incidents_payment_id")
+  @@index([chefProfileId], map: "ix_payment_incidents_chef_profile_id")
+  @@map("payment_incidents")
 }
 
 /// A credit read on the SAS bank account, kept once (`transactionId`) with what the

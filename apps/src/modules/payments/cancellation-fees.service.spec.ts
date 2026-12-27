@@ -99,6 +99,7 @@ describe('CancellationFeesService', () => {
 
   it('leaves the fee to pay from the screen when the card is refused', async () => {
     intents.create.mockRejectedValue({
+      type: 'StripeCardError',
       code: 'card_declined',
       decline_code: 'insufficient_funds',
     });
@@ -110,6 +111,14 @@ describe('CancellationFeesService', () => {
       where: { id: 'charge-1', status: { in: ['due', 'processing', 'failed'] } },
       data: { status: 'failed' },
     });
+  });
+
+  it('leaves the fee being charged when Stripe does not answer', async () => {
+    intents.create.mockRejectedValue(new Error('socket hang up'));
+    await expect(service.chargeSavedCard('charge-1')).resolves.toBe('unanswered');
+    expect(
+      (prisma.bookingCancellationCharge as Record<string, jest.Mock>).updateMany,
+    ).toHaveBeenCalledTimes(1);
   });
 
   it('charges nothing without a saved card', async () => {

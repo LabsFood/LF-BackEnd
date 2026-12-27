@@ -45,6 +45,7 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
   let quotes: Record<string, jest.Mock>;
   let audit: { record: jest.Mock };
   let lists: { pinRecipes: jest.Mock };
+  let chefWorks: jest.Mock;
   let service: QuoteOffersService;
 
   beforeEach(() => {
@@ -69,8 +70,10 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
       clientMemo: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       quote: { update: jest.fn() },
     };
+    chefWorks = jest.fn().mockResolvedValue(1);
     const prisma = {
       $transaction: jest.fn((work: (db: unknown) => unknown) => work(tx)),
+      chefProfile: { count: chefWorks },
     };
     quotes = {
       me: jest.fn().mockResolvedValue({ id: 'client-1' }),
@@ -115,6 +118,29 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
     await expect(
       service.accept('clerk_1', 'quote-1', 'offer-1', { version: '1.0', cgv: true }),
     ).rejects.toMatchObject({ response: { missing: ['EARLY_EXECUTION'] } });
+  });
+
+  it('refuses an offer whose day has passed, even inside its validity', async () => {
+    quotes.loadForClient.mockResolvedValue(quote('2026-12-01'));
+    const expire = jest
+      .spyOn(
+        service as unknown as { expire: (ids: string[]) => Promise<number> },
+        'expire',
+      )
+      .mockResolvedValue(1);
+    await expect(
+      service.accept('clerk_1', 'quote-1', 'offer-1', { version: '1.0', cgv: true }),
+    ).rejects.toMatchObject({ response: { code: 'OFFER_EXPIRED' } });
+    expect(expire).toHaveBeenCalledWith(['offer-1']);
+    expect(tx.booking.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses an offer of a batch cooker paused or suspended since', async () => {
+    chefWorks.mockResolvedValue(0);
+    await expect(
+      service.accept('clerk_1', 'quote-1', 'offer-1', { version: '1.0', cgv: true }),
+    ).rejects.toMatchObject({ response: { code: 'CHEF_NOT_AVAILABLE' } });
+    expect(tx.booking.create).not.toHaveBeenCalled();
   });
 
   it('concludes the contract on acceptance, with the boxes stamped and audited', async () => {

@@ -73,7 +73,9 @@ export class StatsController {
   @ApiOperation({
     summary: 'Back-office figures',
     description:
-      'Across all bookings: `revenue` (sums in cents, before and after the tax credit), ' +
+      '`revenue`, in cents: `amountTtc`, `amountHt` and `amountVat` are the money received ' +
+      'for prestations and late cancellations, refunds off, per VAT rate in `vat`; ' +
+      '`priceCents` and `amountAfterTax` sum the bookings agreed. ' +
       '`sessionsByStatus` (bookings per status), `serviceOfferSplit` (bookings per batch ' +
       'cooker offer, custom prestations together, most booked first) ' +
       'and `topMeals` (the 5 meals with the most portions booked).',
@@ -81,7 +83,14 @@ export class StatsController {
   @ApiOkResponse({
     description: 'The figures.',
     example: {
-      revenue: { amountTtc: 594000, amountAfterTax: 297000, priceCents: 594000 },
+      revenue: {
+        amountTtc: 594000,
+        amountHt: 540000,
+        amountVat: 54000,
+        vat: [{ rateBps: 1000, amountTtc: 594000, amountHt: 540000, amountVat: 54000 }],
+        amountAfterTax: 320000,
+        priceCents: 640000,
+      },
       sessionsByStatus: [
         { status: 'confirmed', _count: { _all: 42 } },
         { status: 'completed', _count: { _all: 18 } },

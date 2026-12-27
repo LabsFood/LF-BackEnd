@@ -41,6 +41,7 @@ import { UrssafPaymentRequestsService } from './urssaf-payment-requests.service'
 import { UrssafRegistrationService } from './urssaf-registration.service';
 import { invoicesUploaded } from './legacy-invoicing';
 import { assertMethodCombinable } from './payment-mix';
+import { PaymentIncidentsService } from './payment-incidents.service';
 import { PaymentsService } from './payments.service';
 import { htOf, SERVICE_VAT_RATE_BPS, withheldCommission } from './payouts/net-price';
 import { sasIdentity } from './sas-identity';
@@ -158,6 +159,7 @@ export class BookingPaymentsService {
     private readonly registration: UrssafRegistrationService,
     private readonly requests: UrssafPaymentRequestsService,
     private readonly payments: PaymentsService,
+    private readonly incidents: PaymentIncidentsService,
   ) {}
 
   /**
@@ -857,6 +859,8 @@ export class BookingPaymentsService {
         message: 'Only a request URSSAF paid can be taken back.',
       });
     }
+    // The prestation is due again and will be paid out again: this net goes back.
+    await this.incidents.recordReprise(payment, reason.trim());
     const credit = payment.commission
       ? await this.commissionDebits.creditCommission(payment.commission.id, reason.trim())
       : null;

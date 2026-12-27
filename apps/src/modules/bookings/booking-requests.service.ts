@@ -20,6 +20,7 @@ import { BookingPaymentsService } from '../payments/booking-payments.service';
 import { assertOwnSiteUrl } from '../payments/own-site-url';
 import { bookingCoverage } from '../payments/payment-settlement';
 import { PaymentsService } from '../payments/payments.service';
+import { UNANSWERED_AFTER_MS } from '../payments/saved-card-charge';
 import { UsersService } from '../users/users.service';
 import { BookingsMailer } from './bookings.mailer';
 import { BookingsService } from './bookings.service';
@@ -37,6 +38,10 @@ import { GOING_AHEAD } from './domain/booking-status';
 const HOUR_MS = 60 * 60 * 1000;
 /** A claim older than this is a crashed run: the job may take it again. */
 const BATCH = 50;
+/** Read at once by the charge after the session: only bookings with money left to take. */
+const CHARGE_BATCH = 500;
+/** Past this, a claim with nothing behind it is a stopped run, looked for over a week. */
+const STOPPED_CLAIM_WINDOW_MS = 7 * 24 * HOUR_MS;
 
 /** A request whose card is not saved: the batch cooker has not received it. */
 const AWAITING_CARD = {
@@ -444,20 +449,9 @@ export class BookingRequestsService {
   async settleDue(now: Date = new Date()) {
     const started = Date.now();
     try {
-      // Short-notice card bookings fall due before the end: read 48 h ahead.
-      const candidates = await this.prisma.booking.findMany({
-        where: {
-          paymentMethod: { not: null },
-          acceptedAt: { not: null },
-          autoChargedAt: null,
-          status: { in: [...GOING_AHEAD, 'completed'] },
-          startsAt: { lte: new Date(now.getTime() + 48 * HOUR_MS) },
-        },
-        select: { id: true },
-        orderBy: { endsAt: 'asc' },
-        take: BATCH,
-      });
       const counts: Record<string, number> = {};
+      await this.recoverCharges(now, counts);
+      const candidates = await this.withMoneyLeft(now);
       for (const { id } of candidates) {
         const step = await this.settleOne(id, now);
         counts[step] = (counts[step] ?? 0) + 1;
@@ -468,6 +462,99 @@ export class BookingRequestsService {
       this.logger.error({ event: 'job.charge_after_failed' }, stackOf(error));
       return {};
     }
+  }
+
+  /**
+   * The bookings this job may still have to charge, first ended first. What is already
+   * paid, or waits for a CESU or URSSAF, is left out here: read and skipped, it would
+   * fill the batch and hide the bookings behind it.
+   */
+  private withMoneyLeft(now: Date): Promise<{ id: string }[]> {
+    // Short-notice card bookings fall due before the end: read 48 h ahead.
+    const until = new Date(now.getTime() + 48 * HOUR_MS);
+    return this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT b.id
+      FROM bookings b
+      LEFT JOIN LATERAL (
+        SELECT
+          -- COVERING_PAYMENT, with what a gift card has set aside.
+          COALESCE(SUM(p.amount_ttc) FILTER (
+            WHERE p.status IN ('succeeded', 'partially_refunded')
+              OR (p.status = 'refunded' AND p.method <> 'avance_immediate')
+              OR (p.status = 'pending' AND p.method = 'carte_cadeau')
+          ), 0) AS covered,
+          COUNT(*) FILTER (
+            WHERE p.status = 'pending' AND p.method IN ('cesu', 'avance_immediate')
+          ) AS waiting
+        FROM payments p
+        WHERE p.booking_id = b.id AND p.purpose = 'service'
+      ) paid ON true
+      WHERE b.payment_method IS NOT NULL
+        AND b.accepted_at IS NOT NULL
+        AND b.auto_charged_at IS NULL
+        AND b.status::text = ANY(${[...GOING_AHEAD, 'completed']})
+        AND b.starts_at <= ${until}
+        AND paid.waiting = 0
+        AND COALESCE(b.amount_ttc, b.price_cents) > paid.covered
+      ORDER BY b.ends_at
+      LIMIT ${CHARGE_BATCH}`;
+  }
+
+  /**
+   * What an earlier run left without an answer. Stripe said nothing: it is asked what
+   * became of the charge. The process stopped between the claim and the charge: nothing
+   * was sent, so the claim is given back and the booking charged by this run.
+   */
+  private async recoverCharges(now: Date, counts: Record<string, number>) {
+    const count = (step: string) => (counts[step] = (counts[step] ?? 0) + 1);
+    const giveBack = (id: string) =>
+      this.prisma.booking.update({ where: { id }, data: { autoChargedAt: null } });
+
+    for (const { bookingId, outcome } of await this.payments.recoverSavedCardCharges(
+      now,
+    )) {
+      count(`recovered_${outcome}`);
+      if (outcome === 'retry') await giveBack(bookingId);
+      if (outcome === 'refused') await this.tellChargeFailed(bookingId);
+    }
+
+    const stopped = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT b.id
+      FROM bookings b
+      WHERE b.auto_charged_at BETWEEN ${new Date(now.getTime() - STOPPED_CLAIM_WINDOW_MS)}
+          AND ${new Date(now.getTime() - UNANSWERED_AFTER_MS)}
+        AND b.status::text = ANY(${[...GOING_AHEAD, 'completed']})
+        AND NOT EXISTS (
+          SELECT 1 FROM payments p
+          WHERE p.booking_id = b.id AND p.purpose = 'service'
+            AND p.created_at >= b.auto_charged_at - interval '1 minute')
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+          WHERE n.subject_id = b.id AND n.type = 'booking.charge_failed')
+      LIMIT ${CHARGE_BATCH}`;
+    for (const { id } of stopped) {
+      count('claim_given_back');
+      await giveBack(id);
+    }
+  }
+
+  /** The saved card did not pay: the bell and an e-mail, with what is left to pay. */
+  private async tellChargeFailed(bookingId: string) {
+    const booking = await this.prisma.booking.findUniqueOrThrow({
+      where: { id: bookingId },
+      select: { ...REQUEST_SELECT, currency: true },
+    });
+    const { remainingAmountCents } = await bookingCoverage(this.prisma, booking);
+    if (remainingAmountCents <= 0) return;
+    await this.notify(booking.clientId, 'booking.charge_failed', bookingId);
+    await this.mailer.chargeFailed({
+      bookingId,
+      reference: booking.reference,
+      startsAt: booking.startsAt,
+      amountCents: remainingAmountCents,
+      client: booking.client,
+      chefName: booking.chefProfile.displayName,
+    });
   }
 
   /** One booking through `settlementPlan`, claimed before any money moves. */
@@ -557,15 +644,9 @@ export class BookingRequestsService {
     }
     const outcome = await this.payments.chargeSavedCard(bookingId);
     if (outcome.ok) return 'card';
-    await this.notify(booking.clientId, 'booking.charge_failed', bookingId);
-    await this.mailer.chargeFailed({
-      bookingId,
-      reference: booking.reference,
-      startsAt: booking.startsAt,
-      amountCents: coverage.remainingAmountCents,
-      client: booking.client,
-      chefName: booking.chefProfile.displayName,
-    });
+    // The card may have been charged: nobody is asked to pay until Stripe has answered.
+    if (outcome.unanswered) return 'card_unanswered';
+    await this.tellChargeFailed(bookingId);
     return 'card_failed';
   }
 

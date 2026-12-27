@@ -13,6 +13,7 @@ import { StripeService } from '../../../integrations/stripe.service';
 import { UsersService } from '../../users/users.service';
 import { discountShare } from '../../codes/domain/codes.rules';
 import { bankFeedConfig } from '../cesu-reconciliation/bank-feed';
+import { keptCents } from '../payment-settlement';
 import { PaymentInvoicesService } from '../payment-invoices.service';
 import { PayoutStatementsService } from './payout-statements.service';
 import {
@@ -182,7 +183,8 @@ export class ChefPayoutsService {
       where: {
         // A late cancellation fee is paid out like a prestation (MajorD, 16/12).
         purpose: { in: ['service', 'cancellation_fee'] },
-        status: 'succeeded',
+        // Refunded in part before its payout existed: paid out on what is left.
+        status: { in: ['succeeded', 'partially_refunded'] },
         method: { in: PAYOUT_METHODS },
         chefPayout: null,
         commission: WITHHELD,
@@ -192,6 +194,7 @@ export class ChefPayoutsService {
         method: true,
         purpose: true,
         amountTtc: true,
+        refundedAmount: true,
         paidAt: true,
         updatedAt: true,
         booking: {
@@ -215,14 +218,15 @@ export class ChefPayoutsService {
     const feeRules = await cesuFeeRulesInForce(this.prisma);
     const created = await this.prisma.chefPayout.createMany({
       data: received.map((p) => {
+        const kept = keptCents(p);
         const price = this.priceOf(
           p.method,
-          p.amountTtc,
+          kept,
           p.commission?.rateBps ?? 0,
           p.booking.chefProfile.tier,
           feeRules,
           // A late cancellation fee is a share of the reduced price: nothing to offer.
-          p.purpose === 'service' ? discountShare(p.booking, p.amountTtc) : 0,
+          p.purpose === 'service' ? discountShare(p.booking, kept) : 0,
         );
         return {
           paymentId: p.id,
@@ -529,6 +533,92 @@ export class ChefPayoutsService {
         paymentId,
         reason: error instanceof Error ? error.message : 'unknown error',
       });
+    }
+  }
+
+  /**
+   * A refund takes the same share off the batch cooker's net (MajorD, 27/12), at the
+   * rates frozen on the payout. Not paid yet: the payout is worked out again on what is
+   * left, or dropped when nothing is. Paid by Stripe: the share is taken back from that
+   * transfer. Paid by bank transfer: `pending`, the team takes it back by hand.
+   */
+  async takeBackShare(input: {
+    paymentId: string;
+    keptBeforeCents: number;
+    keptAfterCents: number;
+    /** Seeds the Stripe idempotency key: one event is never taken back twice. */
+    key: string;
+  }): Promise<{
+    shareCents: number;
+    status: 'none' | 'recovered' | 'pending';
+    reference: string | null;
+  }> {
+    const nothing = { shareCents: 0, status: 'none' as const, reference: null };
+    const payout = await this.prisma.chefPayout.findUnique({
+      where: { paymentId: input.paymentId },
+      include: {
+        payment: {
+          select: {
+            purpose: true,
+            booking: {
+              select: { amountTtc: true, priceCents: true, discountCents: true },
+            },
+          },
+        },
+      },
+    });
+    if (!payout) return nothing;
+    const { purpose, booking } = payout.payment;
+    const priceAt = (amountTtcCents: number) =>
+      netPrice({
+        amountTtcCents,
+        vatRateBps: payout.vatRateBps,
+        commissionRateBps: payout.commissionRateBps,
+        cesuFeeBps: payout.cesuFeeBps,
+        discountTtcCents:
+          purpose === 'service' ? discountShare(booking, amountTtcCents) : 0,
+      });
+    const after = priceAt(input.keptAfterCents);
+    const shareCents = Math.max(
+      0,
+      priceAt(input.keptBeforeCents).netCents - after.netCents,
+    );
+    if (shareCents === 0) return nothing;
+
+    if (payout.status === 'payable') {
+      const where = { id: payout.id, status: 'payable' as const };
+      const { count } =
+        input.keptAfterCents > 0
+          ? await this.prisma.chefPayout.updateMany({ where, data: after })
+          : await this.prisma.chefPayout.deleteMany({ where });
+      if (count === 1) return { shareCents, status: 'recovered', reference: null };
+      // Paid in the same instant: the share is taken back below, or by hand.
+    }
+    const { paidReference } = await this.prisma.chefPayout.findUniqueOrThrow({
+      where: { id: payout.id },
+      select: { paidReference: true },
+    });
+    if (!paidReference?.startsWith('tr_')) {
+      return { shareCents, status: 'pending', reference: null };
+    }
+    try {
+      const reversal = await this.stripe
+        .getClient()
+        .transfers.createReversal(
+          paidReference,
+          { amount: shareCents, metadata: { chefPayoutId: payout.id } },
+          { idempotencyKey: `payout-reversal-${input.key}` },
+        );
+      return { shareCents, status: 'recovered', reference: reversal.id };
+    } catch (error) {
+      // Not enough left on the connected account, or Stripe unreachable.
+      this.logger.error({
+        event: 'payout.reversal_failed',
+        payoutId: payout.id,
+        shareCents,
+        reason: error instanceof Error ? error.message : 'unknown error',
+      });
+      return { shareCents, status: 'pending', reference: null };
     }
   }
 

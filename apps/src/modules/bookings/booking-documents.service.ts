@@ -7,7 +7,7 @@ import { stackOf } from '../../common/logging/app-logger';
 import { DAY_MS } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { coveredAmount } from '../payments/payment-settlement';
+import { netReceivedCents } from '../payments/payment-settlement';
 import { CHEF_LEGAL_SELECT } from '../users/chef-legal.views';
 import { UsersService } from '../users/users.service';
 import { BookingWithdrawalsService } from './booking-withdrawals.service';
@@ -184,7 +184,7 @@ export class BookingDocumentsService {
       let acknowledged = 0;
       for (const booking of unacknowledged) {
         const due = booking.withdrawalDueCents;
-        const paid = await coveredAmount(this.prisma, booking.id);
+        const paid = await netReceivedCents(this.prisma, booking.id);
         const ok = await this.withdrawals.acknowledge(booking, booking.withdrawnAt!, {
           dueCents: due,
           refundCents: due === null ? null : Math.max(0, paid - due),

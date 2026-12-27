@@ -6,7 +6,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { commissionForPayment } from '../payments/commission-policy';
-import { settlePayment } from '../payments/payment-settlement';
+import { COVERING_PAYMENT, settlePayment } from '../payments/payment-settlement';
 import { ChefPayoutsService } from '../payments/payouts/chef-payouts.service';
 import { withheldCommission } from '../payments/payouts/net-price';
 import { discountShare } from './domain/codes.rules';
@@ -83,7 +83,7 @@ export class CodesSettlementService {
         },
       });
       const paid = await tx.payment.aggregate({
-        where: { bookingId: booking.id, status: 'succeeded', purpose: 'service' },
+        where: { bookingId: booking.id, purpose: 'service', ...COVERING_PAYMENT },
         _sum: { amountTtc: true },
       });
       // Paid otherwise meanwhile: the card gives back what is no longer owed.
@@ -126,7 +126,10 @@ export class CodesSettlementService {
             amountTtc: true,
             priceCents: true,
             payments: {
-              where: { status: 'succeeded', purpose: 'service' },
+              where: {
+                purpose: 'service',
+                status: { in: ['succeeded', 'partially_refunded'] },
+              },
               select: { amountTtc: true },
             },
           },
