@@ -261,6 +261,7 @@ Five jobs run in-process via `@nestjs/schedule`. There is no queue.
 | `urssaf-links-refresh` | every 30 min | `sandbox`/`live` only: registers with URSSAF (method 010) the clients whose links wait, then opens or refuses those links from method 020. Retries what URSSAF could not answer |
 | `urssaf-payments-refresh` | every 30 min | `sandbox`/`live` only: sends again the payment requests URSSAF could not be reached for (after looking them up by invoice number, method 070), then settles the paid ones and fails the refused or cancelled ones. An unpaid request (60, 120, 260) is logged `urssaf.payment_unpaid` and settled only once URSSAF has transferred the money |
 | `booking-reschedules-expiry` | hourly | Lapses reschedule proposals nobody answered in time |
+| `booking-series` | hourly, 08:05 to 20:05 Paris | Regular sessions: holds the next dates, asks the client to confirm (J-10), reminds (J-7), frees the slot after J-5. Takes a lease |
 
 Each job checks in to a Sentry cron monitor of the same slug (`chef-dossier-daily`
 for `ChefDossierCron`, `messaging-unread-emails` for `MessagingNotifierCron`). A
@@ -269,9 +270,9 @@ hourly ones, 3 for the 5- and 10-minute ones, so a container restart stays quiet
 
 **With several replicas, every replica fires every job.** Most jobs claim their rows
 with an `UPDATE`, or only move rows still in the state they expect, so a double run is
-harmless. Four cannot, and take a lease in `job_leases` instead (`withJobLease`), which
+harmless. Five cannot, and take a lease in `job_leases` instead (`withJobLease`), which
 lets one replica run them at a time: `chef-dossier-daily`, `urssaf-links-refresh`,
-`urssaf-payments-refresh`, `payout-statements-einvoice`. A new job does one or the other.
+`urssaf-payments-refresh`, `payout-statements-einvoice`, `booking-series`. A new job does one or the other.
 `communes-refresh` must run on every replica: it fills the process's own memory.
 
 **Going from 1 to 2 replicas** (API service → **Settings** → **Scale**), once this code is

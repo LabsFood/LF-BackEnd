@@ -172,6 +172,11 @@ export interface OwnUserFields {
   phone?: string;
 }
 
+/** The regular sessions an account is part of, as client or as batch cooker. */
+const seriesOf = (userId: string): Prisma.BookingSeriesWhereInput => ({
+  OR: [{ clientId: userId }, { chefProfile: { userId } }],
+});
+
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
@@ -452,6 +457,15 @@ export class UsersService {
       this.prisma.mealPlan.deleteMany({ where: { clientId: user.id } }),
       this.prisma.clientTasteNote.deleteMany({ where: { clientId: user.id } }),
       this.prisma.clientMemo.deleteMany({ where: { clientId: user.id } }),
+      // Regular sessions stop with either account; their held slots are freed.
+      this.prisma.bookingSeriesDate.updateMany({
+        where: { series: seriesOf(user.id), status: { in: ['held', 'unavailable'] } },
+        data: { status: 'released' },
+      }),
+      this.prisma.bookingSeries.updateMany({
+        where: { ...seriesOf(user.id), endedAt: null },
+        data: { endedAt: deletedAt, endedBy: 'system' },
+      }),
       this.prisma.chefProfile.updateMany({
         where: { userId: user.id },
         data: { isActive: false, isVerified: false },

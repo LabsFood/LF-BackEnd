@@ -28,6 +28,7 @@ describe('AvailabilityService', () => {
       },
       booking: { findMany: jest.fn().mockResolvedValue([]) },
       chefTimeBlock: { findMany: jest.fn().mockResolvedValue([]) },
+      bookingSeriesDate: { findMany: jest.fn().mockResolvedValue([]) },
       serviceOffer: { findFirst: jest.fn(), groupBy: jest.fn().mockResolvedValue([]) },
       $transaction: jest.fn(),
       $queryRaw: jest.fn(),
@@ -70,8 +71,18 @@ describe('AvailabilityService', () => {
       });
     });
 
+    it('refuses a time held for a regular client, except the one being confirmed', async () => {
+      prisma.bookingSeriesDate.findMany.mockImplementation(({ where }) =>
+        Promise.resolve(where.id?.not === 'd1' ? [] : [{ startsAt: START, endsAt: END }]),
+      );
+      await expect(service.isFree('chef-1', START, END)).resolves.toBe(false);
+      await expect(
+        service.isFree('chef-1', START, END, { seriesDateId: 'd1' }),
+      ).resolves.toBe(true);
+    });
+
     it('leaves the booking being moved out of what is busy', async () => {
-      await service.assertBookable('chef-1', START, END, 'b1');
+      await service.assertBookable('chef-1', START, END, { bookingId: 'b1' });
 
       expect(prisma.booking.findMany.mock.calls[0][0].where).toMatchObject({
         chefProfileId: 'chef-1',

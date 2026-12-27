@@ -11,6 +11,12 @@ import {
   supplementRulesInForce,
 } from '../bookings/domain/pricing';
 import { validationFailed } from '../dishes/domain/content.errors';
+import {
+  BOOKING_SERIES_KEY,
+  type BookingSeriesRules,
+  bookingSeriesInForce,
+  seriesDelaysInOrder,
+} from './booking-series';
 import { CESU_FEE_KEY, CesuFeeRules, cesuFeeRulesInForce } from './cesu-fee';
 import {
   CHEF_TIER_GRID_KEY,
@@ -196,6 +202,53 @@ export class PlatformSettingsService {
       actorType: 'admin',
       actorUserId: adminUserId,
       action: 'settings.groceries_changed',
+      subjectType: 'platform_setting',
+      metadata: { from: { ...previous }, to: value },
+      requestId,
+    });
+    return { ...value, updatedAt: row.updatedAt };
+  }
+
+  /** « Sessions régulières »: the switch and the delays. */
+  async bookingSeries() {
+    const row = await this.prisma.platformSetting.findUnique({
+      where: { key: BOOKING_SERIES_KEY },
+    });
+    return {
+      ...(await bookingSeriesInForce(this.prisma)),
+      updatedAt: row?.updatedAt ?? null,
+    };
+  }
+
+  /** Read from now on, on the running series too; a slot already held stays held. */
+  async setBookingSeries(
+    rules: BookingSeriesRules,
+    adminUserId: string,
+    requestId?: string,
+  ) {
+    if (!seriesDelaysInOrder(rules)) {
+      throw validationFailed(
+        'The client is asked, then reminded, then the slot is freed: each delay must be ' +
+          'shorter than the one before, and the first within the weeks held.',
+      );
+    }
+    const previous = await bookingSeriesInForce(this.prisma);
+    const value = {
+      enabled: rules.enabled,
+      horizonWeeks: rules.horizonWeeks,
+      confirmDays: rules.confirmDays,
+      remindDays: rules.remindDays,
+      releaseDays: rules.releaseDays,
+    };
+    const row = await this.prisma.platformSetting.upsert({
+      where: { key: BOOKING_SERIES_KEY },
+      update: { value, updatedByUserId: adminUserId },
+      create: { key: BOOKING_SERIES_KEY, value, updatedByUserId: adminUserId },
+    });
+    await this.audit.record({
+      actorType: 'admin',
+      actorUserId: adminUserId,
+      action: 'settings.booking_series_changed',
       subjectType: 'platform_setting',
       metadata: { from: { ...previous }, to: value },
       requestId,

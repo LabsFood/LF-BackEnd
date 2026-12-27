@@ -10,12 +10,16 @@ import { changedMeanwhile } from '../../dishes/dishes.service';
  */
 export const NO_OVERLAP_CONSTRAINT = 'ex_bookings_chef_no_overlap';
 
+/** The same guard between two slots held for regular clients (`booking_series_dates`). */
+export const NO_HELD_OVERLAP_CONSTRAINT = 'ex_booking_series_dates_no_overlap';
+
 /** Prisma reports it as a driver error (Postgres 23P01) naming the constraint. */
 export const isChefOverlap = (error: unknown): boolean => {
   if (!(error instanceof Error)) return false;
-  if (error.message.includes(NO_OVERLAP_CONSTRAINT)) return true;
-  const meta = (error as { meta?: unknown }).meta;
-  return meta !== undefined && JSON.stringify(meta).includes(NO_OVERLAP_CONSTRAINT);
+  const text = `${error.message} ${JSON.stringify((error as { meta?: unknown }).meta) ?? ''}`;
+  return [NO_OVERLAP_CONSTRAINT, NO_HELD_OVERLAP_CONSTRAINT].some((name) =>
+    text.includes(name),
+  );
 };
 
 export type OverlapCode = 'SLOT_UNAVAILABLE' | 'CHEF_ALREADY_BOOKED';

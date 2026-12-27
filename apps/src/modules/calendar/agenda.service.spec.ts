@@ -34,6 +34,7 @@ describe('AgendaService', () => {
         count: jest.fn().mockResolvedValue(0),
       },
       quote: { findMany: jest.fn().mockResolvedValue([]) },
+      bookingSeriesDate: { findMany: jest.fn().mockResolvedValue([]) },
       chefTimeBlock: {
         findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest.fn().mockResolvedValue(null),

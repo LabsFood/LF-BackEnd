@@ -424,6 +424,7 @@ describe('BookingsService', () => {
         'chef-1',
         START,
         new Date('2030-03-12T11:00:00.000Z'),
+        { seriesDateId: undefined },
       );
       expect(prisma.booking.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1114,7 +1115,7 @@ describe('BookingsService', () => {
         'chef-1',
         later,
         new Date(later.getTime() + 3 * 3_600_000),
-        'booking-1',
+        { bookingId: 'booking-1' },
       );
     });
   });

@@ -654,6 +654,37 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
 | Admin        | `GET /admin/urssaf/{overview,clients,requests[/:paymentId],calls}`, `POST /admin/urssaf/refresh` (console's URSSAF page), `GET /admin/urssaf-links`, `POST …/:id/decision`, `GET …/:id/dossier` (audited), `GET /admin/urssaf-payments`, `POST …/:id/transmitted` (manual mode), `POST …/:id/outcome`, `/admin/cesu-payments*`, `/admin/commission-invoices*`, `GET /admin/payment-incidents[?filter=open\|all]`, `PATCH …/:id`, `/admin/fiscal-attestations*`, `PATCH /admin/chefs/:id/sap-external-status`, `GET /admin/chefs/:id/transactions`, `POST /admin/chefs/:id/commissions/collect` |
 | Stripe       | `POST /webhooks/stripe`                                                                                                                            |
 
+### Regular sessions (MajorD, 27/12)
+
+Folder `modules/bookings/series/`, pure rules in `domain/series.rules.ts`. A client repeats a
+prestation every 1, 2 or 4 weeks, same weekday, same Paris hour (CGV 5.3).
+
+- **A held slot is not a booking.** `booking_series_dates` keeps the next 4 weeks free on the
+  batch cooker's calendar (exclusion constraint included); nothing is owed, nothing is asked.
+  A date becomes an ordinary booking request once the client confirms it, through
+  `BookingsService.create`: the batch cooker accepts **each** session, and every rule of a
+  booking applies (boxes ticked every time, débours mandate included, withdrawal, payment).
+- **Confirming repeats the session before** (dishes, people, address, method, card) unless the
+  body says otherwise; never the boxes. A dish that is gone is refused until replaced;
+  `POST …/dates/:id/menu` asks Artemis for a proposal, without a model call.
+- **Clock** (`SeriesCron`, hourly): asked at J-10, reminded at J-7, held until the end of J-5,
+  then freed without a fee. It also holds the next dates, tells the client when the batch
+  cooker is no longer free, and ends a series whose first card was never saved.
+- **An unpaid session** (over for 2 days) stops the next confirmation (`409 SERIES_UNPAID`).
+- **The batch cooker** can offer another date on a pending request (the request closes, the
+  date is held at the new time, the client confirms it) and can stop keeping the slot.
+- **Setting** `booking_series` (`GET|PUT /admin/settings/booking-series`): **off by default**.
+  Off, no new series starts; the running ones go on. Delays come from there.
+- The Sunday menu (`PreparedMenuCron`) skips a client with a running series. Archiving
+  either account ends it.
+- Test on a real database: `SERIES_IT_DB=… npx jest series.integration`.
+
+| Actor        | Routes |
+| ------------ | ------ |
+| Client       | `GET /me/booking-series[/preview]`, `GET …/dates/:id`, `POST …/dates/:id/{menu,confirm,skip}`, `PATCH …/dates/:id`, `POST …/:id/{pause,resume,stop}`; `repeat` on `POST /me/bookings` |
+| Batch cooker | `GET /chef/booking-series/:id`, `POST …/:id/stop`, `POST /chef/bookings/:id/other-date`; `held` on `GET /chef/agenda` |
+| Admin        | `GET /admin/clients/:id/booking-series`, `POST /admin/booking-series/:id/{pause,resume,stop}`, `GET\|PUT /admin/settings/booking-series`, `GET /admin/bookings?series=regular\|single` |
+
 ### Chef subscriptions (MajorD, 22/12)
 
 Module `modules/chef-subscriptions/`: « Mon palier » in the batch cooker's space. The rules

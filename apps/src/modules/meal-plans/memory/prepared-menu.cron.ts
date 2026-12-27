@@ -58,6 +58,8 @@ export class PreparedMenuCron {
         OR: [{ menuPreparedOn: null }, { menuPreparedOn: { lt: parisToday(now) } }],
         user: {
           deletedAt: null,
+          // A regular client gets their menu with the session to confirm.
+          bookingSeries: { none: { endedAt: null } },
           bookingsAsClient: {
             some: {
               status: { in: COOKED },

@@ -92,6 +92,16 @@ const AGENDA_EXAMPLE = {
     },
   ],
   blocks: [BLOCK_EXAMPLE],
+  held: [
+    {
+      id: '9b21…',
+      seriesId: 'c7d0…',
+      everyWeeks: 1,
+      startsAt: '2026-10-28T08:00:00.000Z',
+      endsAt: '2026-10-28T11:00:00.000Z',
+      client: { name: 'Julie M.' },
+    },
+  ],
 };
 
 @ApiTags(TAGS.chefBookings)

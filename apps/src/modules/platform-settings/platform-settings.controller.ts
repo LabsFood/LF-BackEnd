@@ -36,6 +36,7 @@ import { Raw } from '../../common/dto/strict';
 import { TAGS } from '../../common/swagger/tags';
 import { UsersService } from '../users/users.service';
 import { PlatformSettingsService } from './platform-settings.service';
+import { BOOKING_SERIES_BOUNDS } from './booking-series';
 import { MAX_CESU_FEE_BPS } from './cesu-fee';
 import { DEFAULT_CHEF_TIER_GRID, GRID_BOUNDS } from './chef-tier-grid';
 import { FRIDGE_ALERT_MAX, FRIDGE_ALERT_MIN } from './fridge-alert';
@@ -473,6 +474,60 @@ const REHEAT_MODES_EXAMPLE = {
   updatedAt: '2026-11-02T09:00:00.000Z',
 };
 
+/** « Sessions régulières » (MajorD, 27/12/2026). */
+class BookingSeriesSettingsDto {
+  @ApiProperty({
+    description: 'Off: nobody can start a series any more. The running ones go on.',
+    example: true,
+  })
+  @IsBoolean()
+  enabled!: boolean;
+
+  @ApiProperty({
+    minimum: BOOKING_SERIES_BOUNDS.horizonWeeks.min,
+    maximum: BOOKING_SERIES_BOUNDS.horizonWeeks.max,
+    description: 'How many weeks ahead the slots are held.',
+    example: 4,
+  })
+  @IsInt()
+  @Min(BOOKING_SERIES_BOUNDS.horizonWeeks.min)
+  @Max(BOOKING_SERIES_BOUNDS.horizonWeeks.max)
+  horizonWeeks!: number;
+
+  @ApiProperty({
+    minimum: BOOKING_SERIES_BOUNDS.confirmDays.min,
+    maximum: BOOKING_SERIES_BOUNDS.confirmDays.max,
+    description: 'From how many days before the client is asked to confirm.',
+    example: 10,
+  })
+  @IsInt()
+  @Min(BOOKING_SERIES_BOUNDS.confirmDays.min)
+  @Max(BOOKING_SERIES_BOUNDS.confirmDays.max)
+  confirmDays!: number;
+
+  @ApiProperty({
+    minimum: BOOKING_SERIES_BOUNDS.remindDays.min,
+    maximum: BOOKING_SERIES_BOUNDS.remindDays.max,
+    description: 'How many days before they are asked again.',
+    example: 7,
+  })
+  @IsInt()
+  @Min(BOOKING_SERIES_BOUNDS.remindDays.min)
+  @Max(BOOKING_SERIES_BOUNDS.remindDays.max)
+  remindDays!: number;
+
+  @ApiProperty({
+    minimum: BOOKING_SERIES_BOUNDS.releaseDays.min,
+    maximum: BOOKING_SERIES_BOUNDS.releaseDays.max,
+    description: 'How many days before an unconfirmed slot is freed.',
+    example: 5,
+  })
+  @IsInt()
+  @Min(BOOKING_SERIES_BOUNDS.releaseDays.min)
+  @Max(BOOKING_SERIES_BOUNDS.releaseDays.max)
+  releaseDays!: number;
+}
+
 const reqId = (req: { id?: unknown }): string | undefined =>
   typeof req.id === 'string' ? req.id : undefined;
 
@@ -653,6 +708,63 @@ export class PlatformSettingsController {
       (await this.users.findByClerkId(user.userId)) ??
       (await this.users.ensurePersistedFromClerk(user.userId));
     return this.settings.setGroceries(body, admin.id, reqId(req));
+  }
+
+  @Get('admin/settings/booking-series')
+  @ApiTags(TAGS.adminBookings)
+  @ApiBearerAuth()
+  @UseGuards(ClerkAuthGuard, AdminGuard)
+  @ApiOperation({
+    summary: 'Read the settings of the regular sessions',
+    description: 'Off by default. `updatedAt: null`: never changed.',
+  })
+  @ApiOkResponse({
+    description: 'The switch and the delays.',
+    example: {
+      enabled: false,
+      horizonWeeks: 4,
+      confirmDays: 10,
+      remindDays: 7,
+      releaseDays: 5,
+      updatedAt: null,
+    },
+  })
+  @ApiAdminAuthResponses()
+  bookingSeries() {
+    return this.settings.bookingSeries();
+  }
+
+  @Put('admin/settings/booking-series')
+  @ApiTags(TAGS.adminBookings)
+  @ApiBearerAuth()
+  @UseGuards(ClerkAuthGuard, AdminGuard)
+  @ApiOperation({
+    summary: 'Change the settings of the regular sessions',
+    description:
+      'Every value, every time. The delays apply to the running series too. 422 when ' +
+      'they are not in order (asked, reminded, freed). Recorded in the audit log.',
+  })
+  @ApiOkResponse({
+    description: 'The new settings.',
+    example: {
+      enabled: true,
+      horizonWeeks: 4,
+      confirmDays: 10,
+      remindDays: 7,
+      releaseDays: 5,
+      updatedAt: '2026-12-28T09:00:00.000Z',
+    },
+  })
+  @ApiAdminAuthResponses()
+  async setBookingSeries(
+    @CurrentClerkUser() user: ClerkUser,
+    @Body() body: BookingSeriesSettingsDto,
+    @Req() req: { id?: unknown },
+  ) {
+    const admin =
+      (await this.users.findByClerkId(user.userId)) ??
+      (await this.users.ensurePersistedFromClerk(user.userId));
+    return this.settings.setBookingSeries(body, admin.id, reqId(req));
   }
 
   @Get('admin/settings/cesu-fee')

@@ -46,6 +46,8 @@ describe('UsersService', () => {
     mealPlan: { deleteMany: jest.Mock };
     pushSubscription: { deleteMany: jest.Mock };
     clientMemo: { deleteMany: jest.Mock };
+    bookingSeries: { updateMany: jest.Mock };
+    bookingSeriesDate: { updateMany: jest.Mock };
     clientTasteNote: { deleteMany: jest.Mock };
     chefProfile: {
       findUnique: jest.Mock;
@@ -95,6 +97,8 @@ describe('UsersService', () => {
       mealPlan: { deleteMany: jest.fn() },
       pushSubscription: { deleteMany: jest.fn() },
       clientMemo: { deleteMany: jest.fn() },
+      bookingSeries: { updateMany: jest.fn() },
+      bookingSeriesDate: { updateMany: jest.fn() },
       clientTasteNote: { deleteMany: jest.fn() },
       chefProfile: {
         findUnique: jest.fn(),
@@ -1826,6 +1830,8 @@ describe('UsersService', () => {
       prisma.mealPlan.deleteMany.mockReturnValue('menus-write');
       prisma.clientTasteNote.deleteMany.mockReturnValue('tastes-write');
       prisma.clientMemo.deleteMany.mockReturnValue('memos-write');
+      prisma.bookingSeriesDate.updateMany.mockReturnValue('slots-write');
+      prisma.bookingSeries.updateMany.mockReturnValue('series-write');
       prisma.chefProfile.updateMany.mockReturnValue('chef-write');
 
       await expect(service.archiveByClerkId('user_gone')).resolves.toBe(true);
@@ -1861,6 +1867,8 @@ describe('UsersService', () => {
         'menus-write',
         'tastes-write',
         'memos-write',
+        'slots-write',
+        'series-write',
         'chef-write',
       ]);
       expect(prisma.user.deleteMany).not.toHaveBeenCalled();

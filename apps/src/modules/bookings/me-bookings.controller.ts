@@ -39,6 +39,7 @@ import { BookingRequestsService } from './booking-requests.service';
 import { BookingReschedulesService } from './booking-reschedules.service';
 import { BookingWithdrawalsService } from './booking-withdrawals.service';
 import { BookingsService } from './bookings.service';
+import { BookingSeriesService } from './series/booking-series.service';
 import { BOOKING_DOCUMENT_KINDS, type BookingDocumentKind } from './bookings.views';
 import {
   BookingCardConfirmDto,
@@ -76,6 +77,7 @@ export class MeBookingsController {
     private readonly withdrawals: BookingWithdrawalsService,
     private readonly documents: BookingDocumentsService,
     private readonly requests: BookingRequestsService,
+    private readonly series: BookingSeriesService,
   ) {}
 
   @Get()
@@ -208,7 +210,9 @@ export class MeBookingsController {
   @ApiGeoResponses()
   @ApiClerkAuthResponses()
   create(@CurrentClerkUser() user: ClerkUser, @Body() body: NewBookingDto) {
-    return this.bookings.create('client', user.userId, body);
+    return body.repeat
+      ? this.series.start(user.userId, body)
+      : this.bookings.create('client', user.userId, body);
   }
 
   @Post(':id/card')

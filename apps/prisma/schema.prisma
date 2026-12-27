@@ -32,6 +32,7 @@ model User {
   /// When the archive was anonymised: name, contact details and messages erased.
   anonymisedAt               DateTime?                 @map("anonymised_at") @db.Timestamptz(6)
   bookingsAsClient           Booking[]                 @relation("BookingClient")
+  bookingSeries              BookingSeries[]
   ownClientOf                ChefOwnClient[]
   paymentInvoices            PaymentInvoice[]
   catalogIngredientsCreated  CatalogIngredient[]       @relation("CatalogIngredientCreatedBy")
@@ -141,6 +142,7 @@ model ChefProfile {
   createdAt               DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookings                Booking[]                   @relation("BookingChefProfile")
+  bookingSeries           BookingSeries[]
   user                    User                        @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_chef_profiles_user_id")
   serviceOffers           ServiceOffer[]
   documents               ChefDocument[]
@@ -199,33 +201,34 @@ model ChefOwnClient {
 }
 
 model ServiceOffer {
-  id                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  chefProfileId     String      @map("provider_id") @db.Uuid
-  name              String      @db.VarChar(160)
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  chefProfileId     String          @map("provider_id") @db.Uuid
+  name              String          @db.VarChar(160)
   description       String?
-  durationMinutes   Int         @map("duration_minutes")
-  priceCents        Int         @map("price_cents")
-  currency          String      @default("EUR") @db.VarChar(3)
-  isActive          Boolean     @default(true) @map("is_active")
+  durationMinutes   Int             @map("duration_minutes")
+  priceCents        Int             @map("price_cents")
+  currency          String          @default("EUR") @db.VarChar(3)
+  isActive          Boolean         @default(true) @map("is_active")
   /// The chef does the shopping for this offer. Priced by `shoppingFeeCents`, which stays 0 otherwise.
-  shoppingIncluded  Boolean     @default(false) @map("shopping_included")
-  shoppingFeeCents  Int         @default(0) @map("shopping_fee_cents")
+  shoppingIncluded  Boolean         @default(false) @map("shopping_included")
+  shoppingFeeCents  Int             @default(0) @map("shopping_fee_cents")
   /// Dishes the offer includes, a fixed count (« Douceur : 3 repas »): the client picks
   /// exactly that many and buys no extra dish. Null on the offers made before 19/11,
   /// which take any count. 1 to 20, checked in the database.
-  mealsIncluded     Int?        @map("meals_included")
+  mealsIncluded     Int?            @map("meals_included")
   /// The adults the price covers and what one more costs (decision of 29/11). Null: the
   /// platform's rule (`booking_supplements`). 1 to 20, and 0 to 1 000 €, checked.
-  includedPersons   Int?        @map("included_persons")
-  extraPersonCents  Int?        @map("extra_person_cents")
+  includedPersons   Int?            @map("included_persons")
+  extraPersonCents  Int?            @map("extra_person_cents")
   /// Portions of each dish the price covers, and what one more costs on one dish. Null:
   /// portions are free, they only size the shopping list. 1 to 50, and 0 to 1 000 €.
-  includedPortions  Int?        @map("included_portions")
-  extraPortionCents Int?        @map("extra_portion_cents")
-  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  includedPortions  Int?            @map("included_portions")
+  extraPortionCents Int?            @map("extra_portion_cents")
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime        @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookings          Booking[]
-  chefProfile       ChefProfile @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_service_offers_chef_profile_id")
+  bookingSeries     BookingSeries[]
+  chefProfile       ChefProfile     @relation(fields: [chefProfileId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_service_offers_chef_profile_id")
   mealPlans         MealPlan[]
 
   @@index([chefProfileId], map: "ix_service_offers_chef_profile_id")
@@ -374,6 +377,7 @@ model Booking {
   discounts                 BookingDiscount[]
   giftCardMovements         GiftCardMovement[]
   referrals                 Referral[]
+  seriesDate                BookingSeriesDate?
 
   @@index([clientId, startsAt], map: "ix_bookings_client_starts_at")
   @@index([chefProfileId, startsAt], map: "ix_bookings_provider_starts_at")
@@ -381,6 +385,63 @@ model Booking {
   @@index([startsAt, id], map: "ix_bookings_starts_at_id")
   @@index([serviceOfferId], map: "ix_bookings_service_offer_id")
   @@map("bookings")
+}
+
+/// « Sessions régulières » (MajorD, 27/12/2026): a client keeps a slot with a batch cooker
+/// every 1, 2 or 4 weeks. Nothing is booked by it: each session is confirmed on its own.
+model BookingSeries {
+  id             String              @id(map: "pk_booking_series") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  clientId       String              @map("client_id") @db.Uuid
+  chefProfileId  String              @map("chef_profile_id") @db.Uuid
+  serviceOfferId String              @map("service_offer_id") @db.Uuid
+  everyWeeks     Int                 @map("every_weeks")
+  /// The first session's day, and its start in minutes since midnight, Paris time.
+  startsOn       DateTime            @map("starts_on") @db.Date
+  startMinute    Int                 @map("start_minute")
+  /// On pause: no slot is held before this day.
+  pausedUntil    DateTime?           @map("paused_until") @db.Date
+  endedAt        DateTime?           @map("ended_at") @db.Timestamptz(6)
+  /// `client`, `chef`, `admin` or `system`.
+  endedBy        String?             @map("ended_by") @db.VarChar(16)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime            @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  client         User                @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_booking_series_client_id")
+  chefProfile    ChefProfile         @relation(fields: [chefProfileId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_booking_series_chef_profile_id")
+  serviceOffer   ServiceOffer        @relation(fields: [serviceOfferId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_booking_series_service_offer_id")
+  dates          BookingSeriesDate[]
+
+  @@index([clientId, endedAt], map: "ix_booking_series_client_id")
+  @@index([chefProfileId, endedAt], map: "ix_booking_series_chef_profile_id")
+  @@map("booking_series")
+}
+
+/// One date of a series: a slot held without commitment until it is confirmed, then the
+/// booking born from it. Two held dates of a batch cooker never overlap (exclusion
+/// constraint `ex_booking_series_dates_no_overlap`).
+model BookingSeriesDate {
+  id               String        @id(map: "pk_booking_series_dates") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seriesId         String        @map("series_id") @db.Uuid
+  chefProfileId    String        @map("chef_profile_id") @db.Uuid
+  /// The day the rhythm gives: it stays when the date is moved.
+  plannedOn        DateTime      @map("planned_on") @db.Date
+  startsAt         DateTime      @map("starts_at") @db.Timestamptz(6)
+  endsAt           DateTime      @map("ends_at") @db.Timestamptz(6)
+  /// `held`, `confirmed`, `skipped`, `unavailable` or `released` (series.rules.ts).
+  status           String        @db.VarChar(16)
+  bookingId        String?       @unique(map: "uq_booking_series_dates_booking_id") @map("booking_id") @db.Uuid
+  /// The client was asked to confirm, then reminded: once each.
+  askedAt          DateTime?     @map("asked_at") @db.Timestamptz(6)
+  remindedAt       DateTime?     @map("reminded_at") @db.Timestamptz(6)
+  /// The batch cooker proposed this date in place of another.
+  proposedByChefAt DateTime?     @map("proposed_by_chef_at") @db.Timestamptz(6)
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  series           BookingSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_booking_series_dates_series_id")
+  booking          Booking?      @relation(fields: [bookingId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_booking_series_dates_booking_id")
+
+  @@unique([seriesId, plannedOn], map: "uq_booking_series_dates_planned")
+  @@index([status, startsAt], map: "ix_booking_series_dates_status")
+  @@map("booking_series_dates")
 }
 
 model ClientProfile {

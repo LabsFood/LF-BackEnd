@@ -50,6 +50,14 @@ const AWAITING_CARD = {
   requestedAt: null,
 } as const;
 
+/** The card a client saved with an earlier session, as the booking keeps it. */
+export interface SavedCard {
+  stripeCustomerId: string;
+  stripePaymentMethodId: string;
+  cardBrand: string | null;
+  cardLast4: string | null;
+}
+
 const REQUEST_SELECT = {
   id: true,
   reference: true,
@@ -242,6 +250,24 @@ export class BookingRequestsService {
     this.logger.log({ event: 'booking.card_saved', bookingId });
 
     // The first card sends the request to the batch cooker, once.
+    await this.send(bookingId, now);
+  }
+
+  /**
+   * A session of a series, confirmed with the card of the one before: nothing to type
+   * again, the request leaves at once.
+   */
+  async sendWithCard(bookingId: string, card: SavedCard): Promise<void> {
+    const now = new Date();
+    await this.prisma.booking.update({
+      where: { id: bookingId },
+      data: { ...card, cardSavedAt: now },
+    });
+    this.logger.log({ event: 'booking.card_reused', bookingId });
+    await this.send(bookingId, now);
+  }
+
+  private async send(bookingId: string, now: Date) {
     const booking = await this.prisma.booking.findUniqueOrThrow({
       where: { id: bookingId },
       select: REQUEST_SELECT,

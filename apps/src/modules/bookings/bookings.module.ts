@@ -25,6 +25,14 @@ import { BookingsMailer } from './bookings.mailer';
 import { BookingsService } from './bookings.service';
 import { ChefBookingsController } from './chef-bookings.controller';
 import { MeBookingsController } from './me-bookings.controller';
+import { BookingSeriesService } from './series/booking-series.service';
+import { MeBookingSeriesController } from './series/me-booking-series.controller';
+import { SeriesNotifier } from './series/series-notifier.service';
+import { SeriesCron } from './series/series.cron';
+import {
+  AdminBookingSeriesController,
+  ChefBookingSeriesController,
+} from './series/team-booking-series.controller';
 
 /** Bookings by audience: `/me/bookings`, `/chef/bookings`, `/admin/bookings`. */
 @Module({
@@ -46,6 +54,9 @@ import { MeBookingsController } from './me-bookings.controller';
     MeCancellationController,
     AdminCancellationChargesController,
     AdminCancellationTermsController,
+    MeBookingSeriesController,
+    ChefBookingSeriesController,
+    AdminBookingSeriesController,
   ],
   providers: [
     BookingsService,
@@ -58,6 +69,9 @@ import { MeBookingsController } from './me-bookings.controller';
     BookingAlertsService,
     BookingIssuesService,
     BookingCancellationsService,
+    BookingSeriesService,
+    SeriesNotifier,
+    SeriesCron,
   ],
   // Recettes lot 6: the grocery flow keeps the SHA-256 of the mandate PDF as proof.
   // The critical alerts (MajorD 06/12): the grocery flow sends them too.

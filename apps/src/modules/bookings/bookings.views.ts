@@ -11,7 +11,7 @@ import {
   neverSent,
   requestState,
 } from './domain/booking-request.rules';
-import { ymd } from '../../common/paris-time';
+import { weekdayOf, ymd } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
 import {
   allergyCheck,
@@ -108,6 +108,14 @@ export const BOOKING_LIST_INCLUDE = {
     },
   },
   _count: { select: { bookingMeals: true } },
+  // « Sessions régulières »: the rhythm this session belongs to.
+  seriesDate: {
+    select: {
+      series: {
+        select: { id: true, everyWeeks: true, startsOn: true },
+      },
+    },
+  },
   // The dishes ride on every row: a list that says "dishes to define" for a booking
   // that has three is wrong, and the names are cheap (a page is at most a few dozen).
   // The recipe stays off the booking (FLOW-02 §8): it is on the recipe sheet.
@@ -310,6 +318,14 @@ export function toBookingListItem(
     arrivedAt: booking.arrivedAt,
     createdAt: booking.createdAt,
     mealsCount: booking._count.bookingMeals,
+    /** The series this session belongs to (`weekday`: 0 is Monday); null for a single one. */
+    series: booking.seriesDate
+      ? {
+          id: booking.seriesDate.series.id,
+          everyWeeks: booking.seriesDate.series.everyWeeks,
+          weekday: weekdayOf(booking.seriesDate.series.startsOn),
+        }
+      : null,
     /** `verified` only when nothing is left to check by hand; the reasons say what is. */
     allergyCheck: check.allergyCheck,
     allergyCheckReasons: check.allergyCheckReasons,

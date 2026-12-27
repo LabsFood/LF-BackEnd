@@ -114,6 +114,16 @@ type Caller =
   | { role: 'chef'; userId: string; chefProfileId: string }
   | { role: 'admin'; userId: string };
 
+/** A booking being written, as `onCreated` reads it inside the same transaction. */
+export interface CreatedBooking {
+  id: string;
+  clientId: string;
+  chefProfileId: string;
+  serviceOfferId: string;
+  startsAt: Date;
+  endsAt: Date;
+}
+
 const HOUR_MS = 60 * 60 * 1000;
 /** An unpaid `pending` booking holds its slot this long… */
 export const HOLD_MS = 72 * HOUR_MS;
@@ -249,6 +259,9 @@ export class BookingsService {
       AND: [
         ...(query.request ? [requestStateWhere(query.request)] : []),
         ...(query.q ? [bookingSearchWhere(query.q)] : []),
+        ...(query.series
+          ? [{ seriesDate: query.series === 'regular' ? { isNot: null } : { is: null } }]
+          : []),
         ...(query.reschedule
           ? [
               {
@@ -319,6 +332,14 @@ export class BookingsService {
     role: Audience,
     clerkUserId: string,
     dto: NewBookingDto & { clientId?: string },
+    /** `BookingSeriesService`: the held slot this confirms, what to write with the row. */
+    opts: {
+      seriesDateId?: string;
+      onCreated?: (
+        tx: Prisma.TransactionClient,
+        created: CreatedBooking,
+      ) => Promise<void>;
+    } = {},
   ) {
     const caller = await this.caller(role, clerkUserId);
     const now = new Date();
@@ -444,7 +465,9 @@ export class BookingsService {
     }
     // An admin books on support's word: the override is audited below.
     if (caller.role !== 'admin') {
-      await this.availability.assertBookable(offer.chefProfileId, dto.startsAt, endsAt);
+      await this.availability.assertBookable(offer.chefProfileId, dto.startsAt, endsAt, {
+        seriesDateId: opts.seriesDateId,
+      });
     }
 
     // The offer's price, then each supplement on its own line.
@@ -539,6 +562,14 @@ export class BookingsService {
             dto.mealPlanId,
           );
         }
+        await opts.onCreated?.(tx, {
+          id: created.id,
+          clientId,
+          chefProfileId: offer.chefProfileId,
+          serviceOfferId: offer.id,
+          startsAt: dto.startsAt,
+          endsAt,
+        });
         return created;
       }),
     ).catch(overlapAs('SLOT_UNAVAILABLE'));
@@ -723,12 +754,9 @@ export class BookingsService {
         startsAt.getTime() + booking.serviceOffer.durationMinutes * 60_000,
       );
       if (!admin) {
-        await this.availability.assertBookable(
-          booking.chefProfileId,
-          startsAt,
-          endsAt,
-          id,
-        );
+        await this.availability.assertBookable(booking.chefProfileId, startsAt, endsAt, {
+          bookingId: id,
+        });
       }
       when = schedule(startsAt, endsAt);
     }
