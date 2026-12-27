@@ -21,6 +21,8 @@ const OPEN: Prisma.PaymentIncidentWhereInput = {
     { status: 'open' },
     { recoveryStatus: 'pending' },
     { kind: { in: TO_CREDIT }, creditNoteNumber: null },
+    // A lost dispute on a prestation: the team names who bears it.
+    { kind: 'dispute', status: 'lost', paymentId: { not: null }, fault: null },
   ],
 };
 
@@ -30,6 +32,7 @@ const SELECT = {
   amountCents: true,
   reason: true,
   status: true,
+  fault: true,
   chefShareCents: true,
   recoveryStatus: true,
   recoveryReference: true,
@@ -60,7 +63,8 @@ type Incident = Prisma.PaymentIncidentGetPayload<{ select: typeof SELECT }>;
 /**
  * Money that went back after a payment: a refund, a request URSSAF took back, a bank
  * dispute. A refund always takes the same share off the batch cooker's net, whoever is
- * at fault (MajorD, 27/12). A dispute never does by itself: the team is told, and decides.
+ * at fault (MajorD, 27/12). A lost dispute is advanced by Lab’s Food until the team names
+ * who bears it: the batch cooker, whose share is then taken back, or Lab’s Food.
  */
 @Injectable()
 export class PaymentIncidentsService {
@@ -251,10 +255,45 @@ export class PaymentIncidentsService {
     await this.tellTeam(incident, {
       title: lost ? 'Contestation perdue' : 'Contestation gagnée',
       message: lost
-        ? `La banque a rendu ${euros(dispute.amount)} au payeur. Rien n’a été retiré au batch cooker.`
+        ? `La banque a rendu ${euros(dispute.amount)} au payeur. ${payment ? 'Dites dans la console, Transactions, « Remboursements », qui la supporte.' : 'C’est un abonnement de batch cooker.'}`
         : `Le paiement de ${euros(dispute.amount)} est conservé.`,
     });
     return true;
+  }
+
+  /**
+   * The client paid more than was due: the team gives it back in Stripe, and
+   * `charge.refunded` then takes the batch cooker's share of it.
+   */
+  async reportOverpayment(
+    payment: { id: string; bookingId: string },
+    amountCents: number,
+  ): Promise<void> {
+    this.logger.error({
+      event: 'payment.overpaid',
+      paymentId: payment.id,
+      bookingId: payment.bookingId,
+      amountCents,
+    });
+    await this.audit.record({
+      actorType: 'system',
+      action: 'payment.overpaid',
+      subjectType: 'booking',
+      subjectId: payment.bookingId,
+      metadata: { paymentId: payment.id, amountCents },
+    });
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: payment.bookingId },
+      select: { reference: true },
+    });
+    await this.team.send({
+      label: 'payment-overpaid',
+      title: 'Trop-perçu à rembourser',
+      message: `Le client a payé ${euros(amountCents)} de plus que ce qui était dû. Remboursez cette somme dans Stripe.`,
+      note: 'La part du batch cooker sera reprise dans la même proportion au moment du remboursement.',
+      reference: booking?.reference,
+      path: `/reservations/${payment.bookingId}`,
+    });
   }
 
   /** What the bank took back on a payment through lost disputes. */
@@ -324,6 +363,69 @@ export class PaymentIncidentsService {
       subjectType: 'payment_incident',
       subjectId: id,
       metadata: { ...input },
+    });
+    return toView(updated);
+  }
+
+  /** `POST /admin/payment-incidents/{id}/fault`: who bears a lost dispute. Said once. */
+  async nameFault(clerkUserId: string, id: string, fault: 'chef' | 'platform') {
+    const admin = await this.users.ensurePersistedFromClerk(clerkUserId);
+    const incident = await this.prisma.paymentIncident.findUnique({
+      where: { id },
+      select: SELECT,
+    });
+    if (!incident) throw new NotFoundException('No payment incident with this id.');
+    const { payment } = incident;
+    if (incident.kind !== 'dispute' || incident.status !== 'lost' || !payment) {
+      throw new ConflictException({
+        code: 'NO_FAULT_TO_NAME',
+        message: 'Only a lost bank dispute on a prestation has someone to bear it.',
+      });
+    }
+    // Claimed first, `pending` for a batch cooker: a stop midway leaves the share to
+    // take back in the team's list, never a second reversal.
+    const { count } = await this.prisma.paymentIncident.updateMany({
+      where: { id, status: 'lost', fault: null },
+      data: { fault, ...(fault === 'chef' && { recoveryStatus: 'pending' }) },
+    });
+    if (count === 0) {
+      throw new ConflictException({
+        code: 'FAULT_ALREADY_NAMED',
+        message: 'Who bears this dispute was already decided.',
+      });
+    }
+    let updated = { ...incident, fault: fault as string | null };
+    if (fault === 'chef') {
+      const { amountTtc, refundedAmount } = await this.prisma.payment.findUniqueOrThrow({
+        where: { id: payment.id },
+        select: { amountTtc: true, refundedAmount: true },
+      });
+      // The dispute is already counted in `refundedAmount`.
+      const keptAfterCents = Math.max(0, amountTtc - (refundedAmount ?? 0));
+      const share = await this.payouts.takeBackShare({
+        paymentId: payment.id,
+        keptBeforeCents: Math.min(amountTtc, keptAfterCents + incident.amountCents),
+        keptAfterCents,
+        key: `dispute:${id}`,
+      });
+      updated = await this.prisma.paymentIncident.update({
+        where: { id },
+        data: {
+          chefShareCents: share.shareCents,
+          recoveryStatus: share.status,
+          recoveryReference: share.reference,
+        },
+        select: SELECT,
+      });
+      if (share.shareCents > 0) await this.tellChef(updated);
+    }
+    await this.audit.record({
+      actorType: 'admin',
+      actorUserId: admin.id,
+      action: 'payment.dispute_fault_named',
+      subjectType: 'payment_incident',
+      subjectId: id,
+      metadata: { fault, chefShareCents: updated.chefShareCents },
     });
     return toView(updated);
   }
@@ -420,6 +522,7 @@ function toView(row: Incident) {
   return {
     ...incident,
     createdAt: row.createdAt.toISOString(),
+    faultDue: row.kind === 'dispute' && row.status === 'lost' && !!payment && !row.fault,
     creditNoteDue: TO_CREDIT.includes(row.kind) && !row.creditNoteNumber,
     chef: { id: chefProfile.id, name: chefProfile.displayName },
     subject: payment ? payment.purpose : 'chef_subscription',

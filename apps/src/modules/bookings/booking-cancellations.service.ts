@@ -453,7 +453,12 @@ export class BookingCancellationsService {
     });
     if (!charge) throw chargeNotFound();
     if (charge.status === 'waived') return this.adminView(chargeId);
-    if (charge.status === 'processing') {
+    // A page the client left open must not take a fee nobody owes any more.
+    const underWay =
+      charge.status === 'processing' ||
+      (charge.status !== 'paid' &&
+        (await this.fees.closeOpenPages(charge.bookingId)) === 'paid');
+    if (underWay) {
       throw new ConflictException({
         code: 'CANCELLATION_CHARGE_PROCESSING',
         message: 'A card payment of this fee is under way: wait for its answer.',

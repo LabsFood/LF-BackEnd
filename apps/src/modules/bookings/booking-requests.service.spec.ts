@@ -304,6 +304,29 @@ describe('BookingRequestsService', () => {
     expect(notify).not.toHaveBeenCalled();
   });
 
+  it('after the session: a page being paid, the card is left for the next run', async () => {
+    withMoneyLeft('b1');
+    prisma.booking.findUniqueOrThrow.mockResolvedValue(
+      row({
+        startsAt: new Date(NOW.getTime() - 4 * H),
+        endsAt: new Date(NOW.getTime() - H),
+        status: 'confirmed',
+        acceptedAt: new Date(NOW.getTime() - 9 * 24 * H),
+      }),
+    );
+    payments.chargeSavedCard.mockResolvedValue({
+      ok: false,
+      code: 'CARD_PAYMENT_UNDER_WAY',
+      notStarted: true,
+    });
+    await service.settleDue(NOW);
+    expect(prisma.booking.update).toHaveBeenCalledWith({
+      where: { id: 'b1' },
+      data: { autoChargedAt: null },
+    });
+    expect(mailer.chargeFailed).not.toHaveBeenCalled();
+  });
+
   it('a charge looked up later: refused is told, never sent is taken again', async () => {
     payments.recoverSavedCardCharges.mockResolvedValue([
       { bookingId: 'b1', outcome: 'refused' },

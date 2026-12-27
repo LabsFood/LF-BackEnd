@@ -23,6 +23,8 @@ export interface SettlementOutcome {
   remainingAmountCents: number;
   /** Whether this settlement is what moved the booking to `confirmed`. */
   bookingConfirmed: boolean;
+  /** Paid although cancelled: the money is to give back. */
+  bookingCancelled: boolean;
 }
 
 /**
@@ -85,6 +87,7 @@ export async function settlePayment(
     bookingAmountTtcCents,
     remainingAmountCents: Math.max(0, bookingAmountTtcCents - coveredAmountCents),
     bookingConfirmed,
+    bookingCancelled: booking.status === 'cancelled',
   };
 }
 

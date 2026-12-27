@@ -11,6 +11,7 @@ import type Stripe from 'stripe';
 import { Payment, Prisma } from '../../generated/prisma/client';
 import { StripeService } from '../../integrations/stripe.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { checkoutSessionOf, closeCardAttempts } from './card-attempts';
 import { commissionForPayment } from './commission-policy';
 import { invoicesUploaded, legacyInvoicingEnabled } from './legacy-invoicing';
 import { assertOwnSiteUrl } from './own-site-url';
@@ -20,9 +21,16 @@ import {
   refusalCode,
   UNANSWERED_AFTER_MS,
 } from './saved-card-charge';
+import { PaymentIncidentsService } from './payment-incidents.service';
 import { PaymentInvoicesService } from './payment-invoices.service';
 import { ChefPayoutsService } from './payouts/chef-payouts.service';
 import { withheldCommission } from './payouts/net-price';
+
+const feeBeingPaid = () =>
+  new ConflictException({
+    code: 'CANCELLATION_FEE_NOT_DUE',
+    message: 'This fee is being paid: wait a moment, then reload.',
+  });
 
 /** What a fee charge needs of its row and its booking. */
 const CHARGE_SELECT = {
@@ -77,6 +85,7 @@ export class CancellationFeesService {
     private readonly config: ConfigService,
     private readonly invoices: PaymentInvoicesService,
     private readonly payouts: ChefPayoutsService,
+    private readonly incidents: PaymentIncidentsService,
   ) {}
 
   /**
@@ -88,6 +97,8 @@ export class CancellationFeesService {
     const charge = await this.load(chargeId);
     const { booking } = charge;
     if (!booking.stripeCustomerId || !booking.stripePaymentMethodId) return 'no_card';
+    // A page the client left open must not take the same money again.
+    if ((await this.closeOpenPages(booking.id)) === 'paid') return 'busy';
 
     const claimed = await this.prisma.bookingCancellationCharge.updateMany({
       where: { id: chargeId, status: { in: ['due', 'failed'] } },
@@ -229,6 +240,17 @@ export class CancellationFeesService {
     }
   }
 
+  /** Every page or charge of the fee that could still be paid; `paid`: one was. */
+  async closeOpenPages(bookingId: string): Promise<'closed' | 'paid'> {
+    if (!this.stripe.configured) return 'closed';
+    return closeCardAttempts(
+      this.prisma,
+      this.stripe.getClient(),
+      { bookingId, purpose: 'cancellation_fee' },
+      'Card attempt closed: replaced, or nothing is due any more.',
+    );
+  }
+
   /** The client pays an unpaid fee on a Stripe Checkout page. */
   async checkout(
     clientId: string,
@@ -267,6 +289,7 @@ export class CancellationFeesService {
     // A page already open for it is handed back rather than a second one opened.
     const open = await this.openCheckout(charge);
     if (open) return open;
+    if ((await this.closeOpenPages(bookingId)) === 'paid') throw feeBeingPaid();
 
     const payment = await this.openPayment(charge);
     const metadata = this.metadata(charge, payment.id);
@@ -322,6 +345,7 @@ export class CancellationFeesService {
   async handleSucceeded(payment: Payment, intent: Stripe.PaymentIntent): Promise<void> {
     if (payment.status === 'succeeded') return;
     const paidAt = new Date();
+    let due = true;
     const invoice = await this.prisma.$transaction(async (tx) => {
       const moved = await tx.payment.updateMany({
         where: { id: payment.id, status: { not: 'succeeded' } },
@@ -334,14 +358,21 @@ export class CancellationFeesService {
         },
       });
       if (moved.count === 0) return null;
-      await tx.bookingCancellationCharge.updateMany({
-        where: { paymentId: payment.id },
-        data: { status: 'paid' },
+      // By booking: this payment may come from a page another attempt replaced.
+      const settled = await tx.bookingCancellationCharge.updateMany({
+        where: {
+          bookingId: payment.bookingId,
+          status: { in: ['due', 'processing', 'failed'] },
+        },
+        data: { status: 'paid', paymentId: payment.id },
       });
+      due = settled.count > 0;
       return invoicesUploaded(this.config)
         ? null
         : this.invoices.issue(tx, payment.id, paidAt);
     });
+    // Waived or already paid: the money is to give back.
+    if (!due) await this.incidents.reportOverpayment(payment, payment.amountTtc);
     if (invoice) await this.invoices.archive(invoice.id);
     if (!legacyInvoicingEnabled(this.config)) await this.payouts.payCardNow(payment.id);
     this.logger.log({
@@ -462,26 +493,20 @@ export class CancellationFeesService {
     const pending = await this.prisma.payment.findFirst({
       where: { id: charge.paymentId, status: 'pending', stripePaymentIntentId: null },
     });
-    const sessionId = (pending?.metadata as { checkoutSessionId?: string } | null)
-      ?.checkoutSessionId;
+    const sessionId = checkoutSessionOf(pending?.metadata ?? null);
     if (!pending || !sessionId) return null;
     try {
       const session = await this.stripe.getClient().checkout.sessions.retrieve(sessionId);
       if (session.payment_status === 'paid') {
-        throw new ConflictException({
-          code: 'CANCELLATION_FEE_NOT_DUE',
-          message: 'This fee is being paid: wait a moment, then reload.',
-        });
+        throw feeBeingPaid();
       }
       if (session.status === 'open' && session.url) {
         return { sessionId: session.id, url: session.url };
       }
     } catch (error) {
       if (error instanceof ConflictException) throw error;
-      // Stripe has not said this session is dead: open a new page.
-      return null;
+      // Not known: `closeOpenPages` asks again, and opens no second page blindly.
     }
-    await this.failAttempt(charge.id, pending.id, 'Checkout session closed.');
     return null;
   }
 

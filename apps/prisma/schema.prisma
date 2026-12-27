@@ -2681,6 +2681,8 @@ model PaymentIncident {
   reason            String?     @db.VarChar(255)
   /// A dispute: `open`, `won` or `lost`. Anything else is `closed` from the start.
   status            String      @default("closed") @db.VarChar(16)
+  /// Who bears a lost dispute, named by the team: `chef` or `platform`. Null: not decided.
+  fault             String?     @db.VarChar(16)
   /// The batch cooker's share of it.
   chefShareCents    Int         @default(0) @map("chef_share_cents")
   /// `none`, `recovered`, or `pending`: to take back by hand.

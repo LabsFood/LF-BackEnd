@@ -5,6 +5,8 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  Post,
+  HttpCode,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -23,6 +25,7 @@ import { CurrentClerkUser } from '../../auth/current-clerk-user.decorator';
 import { ApiAdminAuthResponses } from '../../common/swagger/auth-responses';
 import { TAGS } from '../../common/swagger/tags';
 import {
+  NameFaultDto,
   PaymentIncidentsQueryDto,
   UpdatePaymentIncidentDto,
 } from './dto/payment-incidents.dto';
@@ -34,6 +37,8 @@ const EXAMPLE = {
   amountCents: 5000,
   reason: null,
   status: 'closed',
+  fault: null,
+  faultDue: false,
   chefShareCents: 2727,
   recoveryStatus: 'pending',
   recoveryReference: null,
@@ -69,8 +74,8 @@ export class PaymentIncidentsController {
     description:
       'Refunds, requests URSSAF took back and bank disputes. A refund takes the same ' +
       'share off the batch cooker’s net; `recoveryStatus: pending` is a share to take ' +
-      'back by hand, `creditNoteDue` a credit note to issue. Open: one of these, or a ' +
-      'dispute the bank has not decided.',
+      'back by hand, `creditNoteDue` a credit note to issue, `faultDue` a lost dispute to ' +
+      'attribute. Open: one of these, or a dispute the bank has not decided.',
   })
   @ApiOkResponse({ example: { openCount: 1, items: [EXAMPLE] } })
   list(@Query() query: PaymentIncidentsQueryDto) {
@@ -94,5 +99,26 @@ export class PaymentIncidentsController {
     @Body() payload: UpdatePaymentIncidentDto,
   ) {
     return this.incidents.update(user.userId, id, payload);
+  }
+
+  @Post(':id/fault')
+  @HttpCode(200)
+  @ApiAdminAuthResponses()
+  @ApiOperation({
+    summary: 'Name who bears a lost bank dispute',
+    description:
+      'Said once. For `chef`, their share leaves the payout not paid yet, or the ' +
+      'transfer is reversed; `recoveryStatus: pending` when neither is possible. ' +
+      'Audited as `payment.dispute_fault_named`.',
+  })
+  @ApiOkResponse({ example: EXAMPLE })
+  @ApiNotFoundResponse({ description: 'No incident with this id.' })
+  @ApiConflictResponse({ description: '`NO_FAULT_TO_NAME`, `FAULT_ALREADY_NAMED`.' })
+  nameFault(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: NameFaultDto,
+  ) {
+    return this.incidents.nameFault(user.userId, id, dto.fault);
   }
 }

@@ -672,6 +672,14 @@ export class BookingRequestsService {
     if (outcome.ok) return 'card';
     // The card may have been charged: nobody is asked to pay until Stripe has answered.
     if (outcome.unanswered) return 'card_unanswered';
+    if (outcome.notStarted) {
+      // Nothing was charged: the next run looks again at what is left to pay.
+      await this.prisma.booking.update({
+        where: { id: bookingId },
+        data: { autoChargedAt: null },
+      });
+      return 'card_later';
+    }
     await this.tellChargeFailed(bookingId);
     return 'card_failed';
   }

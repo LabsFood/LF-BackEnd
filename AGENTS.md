@@ -599,11 +599,18 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
   source. **A refund always takes the same share off the batch cooker's net**, whoever is
   at fault (MajorD, 27/12): the payout not paid yet is recomputed, the transfer already
   made is reversed, and what cannot be is `recoveryStatus: pending`, to take back by hand.
-  A dispute takes nothing by itself: the team is told and decides. A refunded booking
+  A lost dispute is advanced by Lab's Food until the team names who bears it
+  (`POST /admin/payment-incidents/:id/fault`, `chef` or `platform`, said once; MajorD,
+  27/12): `chef` takes their share back the same way. A refunded booking
   does not become payable again (`COVERING_PAYMENT`, `keptCents`): count what was kept,
   never `succeeded` alone. The team records the credit note's number and the recovery.
 - **A saved-card charge without an answer** (crash, Stripe timeout) stays `pending` and is
   looked up at Stripe by the next run (`recoverSavedCardCharges`): never start a second one.
+- **One card page at a time** (`card-attempts.ts`): opening a page, charging the saved card,
+  choosing the immediate advance or waiving a cancellation fee first closes at Stripe every
+  attempt still payable, a refused one included (its page stays open 24 h). Stripe silent:
+  `503`, nothing is opened. A payment beyond what was due, or on a cancelled booking or a
+  waived fee, is settled and the team is emailed (`payment.overpaid`) to refund it in Stripe.
 - **An unpaid commission stops new work, not payments**: a batch cooker with an
   exhausted commission debit cannot send an offer or be booked
   (`409 COMMISSION_UNPAID`); a client can always pay a prestation already done.
@@ -651,7 +658,7 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
 | Public       | `GET /chefs/:chefProfileId/cesu-info`                                                                                                              |
 | Client       | `GET /me/bookings/:id/payment-options`, `GET …/payment-status`, `POST /payments/checkout-session`, `POST /payments/intent`, `POST /payments/cesu`, `POST /bookings/:id/settle`, `GET\|POST /me/urssaf-links`, `GET\|PUT\|DELETE /me/urssaf-dossier` (manual mode), `GET /me/fiscal-attestations/:year` |
 | Batch cooker | `GET /me/chef/cesu-payments`, `POST …/:id/confirm\|reject`, `GET /me/chef/commission-invoices`, `…/stripe-connect/*`, `…/sepa-mandate*`, `GET\|PATCH /me/chef-profile/sap` |
-| Admin        | `GET /admin/urssaf/{overview,clients,requests[/:paymentId],calls}`, `POST /admin/urssaf/refresh` (console's URSSAF page), `GET /admin/urssaf-links`, `POST …/:id/decision`, `GET …/:id/dossier` (audited), `GET /admin/urssaf-payments`, `POST …/:id/transmitted` (manual mode), `POST …/:id/outcome`, `/admin/cesu-payments*`, `/admin/commission-invoices*`, `GET /admin/payment-incidents[?filter=open\|all]`, `PATCH …/:id`, `/admin/fiscal-attestations*`, `PATCH /admin/chefs/:id/sap-external-status`, `GET /admin/chefs/:id/transactions`, `POST /admin/chefs/:id/commissions/collect` |
+| Admin        | `GET /admin/urssaf/{overview,clients,requests[/:paymentId],calls}`, `POST /admin/urssaf/refresh` (console's URSSAF page), `GET /admin/urssaf-links`, `POST …/:id/decision`, `GET …/:id/dossier` (audited), `GET /admin/urssaf-payments`, `POST …/:id/transmitted` (manual mode), `POST …/:id/outcome`, `/admin/cesu-payments*`, `/admin/commission-invoices*`, `GET /admin/payment-incidents[?filter=open\|all]`, `PATCH …/:id`, `POST …/:id/fault`, `/admin/fiscal-attestations*`, `PATCH /admin/chefs/:id/sap-external-status`, `GET /admin/chefs/:id/transactions`, `POST /admin/chefs/:id/commissions/collect` |
 | Stripe       | `POST /webhooks/stripe`                                                                                                                            |
 
 ### Regular sessions (MajorD, 27/12)

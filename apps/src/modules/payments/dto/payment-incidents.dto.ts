@@ -1,4 +1,4 @@
-import { ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsIn, IsOptional, IsString, Length } from 'class-validator';
 
@@ -14,6 +14,17 @@ export class PaymentIncidentsQueryDto {
   @IsOptional()
   @IsIn(['open', 'all'])
   filter?: 'open' | 'all';
+}
+
+export class NameFaultDto {
+  @ApiProperty({
+    enum: ['chef', 'platform'],
+    description:
+      '`chef`: their share of the disputed amount is taken back. `platform`: ' +
+      'Lab’s Food bears it all.',
+  })
+  @IsIn(['chef', 'platform'])
+  fault!: 'chef' | 'platform';
 }
 
 export class UpdatePaymentIncidentDto {

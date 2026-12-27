@@ -137,6 +137,43 @@ describe('PaymentIncidentsService', () => {
     );
   });
 
+  it('the team names who bears a lost dispute: the share is taken back from the chef only', async () => {
+    const lost = incident({ kind: 'dispute', status: 'lost', fault: null });
+    lost.payment.booking = { ...lost.payment.booking, client: {} } as never;
+    incidents.findUnique.mockResolvedValue(lost);
+    incidents.update.mockResolvedValue({ ...lost, fault: 'chef' });
+    payment.findUniqueOrThrow.mockResolvedValue({
+      amountTtc: 11000,
+      refundedAmount: 5000,
+    });
+
+    await expect(service.nameFault('a', 'i1', 'platform')).resolves.toMatchObject({
+      fault: 'platform',
+      faultDue: false,
+    });
+    expect(takeBackShare).not.toHaveBeenCalled();
+
+    await service.nameFault('a', 'i1', 'chef');
+    expect(takeBackShare).toHaveBeenCalledWith({
+      paymentId: 'p1',
+      keptBeforeCents: 11000,
+      keptAfterCents: 6000,
+      key: 'dispute:i1',
+    });
+    expect(notify).toHaveBeenCalledTimes(1);
+
+    incidents.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.nameFault('a', 'i1', 'chef')).rejects.toMatchObject({
+      response: { code: 'FAULT_ALREADY_NAMED' },
+    });
+    expect(takeBackShare).toHaveBeenCalledTimes(1);
+
+    incidents.findUnique.mockResolvedValue(incident({ kind: 'dispute', status: 'won' }));
+    await expect(service.nameFault('a', 'i1', 'chef')).rejects.toMatchObject({
+      response: { code: 'NO_FAULT_TO_NAME' },
+    });
+  });
+
   it('a dispute on a subscription is followed too, any other charge is not ours', async () => {
     const dispute = { id: 'dp_2', payment_intent: 'pi_2', amount: 2999, reason: 'x' };
     await expect(service.handleDispute('created', dispute as never)).resolves.toBe(false);

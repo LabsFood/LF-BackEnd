@@ -34,6 +34,12 @@ import {
 import { PaymentIncidentsService } from './payment-incidents.service';
 import { PaymentInvoicesService } from './payment-invoices.service';
 import { ChefPayoutsService } from './payouts/chef-payouts.service';
+import {
+  cardPaymentUnderWay,
+  checkoutSessionOf,
+  closeCardAttempts,
+  retireCardAttempt,
+} from './card-attempts';
 import { withheldCommission } from './payouts/net-price';
 import {
   assertNoPendingCesu,
@@ -50,6 +56,8 @@ const CONFIRMABLE_INTENT_STATUSES = new Set<Stripe.PaymentIntent.Status>([
   'requires_action',
   'processing',
 ]);
+
+const REPLACED = 'Card attempt closed: another one replaced it.';
 
 export function idOf(value: string | { id: string } | null | undefined): string | null {
   if (!value) return null;
@@ -120,6 +128,7 @@ export class PaymentsService {
     if (reusable) {
       return reusable;
     }
+    await this.closeOpenCardAttempts(booking.id, REPLACED);
 
     const commission = await this.commissionOn(booking, amountTtc);
 
@@ -132,9 +141,16 @@ export class PaymentsService {
       metadata: { bookingId: booking.id, bookingReference: booking.reference ?? '' },
     });
 
-    const payment = await this.openCardPayment(booking, chef.id, amountTtc, commission, {
-      stripePaymentIntentId: intent.id,
-    });
+    let payment: { id: string };
+    try {
+      payment = await this.openCardPayment(booking, chef.id, amountTtc, commission, {
+        stripePaymentIntentId: intent.id,
+      });
+    } catch (error) {
+      // Another attempt was opened meanwhile: this one must not be payable.
+      await this.cancelIntent(intent.id);
+      throw error;
+    }
 
     return {
       paymentId: payment.id,
@@ -211,10 +227,7 @@ export class PaymentsService {
       },
     });
     if (charging > 0) {
-      throw new ConflictException({
-        code: 'CARD_PAYMENT_UNDER_WAY',
-        message: 'A card payment of this booking is already under way.',
-      });
+      throw cardPaymentUnderWay();
     }
     const coverage = await bookingCoverage(this.prisma, booking);
     const amountTtc = coverage.remainingAmountCents;
@@ -241,11 +254,14 @@ export class PaymentsService {
    * Never throws for a refused card: the outcome says so, and the client settles on the
    * payment screen (7.5). `unanswered`: Stripe did not say; the attempt stays `pending`
    * and `recoverSavedCardCharges` finds out, so nobody is asked to pay twice.
+   * `notStarted`: a page the client opened is being paid, or could not be closed; nothing
+   * was charged, to try again later.
    */
   async chargeSavedCard(
     bookingId: string,
   ): Promise<
-    { ok: true; paymentId: string } | { ok: false; code: string; unanswered?: true }
+    | { ok: true; paymentId: string }
+    | { ok: false; code: string; unanswered?: true; notStarted?: true }
   > {
     if (!this.stripe.configured) return { ok: false, code: 'PAYMENTS_UNAVAILABLE' };
     const booking = await this.prisma.booking.findUnique({
@@ -271,9 +287,20 @@ export class PaymentsService {
     if (amountTtc <= 0) return { ok: false, code: 'ALREADY_PAID' };
 
     const commission = await this.commissionOn(booking, amountTtc);
-    const payment = await this.openCardPayment(booking, chef.id, amountTtc, commission, {
-      autoCharge: true,
-    });
+    let payment: { id: string };
+    try {
+      // A page the client left open must not take the same money again.
+      await this.closeOpenCardAttempts(booking.id, REPLACED);
+      payment = await this.openCardPayment(booking, chef.id, amountTtc, commission, {
+        autoCharge: true,
+      });
+    } catch (error) {
+      const code = (error as { response?: { code?: string } }).response?.code;
+      if (code !== 'CARD_PAYMENT_UNDER_WAY' && code !== 'PAYMENTS_UNAVAILABLE') {
+        throw error;
+      }
+      return { ok: false, code, notStarted: true };
+    }
     let intent: Stripe.PaymentIntent | null = null;
     let code = 'card_error';
     try {
@@ -434,6 +461,17 @@ export class PaymentsService {
     stripe: { stripePaymentIntentId?: string; autoCharge?: boolean },
   ) {
     return this.prisma.$transaction(async (tx) => {
+      // One attempt at a time: two quick clicks would each open their own page.
+      await tx.$queryRaw`SELECT 1 FROM "bookings" WHERE "id" = ${booking.id}::uuid FOR UPDATE`;
+      const open = await tx.payment.count({
+        where: {
+          bookingId: booking.id,
+          method: 'cb',
+          purpose: 'service',
+          status: 'pending',
+        },
+      });
+      if (open > 0) throw cardPaymentUnderWay();
       const created = await tx.payment.create({
         data: {
           bookingId: booking.id,
@@ -514,6 +552,7 @@ export class PaymentsService {
 
     const open = await this.findOpenCheckout(booking.id, amountTtc);
     if (open) return open;
+    await this.closeOpenCardAttempts(booking.id, REPLACED);
 
     const commission = await this.commissionOn(booking, amountTtc);
     const payment = await this.openCardPayment(
@@ -564,10 +603,15 @@ export class PaymentsService {
       throw error;
     }
 
-    await this.prisma.payment.update({
-      where: { id: payment.id },
+    const kept = await this.prisma.payment.updateMany({
+      where: { id: payment.id, status: 'pending' },
       data: { metadata: { checkoutSessionId: session.id } },
     });
+    if (kept.count === 0) {
+      // Another attempt replaced this one while Stripe was answering.
+      await this.stripe.getClient().checkout.sessions.expire(session.id);
+      throw cardPaymentUnderWay();
+    }
     return { sessionId: session.id, url: session.url ?? '' };
   }
 
@@ -587,15 +631,14 @@ export class PaymentsService {
       },
       orderBy: { createdAt: 'desc' },
     });
-    const sessionId = (pending?.metadata as { checkoutSessionId?: string } | null)
-      ?.checkoutSessionId;
+    const sessionId = checkoutSessionOf(pending?.metadata ?? null);
     if (!pending || !sessionId) return null;
 
     let session: Stripe.Checkout.Session;
     try {
       session = await this.stripe.getClient().checkout.sessions.retrieve(sessionId);
     } catch {
-      // Stripe has not said this session is dead: leave the row, open a new page.
+      // Not known: `closeOpenCardAttempts` asks again, and opens no second page blindly.
       return null;
     }
     if (session.payment_status === 'paid') {
@@ -603,15 +646,15 @@ export class PaymentsService {
       throw new ConflictException('This booking has already been paid.');
     }
     if (session.status !== 'open' || !session.url || pending.amountTtc !== amountTtc) {
-      await this.retireAttempt(pending.id, `Checkout session is ${session.status}.`);
       return null;
     }
     return { sessionId: session.id, url: session.url };
   }
 
   /**
-   * Closes the card attempts a client left behind before they switch to the immediate
-   * advance, which never shares a booking with another method (`payment-mix.ts`).
+   * Closes the card attempts a client left behind, before another one is opened or
+   * they switch to the immediate advance, which never shares a booking with another
+   * method (`payment-mix.ts`).
    *
    * A card page opened then abandoned leaves a `pending` row: it is not a payment,
    * but the mix rule cannot tell, and the advance was refused with
@@ -620,65 +663,17 @@ export class PaymentsService {
    * behind URSSAF's back, then retired. One already paid, or being paid, is left
    * as it is and refused: the advance must not bill the same prestation twice.
    */
-  async closeOpenCardAttempts(bookingId: string): Promise<void> {
-    const open = await this.prisma.payment.findMany({
-      where: { bookingId, method: 'cb', status: 'pending', purpose: 'service' },
-      select: { id: true, stripePaymentIntentId: true, metadata: true },
-    });
-    if (open.length === 0) return;
-    const stripe = this.stripe.getClient();
-
-    for (const attempt of open) {
-      if (attempt.stripePaymentIntentId) {
-        const intent = await stripe.paymentIntents.retrieve(
-          attempt.stripePaymentIntentId,
-        );
-        if (
-          intent.status === 'succeeded' ||
-          intent.status === 'processing' ||
-          intent.status === 'requires_capture'
-        ) {
-          throw new ConflictException({
-            code: 'CARD_PAYMENT_UNDER_WAY',
-            message: 'A card payment of this booking is already under way.',
-          });
-        }
-        if (intent.status !== 'canceled') {
-          await stripe.paymentIntents.cancel(intent.id);
-        }
-        await this.retireAttempt(
-          attempt.id,
-          'Card attempt closed: the client chose the immediate advance.',
-        );
-        continue;
-      }
-
-      const sessionId = (attempt.metadata as { checkoutSessionId?: string } | null)
-        ?.checkoutSessionId;
-      if (sessionId) {
-        const session = await stripe.checkout.sessions.retrieve(sessionId);
-        if (session.payment_status !== 'unpaid') {
-          throw new ConflictException({
-            code: 'CARD_PAYMENT_UNDER_WAY',
-            message: 'A card payment of this booking is already under way.',
-          });
-        }
-        if (session.status === 'open') {
-          try {
-            await stripe.checkout.sessions.expire(sessionId);
-          } catch (error) {
-            // Paid or expired in the meantime: only the first one stops us.
-            const now = await stripe.checkout.sessions.retrieve(sessionId);
-            if (now.payment_status !== 'unpaid') throw error;
-          }
-        }
-      }
-      // No session and no intent: the page never opened (Stripe refused it).
-      await this.retireAttempt(
-        attempt.id,
-        'Card attempt closed: the client chose the immediate advance.',
-      );
-    }
+  async closeOpenCardAttempts(
+    bookingId: string,
+    reason = 'Card attempt closed: the client chose the immediate advance.',
+  ): Promise<void> {
+    const outcome = await closeCardAttempts(
+      this.prisma,
+      this.stripe.getClient(),
+      { bookingId, purpose: 'service' },
+      reason,
+    );
+    if (outcome === 'paid') throw cardPaymentUnderWay();
   }
 
   private assertOwnUrl(url: string): void {
@@ -715,13 +710,11 @@ export class PaymentsService {
   /**
    * A double-click must not create a second PaymentIntent for the same booking, so an
    * existing pending attempt is handed back instead. A Stripe-side intent that can no
-   * longer be confirmed (cancelled, or expired) is dropped so a fresh one is created.
+   * longer be confirmed (cancelled, or expired) is left to `closeOpenCardAttempts`.
    *
-   * An attempt whose amount no longer matches what is owed is dropped too: a CESU payment
+   * So is an attempt whose amount no longer matches what is owed: a CESU payment
    * confirmed in between lowers the remaining amount, and reusing the old intent would
-   * overcharge the client. Every attempt abandoned for a reason Stripe has confirmed is
-   * marked `failed` rather than left `pending` — a stale `pending` row is invisible to
-   * the coverage sum but clutters the booking's payment history for good.
+   * overcharge the client.
    */
   private async findReusableIntent(
     bookingId: string,
@@ -748,10 +741,9 @@ export class PaymentsService {
         .getClient()
         .paymentIntents.retrieve(pending.stripePaymentIntentId);
     } catch (error) {
-      // Left `pending` on purpose: Stripe has not told us this intent is dead, and it may
-      // still succeed and arrive by webhook. Retiring it here would orphan a real payment.
+      // Not known: `closeOpenCardAttempts` asks again, and opens no second one blindly.
       this.logger.warn(
-        `Could not retrieve PaymentIntent ${pending.stripePaymentIntentId}; creating a new one. ${
+        `Could not retrieve PaymentIntent ${pending.stripePaymentIntentId}. ${
           error instanceof Error ? error.message : ''
         }`,
       );
@@ -763,16 +755,9 @@ export class PaymentsService {
       throw new ConflictException('This booking has already been paid.');
     }
     if (!CONFIRMABLE_INTENT_STATUSES.has(intent.status) || !intent.client_secret) {
-      await this.retireAttempt(pending.id, `PaymentIntent is ${intent.status}.`);
       return null;
     }
-    if (pending.amountTtc !== expectedAmountTtc) {
-      await this.retireAttempt(
-        pending.id,
-        `Superseded: ${expectedAmountTtc} minor units are now due instead of ${pending.amountTtc}.`,
-      );
-      return null;
-    }
+    if (pending.amountTtc !== expectedAmountTtc) return null;
 
     return {
       paymentId: pending.id,
@@ -783,18 +768,8 @@ export class PaymentsService {
     };
   }
 
-  /** Closes an abandoned card attempt, along with the commission that hung off it. */
-  private async retireAttempt(paymentId: string, reason: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
-      await tx.payment.update({
-        where: { id: paymentId },
-        data: { status: 'failed', failureReason: reason },
-      });
-      await tx.commission.updateMany({
-        where: { paymentId },
-        data: { status: 'failed' },
-      });
-    });
+  private retireAttempt(paymentId: string, reason: string): Promise<void> {
+    return retireCardAttempt(this.prisma, paymentId, reason);
   }
 
   /**
@@ -852,6 +827,14 @@ export class PaymentsService {
         : await this.invoices.issue(tx, payment.id, paidAt);
       return { ...settled, invoice };
     });
+    // Paid from a page still open once nothing was due, or on a cancelled booking.
+    const tooMuch = outcome.bookingCancelled
+      ? payment.amountTtc
+      : Math.min(
+          payment.amountTtc,
+          outcome.coveredAmountCents - outcome.bookingAmountTtcCents,
+        );
+    if (tooMuch > 0) await this.incidents.reportOverpayment(payment, tooMuch);
     if (outcome.invoice) await this.invoices.archive(outcome.invoice.id);
     if (!legacyInvoicingEnabled(this.config)) await this.payouts.payCardNow(payment.id);
 

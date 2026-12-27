@@ -49,7 +49,12 @@ const body = (over: Record<string, unknown> = {}) => ({
 
 function setup(booking: object = DONE_BOOKING) {
   const tx = {
-    payment: { create: jest.fn().mockResolvedValue({ id: 'pay-1' }), update: jest.fn() },
+    $queryRaw: jest.fn(),
+    payment: {
+      create: jest.fn().mockResolvedValue({ id: 'pay-1' }),
+      update: jest.fn(),
+      count: jest.fn().mockResolvedValue(0),
+    },
     commission: { updateMany: jest.fn() },
     booking: { update: jest.fn() },
   };
@@ -61,6 +66,7 @@ function setup(booking: object = DONE_BOOKING) {
       aggregate: jest.fn().mockResolvedValue({ _sum: { amountTtc: 0 } }),
       count: jest.fn().mockResolvedValue(0),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     // Net 170 € on a 200 € offer: Lab's Food keeps 30 €.
     quote: {
@@ -76,6 +82,7 @@ function setup(booking: object = DONE_BOOKING) {
       .fn()
       .mockResolvedValue({ id: 'cs_1', url: 'https://checkout.stripe.com/c/pay/cs_1' }),
     retrieve: jest.fn(),
+    expire: jest.fn(),
   };
   const stripe = {
     configured: true,
@@ -139,8 +146,8 @@ describe('PaymentsService.createCheckoutSession', () => {
       metadata: { bookingId: 'booking-1', paymentId: 'pay-1' },
     });
     expect(options).toEqual({ idempotencyKey: 'checkout:pay-1' });
-    expect(prisma.payment.update).toHaveBeenCalledWith({
-      where: { id: 'pay-1' },
+    expect(prisma.payment.updateMany).toHaveBeenCalledWith({
+      where: { id: 'pay-1', status: 'pending' },
       data: { metadata: { checkoutSessionId: 'cs_1' } },
     });
   });
@@ -207,6 +214,29 @@ describe('PaymentsService.createCheckoutSession', () => {
 
     expect(result.sessionId).toBe('cs_0');
     expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('expires every page left open before opening another, even after a refused card', async () => {
+    const { service, prisma, sessions } = setup();
+    prisma.payment.findMany.mockResolvedValue([
+      { id: 'a', status: 'pending', metadata: { checkoutSessionId: 'cs_a' } },
+      { id: 'b', status: 'failed', metadata: { checkoutSessionId: 'cs_b' } },
+    ]);
+    sessions.retrieve.mockResolvedValue({ status: 'open', payment_status: 'unpaid' });
+
+    await service.createCheckoutSession('clerk_1', body());
+
+    expect(sessions.expire.mock.calls).toEqual([['cs_a'], ['cs_b']]);
+    expect(sessions.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('expires its own page when another attempt replaced it meanwhile', async () => {
+    const { service, prisma, sessions } = setup();
+    prisma.payment.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.createCheckoutSession('clerk_1', body())).rejects.toMatchObject({
+      response: { code: 'CARD_PAYMENT_UNDER_WAY' },
+    });
+    expect(sessions.expire).toHaveBeenCalledWith('cs_1');
   });
 
   it('attaches the intent of a Checkout page to its payment when Stripe names it', async () => {

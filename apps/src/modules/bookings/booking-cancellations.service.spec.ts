@@ -11,8 +11,10 @@ describe('BookingCancellationsService, a fee held for a proof (art. 16.5)', () =
     findMany: jest.Mock;
     updateMany: jest.Mock;
     findUniqueOrThrow: jest.Mock;
+    findUnique: jest.Mock;
+    update: jest.Mock;
   };
-  let fees: { chargeSavedCard: jest.Mock; recover: jest.Mock };
+  let fees: Record<'chargeSavedCard' | 'recover' | 'closeOpenPages', jest.Mock>;
   let team: { send: jest.Mock };
   let notifications: { notify: jest.Mock };
   let service: BookingCancellationsService;
@@ -26,21 +28,35 @@ describe('BookingCancellationsService, a fee held for a proof (art. 16.5)', () =
         ]),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUniqueOrThrow: jest.fn(),
+      findUnique: jest.fn(),
+      update: jest.fn(),
     };
     fees = {
       chargeSavedCard: jest.fn().mockResolvedValue('charged'),
       recover: jest.fn().mockResolvedValue([]),
+      closeOpenPages: jest.fn().mockResolvedValue('paid'),
     };
     team = { send: jest.fn() };
     notifications = { notify: jest.fn().mockResolvedValue({}) };
     service = new BookingCancellationsService(
       { bookingCancellationCharge: charges } as unknown as PrismaService,
-      {} as UsersService,
+      {
+        ensurePersistedFromClerk: jest.fn().mockResolvedValue({ id: 'admin' }),
+      } as unknown as UsersService,
       fees as unknown as CancellationFeesService,
       notifications as unknown as NotificationsService,
       { record: jest.fn() } as unknown as AuditService,
       team as never,
     );
+  });
+
+  it('does not waive a fee whose page was just paid', async () => {
+    charges.findUnique.mockResolvedValue({ id: 'c', status: 'due', bookingId: 'b1' });
+    await expect(service.waive('clerk', 'c', 'Force majeure')).rejects.toMatchObject({
+      response: { code: 'CANCELLATION_CHARGE_PROCESSING' },
+    });
+    expect(fees.closeOpenPages).toHaveBeenCalledWith('b1');
+    expect(charges.update).not.toHaveBeenCalled();
   });
 
   it('charges the saved card once the 5 days are over', async () => {

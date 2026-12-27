@@ -64,11 +64,12 @@ describe('PaymentsService', () => {
   };
   let tx: {
     booking: { findUnique: jest.Mock; update: jest.Mock };
-    payment: { create: jest.Mock; update: jest.Mock; aggregate: jest.Mock };
+    payment: Record<'create' | 'update' | 'aggregate' | 'count', jest.Mock>;
     commission: { updateMany: jest.Mock };
+    $queryRaw: jest.Mock;
   };
   let stripeClient: {
-    paymentIntents: { create: jest.Mock; retrieve: jest.Mock };
+    paymentIntents: Record<'create' | 'retrieve' | 'cancel', jest.Mock>;
   };
   let stripe: { configured: boolean; getClient: jest.Mock };
   let users: { ensurePersistedFromClerk: jest.Mock };
@@ -77,6 +78,7 @@ describe('PaymentsService', () => {
   let legacyOn: boolean;
   let uploadOn: boolean;
   let payouts: { payCardNow: jest.Mock };
+  let reportOverpayment: jest.Mock;
 
   /** Amount already settled on the booking, as the coverage sum sees it. */
   const covered = (amount: number) => ({ _sum: { amountTtc: amount } });
@@ -85,6 +87,7 @@ describe('PaymentsService', () => {
     legacyOn = true;
     uploadOn = false;
     payouts = { payCardNow: jest.fn() };
+    reportOverpayment = jest.fn();
     tx = {
       booking: {
         findUnique: jest.fn().mockResolvedValue({
@@ -99,8 +102,10 @@ describe('PaymentsService', () => {
         create: jest.fn().mockResolvedValue({ id: 'payment-1' }),
         update: jest.fn(),
         aggregate: jest.fn().mockResolvedValue(covered(12_500)),
+        count: jest.fn().mockResolvedValue(0),
       },
       commission: { updateMany: jest.fn() },
+      $queryRaw: jest.fn(),
     };
     prisma = {
       booking: {
@@ -127,6 +132,7 @@ describe('PaymentsService', () => {
       paymentIntents: {
         create: jest.fn().mockResolvedValue({ id: 'pi_1', client_secret: 'pi_1_secret' }),
         retrieve: jest.fn(),
+        cancel: jest.fn(),
       },
     };
     stripe = { configured: true, getClient: jest.fn(() => stripeClient) };
@@ -164,6 +170,7 @@ describe('PaymentsService', () => {
       payouts as unknown as ChefPayoutsService,
       {} as unknown as CancellationFeesService,
       {
+        reportOverpayment,
         recordRefund: jest.fn(),
         recordReprise: jest.fn(),
         lostToDisputes: jest.fn().mockResolvedValue(0),
@@ -430,15 +437,20 @@ describe('PaymentsService', () => {
       expect(stripeClient.paymentIntents.create).not.toHaveBeenCalled();
     });
 
-    it('retires a pending attempt whose amount no longer matches what is due', async () => {
+    const stale = {
+      id: 'payment-stale',
+      status: 'pending',
+      amountTtc: 12_500,
+      currency: 'EUR',
+      stripePaymentIntentId: 'pi_stale',
+      metadata: null,
+      commission: { amountTtcCents: 2250 },
+    };
+
+    it('cancels at Stripe an attempt whose amount no longer matches what is due', async () => {
       prisma.payment.aggregate.mockResolvedValue(covered(6_000));
-      prisma.payment.findFirst.mockResolvedValue({
-        id: 'payment-stale',
-        amountTtc: 12_500,
-        currency: 'EUR',
-        stripePaymentIntentId: 'pi_stale',
-        commission: { amountTtcCents: 2250 },
-      });
+      prisma.payment.findFirst.mockResolvedValue(stale);
+      prisma.payment.findMany.mockResolvedValue([stale]);
       stripeClient.paymentIntents.retrieve.mockResolvedValue({
         id: 'pi_stale',
         status: 'requires_payment_method',
@@ -447,6 +459,7 @@ describe('PaymentsService', () => {
 
       const result = await service.createIntentForBooking('clerk_1', 'booking-1');
 
+      expect(stripeClient.paymentIntents.cancel).toHaveBeenCalledWith('pi_stale');
       expect(tx.payment.update).toHaveBeenCalledWith({
         where: { id: 'payment-stale' },
         data: expect.objectContaining({ status: 'failed' }),
@@ -457,21 +470,26 @@ describe('PaymentsService', () => {
       );
     });
 
-    it('leaves a pending attempt alone when Stripe could not be reached', async () => {
-      // Stripe has not said this intent is dead; retiring it here would orphan a payment
-      // that may still succeed and arrive by webhook.
-      prisma.payment.findFirst.mockResolvedValue({
-        id: 'payment-existing',
-        amountTtc: 12_500,
-        currency: 'EUR',
-        stripePaymentIntentId: 'pi_existing',
-        commission: { amountTtcCents: 2250 },
-      });
+    it('opens nothing beside an attempt Stripe could not be asked about', async () => {
+      prisma.payment.findFirst.mockResolvedValue(stale);
+      prisma.payment.findMany.mockResolvedValue([stale]);
       stripeClient.paymentIntents.retrieve.mockRejectedValue(new Error('network down'));
 
-      await service.createIntentForBooking('clerk_1', 'booking-1');
+      await expect(
+        service.createIntentForBooking('clerk_1', 'booking-1'),
+      ).rejects.toMatchObject({ response: { code: 'PAYMENTS_UNAVAILABLE' } });
 
       expect(tx.payment.update).not.toHaveBeenCalled();
+      expect(stripeClient.paymentIntents.create).not.toHaveBeenCalled();
+    });
+
+    it('cancels its intent when another click opened one meanwhile', async () => {
+      tx.payment.count.mockResolvedValue(1);
+      await expect(
+        service.createIntentForBooking('clerk_1', 'booking-1'),
+      ).rejects.toMatchObject({ response: { code: 'CARD_PAYMENT_UNDER_WAY' } });
+      expect(stripeClient.paymentIntents.cancel).toHaveBeenCalledWith('pi_1');
+      expect(tx.payment.create).not.toHaveBeenCalled();
     });
 
     it('creates a fresh intent when the pending one was cancelled', async () => {
@@ -606,6 +624,31 @@ describe('PaymentsService', () => {
         data: expect.objectContaining({ status: 'succeeded' }),
       });
       expect(tx.booking.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['paid twice', { status: 'confirmed' }, 20_000, 7_500],
+      ['on a cancelled booking', { status: 'cancelled' }, 12_500, 12_500],
+      ['just what was due', { status: 'confirmed' }, 12_500, 0],
+    ])('tells the team of an overpayment: %s', async (_case, over, paid, expected) => {
+      const row = {
+        id: 'payment-1',
+        bookingId: 'booking-1',
+        status: 'pending',
+        purpose: 'service',
+        amountTtc: 12_500,
+      };
+      prisma.payment.findUnique.mockResolvedValue(row);
+      tx.booking.findUnique.mockResolvedValue({
+        id: 'booking-1',
+        amountTtc: 12_500,
+        priceCents: 12_500,
+        ...over,
+      });
+      tx.payment.aggregate.mockResolvedValue(covered(paid));
+      await service.handlePaymentIntentSucceeded(intent);
+      if (expected) expect(reportOverpayment).toHaveBeenCalledWith(row, expected);
+      else expect(reportOverpayment).not.toHaveBeenCalled();
     });
 
     it('is a no-op on redelivery of an already-settled payment', async () => {
