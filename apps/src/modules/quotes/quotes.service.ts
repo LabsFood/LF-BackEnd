@@ -21,6 +21,7 @@ import {
   DUPLICATE_WINDOW_MS,
   MAX_DAYS_AHEAD,
   MAX_OPEN_REQUESTS,
+  NEEDS_CHEF,
   QuoteStatusKey,
   parisToday,
 } from './domain/quote.rules';
@@ -413,13 +414,7 @@ export class QuotesService {
   async listAdmin(status?: string, filter?: string): Promise<QuoteView[]> {
     const where: Prisma.QuoteWhereInput = {
       ...(status ? { status: status as QuoteStatusKey } : {}),
-      // Nobody to answer it: the client chose no batch cooker, or theirs said no.
-      ...(filter === 'needs_chef'
-        ? {
-            assignedChefUserId: null,
-            status: { in: ['submitted', 'in_review', 'chef_declined', 'declined'] },
-          }
-        : {}),
+      ...(filter === 'needs_chef' ? NEEDS_CHEF : {}),
     };
     const quotes = await this.prisma.quote.findMany({
       where,

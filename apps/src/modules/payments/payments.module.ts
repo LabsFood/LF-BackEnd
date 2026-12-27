@@ -32,6 +32,7 @@ import {
 import { PayoutStatementsService } from './payouts/payout-statements.service';
 import { BankReconciliationService } from './payouts/bank-reconciliation.service';
 import { AccountingExportService } from './payouts/accounting-export.service';
+import { ChefPayoutsCron } from './payouts/chef-payouts.cron';
 import { ChefPayoutsService } from './payouts/chef-payouts.service';
 import { SepaMandatesController } from './sepa-mandates.controller';
 import { SepaMandatesService } from './sepa-mandates.service';
@@ -118,6 +119,7 @@ import { SessionInvoicesService } from './session-invoices.service';
     PaymentInvoicesService,
     SessionInvoicesService,
     ChefPayoutsService,
+    ChefPayoutsCron,
     AccountingExportService,
     BankReconciliationService,
     PayoutStatementsService,

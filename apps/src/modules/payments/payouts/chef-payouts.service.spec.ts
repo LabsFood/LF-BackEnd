@@ -348,6 +348,7 @@ describe('ChefPayoutsService', () => {
       paymentId: 'pay-c',
       method: 'cb',
       netCents: 7650,
+      createdAt: new Date(),
       chefProfileId: 'chef-1',
       payment: {
         stripeChargeId: 'ch_1',
@@ -393,6 +394,38 @@ describe('ChefPayoutsService', () => {
       expect(transfers.create).toHaveBeenCalledTimes(1);
       expect(audit.record).toHaveBeenCalledWith(
         expect.objectContaining({ actorType: 'system', actorUserId: null }),
+      );
+    });
+
+    it('pays later the lines that waited, without transferring one twice', async () => {
+      const { prisma, transfers, service } = setup();
+      const old = { ...CARD, createdAt: new Date(Date.now() - 48 * 3_600_000) };
+      prisma.chefPayout.findMany.mockResolvedValue([old]);
+      prisma.chefPayout.updateMany.mockResolvedValue({ count: 1 });
+      const list = jest.fn().mockResolvedValue({ data: [] });
+      Object.assign(transfers, { list });
+
+      await expect(service.payWaitingCards()).resolves.toBe(1);
+      expect(prisma.chefPayout.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            method: 'cb',
+            chefProfile: expect.objectContaining({ stripePayoutsEnabled: true }),
+          }),
+        }),
+      );
+      expect(transfers.create).toHaveBeenCalledTimes(1);
+
+      // The transfer left, but the line could not be marked paid: its id is taken up.
+      list.mockResolvedValue({
+        data: [{ id: 'tr_old', metadata: { chefPayoutId: 'po-c' } }],
+      });
+      await service.payWaitingCards();
+      expect(transfers.create).toHaveBeenCalledTimes(1);
+      expect(prisma.chefPayout.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ paidReference: 'tr_old' }),
+        }),
       );
     });
 

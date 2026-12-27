@@ -21,7 +21,13 @@ import { TAX_CREDIT_BPS } from '../platform-settings/pricing.constants';
 import { UsersService } from '../users/users.service';
 import { CommissionDebitsService } from './commission-debits.service';
 import { cesuCollector } from './cesu-collector';
-import { advanceAccepted, cesuAccepted, sasCollects, sasSapSet } from './chef-cesu-info';
+import {
+  advanceAccepted,
+  cardAccepted,
+  cesuAccepted,
+  sasCollects,
+  sasSapSet,
+} from './chef-cesu-info';
 import { discountShare } from '../codes/domain/codes.rules';
 import { commissionForPayment } from './commission-policy';
 import { commissionDueAutomatically } from './domain/urssaf-mode.rules';
@@ -251,7 +257,7 @@ export class BookingPaymentsService {
         debitedLaterCents: afterTaxCredit(remaining),
       });
     }
-    if (chef.stripeAccountId && chef.stripeChargesEnabled && chef.stripePayoutsEnabled) {
+    if (cardAccepted(chef)) {
       methods.push({
         id: 'card',
         available: !cesuPending,

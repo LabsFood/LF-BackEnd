@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 
+import { eachDue } from '../../common/jobs/each-due';
 import { stackOf } from '../../common/logging/app-logger';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CodesService, type CodesDb, type ReductionContext } from './codes.service';
@@ -63,19 +64,27 @@ export class BookingCodesService {
   }
 
   /** Cancelled by a job, an expiry, a refusal: every way out ends here. */
-  async releaseCancelled(): Promise<number> {
-    const rows = await this.prisma.booking.findMany({
-      where: {
-        status: 'cancelled',
-        OR: [
-          { discounts: { some: { releasedAt: null } } },
-          { payments: { some: { method: 'carte_cadeau', status: 'pending' } } },
-        ],
+  releaseCancelled(): Promise<number> {
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.booking.findMany({
+          where: {
+            id: after,
+            status: 'cancelled',
+            OR: [
+              { discounts: { some: { releasedAt: null } } },
+              { payments: { some: { method: 'carte_cadeau', status: 'pending' } } },
+            ],
+          },
+          select: { id: true },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async ({ id }) => {
+        await this.onCancelled(id);
+        return true;
       },
-      select: { id: true },
-      take: 200,
-    });
-    for (const { id } of rows) await this.onCancelled(id);
-    return rows.length;
+      () => undefined,
+    );
   }
 }

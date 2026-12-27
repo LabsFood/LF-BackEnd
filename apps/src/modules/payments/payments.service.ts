@@ -47,6 +47,7 @@ import {
   settlePayment,
 } from './payment-settlement';
 import { assertMethodCombinable } from './payment-mix';
+import { cardAccepted } from './chef-cesu-info';
 import { invoicesUploaded, legacyInvoicingEnabled } from './legacy-invoicing';
 
 /** PaymentIntent states that can still be confirmed by the client. */
@@ -193,11 +194,7 @@ export class PaymentsService {
         'The chef is not verified by an admin, so this booking cannot be paid.',
       );
     }
-    if (
-      !chef.stripeAccountId ||
-      !chef.stripeChargesEnabled ||
-      !chef.stripePayoutsEnabled
-    ) {
+    if (!cardAccepted(chef, !legacyInvoicingEnabled(this.config))) {
       throw new ConflictException(
         'The chef has not finished Stripe Connect onboarding, so this booking cannot be paid yet.',
       );
@@ -240,7 +237,7 @@ export class PaymentsService {
     }
     return {
       booking,
-      chef: { ...chef, stripeAccountId: chef.stripeAccountId },
+      chef,
       amountTtc,
     };
   }
@@ -272,7 +269,7 @@ export class PaymentsService {
       return { ok: false, code: 'CARD_NOT_SAVED' };
     }
     const chef = booking.chefProfile;
-    if (!chef.stripeAccountId || !chef.stripeChargesEnabled) {
+    if (!cardAccepted(chef, !legacyInvoicingEnabled(this.config))) {
       return { ok: false, code: 'CHEF_ACCOUNT_NOT_READY' };
     }
     try {

@@ -167,10 +167,10 @@ export class VitrineService {
    * chefs; move the area and diet filters into SQL when the list grows past that.
    */
   /**
-   * `only`: one listed chef, kept even when fully booked: his showcase
+   * `only` (`?chef=`): one listed chef, kept even when fully booked: his showcase
    * (`GET /chefs/by-slug/{slug}`) shows his card whatever the week holds.
    */
-  async week(query: WeekMenusQueryDto, only?: string) {
+  async week(query: WeekMenusQueryDto, only = query.chef) {
     const week = weekOf(query.week ?? parisDay(new Date()));
     // The showcase is keyed by a DATE; slots are instants, bounded by Paris midnights.
     const start = toDate(week.start);

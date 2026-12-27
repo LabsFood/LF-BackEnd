@@ -25,6 +25,15 @@ export function retentionUntil(deletedAt: Date, lastBookingAt: Date | null): Dat
   return contract > archive ? contract : archive;
 }
 
+/** « Prospects » (contact forms): 3 years after they last wrote. */
+export const PROSPECT_YEARS = 3;
+
+/** A message written before this date is no longer kept. */
+export const prospectKeptUntil = (now: Date) => addYears(now, -PROSPECT_YEARS);
+
+/** The people on a gift card that ended before this date are erased. */
+export const giftCardPeopleKeptUntil = (now: Date) => addYears(now, -ARCHIVE_YEARS);
+
 /** The address an archived account holds, so its real one is free for a new account. */
 export function archivedPlaceholderEmail(userId: string): string {
   return `archived-${userId}@deleted.invalid`;

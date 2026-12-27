@@ -4,6 +4,12 @@ import { ConfigService } from '@nestjs/config';
 const BREVO_BASE_URL = 'https://api.brevo.com/v3';
 /** Startup must not hang on Brevo: past this, the ids from the env alone are used. */
 const LOOKUP_TIMEOUT_MS = 10_000;
+/** A send that gets no answer is a send that failed: a job must go on to the next one. */
+const SEND_TIMEOUT_MS = 20_000;
+
+/** Brevo may quote the address it refuses: the logs never keep it. */
+const withoutAddresses = (text: string) =>
+  text.replace(/[^\s"'<>(),;:]+@[^\s"'<>(),;:]+/g, '[email]');
 
 /**
  * `BREVO_TPL_BOOKING_REQUEST_CHEF` → `bookingRequestChef`: the repo names each Brevo
@@ -210,7 +216,7 @@ export class BrevoService implements OnModuleInit {
   }): Promise<{ sent: boolean; messageId?: string }> {
     if (!this.configured || !input.templateId) {
       this.logger.warn(
-        `Email "${input.label}" not sent to ${input.to.email}: ` +
+        `Email "${input.label}" not sent: ` +
           `${!this.configured ? 'BREVO_API_KEY missing' : 'template id not configured'}.`,
       );
       return { sent: false };
@@ -228,23 +234,24 @@ export class BrevoService implements OnModuleInit {
           ...(input.attachment?.length ? { attachment: input.attachment } : {}),
           params: { ...this.layoutParams, ...input.params },
         }),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       });
 
       if (!response.ok) {
         const body = await response.text();
         this.logger.error(
-          `Brevo rejected "${input.label}" for ${input.to.email}: ${response.status} ${body}`,
+          `Brevo rejected "${input.label}": ${response.status} ${withoutAddresses(body)}`,
         );
         return { sent: false };
       }
 
       const payload = (await response.json()) as { messageId?: string };
-      this.logger.log(`Email "${input.label}" sent to ${input.to.email}`);
+      this.logger.log(`Email "${input.label}" sent (${payload.messageId ?? 'no id'})`);
       return { sent: true, messageId: payload.messageId };
     } catch (error) {
       // Brevo being down must not roll back an approval or a document decision.
       this.logger.error(
-        `Brevo call failed for "${input.label}" to ${input.to.email}`,
+        `Brevo call failed for "${input.label}"`,
         error instanceof Error ? error.stack : String(error),
       );
       return { sent: false };

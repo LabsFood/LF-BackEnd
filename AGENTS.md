@@ -87,6 +87,11 @@ npm run build       # tsc via @nestjs/cli, output to dist/
 npm test            # jest unit tests
 ```
 
+The `*.integration.spec.ts` suites run in CI on a throwaway Postgres (`ci.yml`, « Tests on a real
+database »); locally each is skipped until its `…_IT_DB` variable names a migrated database.
+A job that reads rows « due » goes through `eachDue` (`common/jobs/each-due.ts`), never a plain
+`take`: rows that wait would hide the ones behind.
+
 ### Auth testing without Clerk
 
 With `CLERK_SECRET_KEY=sk_test_placeholder`, `ClerkAuthGuard` decodes the JWT
@@ -118,7 +123,7 @@ Architecture: [`docs/auth/clerk-supabase-sync.md`](docs/auth/clerk-supabase-sync
 
 > ⚠️ **Env precedence:** `loadRepoEnv()` lets repo-root `.env.local` **override shell-exported variables**. Exporting `SUPABASE_DB_URL` or `CLERK_SECRET_KEY` on a command line does **not** redirect these scripts — they will use `.env` / `.env.local` and can reach hosted Postgres when you believe you are on localhost. Check the `Database :` line the script prints before writing.
 
-- **Deleting an account archives it** (`DELETE /me`, `DELETE /admin/users/:id`, Clerk `user.deleted`; MajorD 08/12): sign-in is gone, the `users` row and everything attached (bookings, conversations, requests, reviews, URSSAF records) stay read-only until `users.retention_until` (5 years after deletion, or 10 after the last booking), then `AccountRetentionCron` (daily, 04:00 UTC) anonymises it. Allergies, preferences and home access notes are erased at once; the address moves to `archived_email`. No FK from `users` cascades any more. Admins see archives under `GET /admin/clients?activity=archived`; opening one is audited, editing it is `409 ACCOUNT_ARCHIVED`.
+- **Deleting an account archives it** (`DELETE /me`, `DELETE /admin/users/:id`, Clerk `user.deleted`; MajorD 08/12): sign-in is gone, the `users` row and everything attached (bookings, conversations, requests, reviews, URSSAF records) stay read-only until `users.retention_until` (5 years after deletion, or 10 after the last booking), then `AccountRetentionCron` (daily, 04:00 UTC) anonymises it (`account-erasure.service.ts`: files first, then every table that names or locates the person; a new column holding personal data is added there). The same job erases contact messages without an account after 3 years and the people on a gift card 5 years after its end. Allergies, preferences and home access notes are erased at once; the address moves to `archived_email`. No FK from `users` cascades any more. Admins see archives under `GET /admin/clients?activity=archived`; opening one is audited, editing it is `409 ACCOUNT_ARCHIVED`.
 - **No route changes a role** (MajorD, 22/12): each role has its own onboarding, and a switched account would skip it. A client comes from sign-up or a pre-registration, a batch cooker from a candidature, an admin from SQL.
 - Client pre-registration (admin, real key only): `POST /admin/users` takes `email`, `firstName`, `lastName` (a `role` or a `password` is a `400`), creates the client account without a password and emails a 7-day single-use sign-in link (`BREVO_TPL_CLIENT_SIGN_IN_LINK`), **never returned in the response**: `delivered: false` says it did not leave, `POST /admin/users/:id/sign-in-link` sends a new one. `409 EMAIL_ALREADY_USED`, `503` with `sk_test_placeholder`. A batch cooker is pre-registered with `POST /admin/chef-applications`.
 - **Client page of the console**: `GET /admin/clients/:id/overview` gathers what is scattered elsewhere (payments with HT, VAT and invoice, conversations, contact messages, quotes, issues, reviews, URSSAF state) and `todo`, what waits for the team (`domain/client-overview.rules.ts`). Bookings stay at `GET /admin/bookings?clientId=`. Message bodies and the URSSAF dossier are not in it: reading them is audited, on their own routes. `GET /admin/payment-invoices/:id/download-url` opens an invoice the platform generated.
@@ -561,8 +566,9 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
   state (`not-due`, `due`, `processing`, `paid`, `failed`), the amounts and the
   methods this client can use with this batch cooker. A method the batch cooker
   does not take is left out; `dueNowCents` is computed here, never in the browser.
-- **What a batch cooker takes** (`chef-cesu-info.ts`): card when their Stripe
-  account can be charged and paid out, always; CESU (paid to the platform's
+- **What a batch cooker takes** (`chef-cesu-info.ts`): card, always: the SAS
+  charges it, and a net that cannot reach a Stripe account not ready yet is transferred by
+  `ChefPayoutsCron` (hourly) once it is; CESU (paid to the platform's
   `CESU_PLATFORM_NAN`, never to the batch cooker) and the immediate advance (under
   the SAS SAP number) when the batch cooker takes them: `chef_profiles.cesu_enabled`,
   `immediate_advance_enabled`, on by default, set with
@@ -651,6 +657,10 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
   client may lift it at once with `cancellationFeeWaivedReason`.
 
 - `GET /admin/dashboard` counts as revenue the money received net of refunds, by VAT rate.
+- `GET /admin/attention` feeds the bell of the console: one number per queue that waits for
+  the team, counts only. A new queue that needs a person adds its count there.
+- **A booking sent twice** makes one booking: `requestId` (optional uuid) on the creation
+  routes, unique per client; the second call answers the booking already created.
 - Test on a real database: `PAYMENTS_IT_DB=… npx jest money-safety.integration`.
 
 | Actor        | Routes                                                                                                                                             |

@@ -192,6 +192,15 @@ describe('VitrineService', () => {
       );
     });
 
+    it('answers the one batch cooker asked for, even fully booked this week', async () => {
+      const { service } = vitrine({
+        chefs: [chef('full'), chef('free')],
+        slotsLeft: { full: 0, free: 3 },
+      });
+      const { data } = await service.week({ chef: 'full' });
+      expect(data.map((card) => card.chef.id)).toEqual(['full']);
+    });
+
     it('filters on area, on diets covered by the whole menu, and on free text', async () => {
       const { service } = vitrine({
         chefs: [

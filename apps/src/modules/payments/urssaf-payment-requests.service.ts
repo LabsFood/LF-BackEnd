@@ -50,7 +50,7 @@ export type SettleUrssafRequest = (
   reason?: string,
 ) => Promise<unknown>;
 
-/** Requests checked per run. Method 070 takes 10 ids a call. */
+/** Requests read at a time. Method 070 takes 10 ids a call. */
 const BATCH = 100;
 const SEARCH_CHUNK = 10;
 /** Status changes kept on a payment. */
@@ -208,98 +208,138 @@ export class UrssafPaymentRequestsService {
     const counts: Record<string, number> = {};
     const count = (key: string) => (counts[key] = (counts[key] ?? 0) + 1);
     try {
-      const pending = await this.prisma.payment.findMany({
-        where: {
-          method: 'avance_immediate',
-          status: 'pending',
-          metadata: { path: ['urssafGateway'], equals: this.urssaf.mode },
-          ...(bookingId ? { bookingId } : {}),
-        },
-        select: {
-          id: true,
-          amountTtc: true,
-          metadata: true,
-          invoice: { select: { invoiceNumber: true } },
-          booking: {
-            select: {
-              clientId: true,
-              startsAt: true,
-              endsAt: true,
-              sessionInvoice: { select: { invoiceNumber: true } },
-            },
+      // Every request, page by page: a dossier that waits never hides the next ones.
+      for (let after: { gt: string } | undefined; ;) {
+        const rows = await this.pendingRequests(after, bookingId);
+        await this.refreshPage(rows, settle, count);
+        if (rows.length < BATCH) break;
+        after = { gt: rows[rows.length - 1].id };
+      }
+      this.logger.log({
+        event: 'job.urssaf_payments_refresh',
+        ...counts,
+        ms: Date.now() - started,
+      });
+      return counts;
+    } catch (error) {
+      this.logger.error({ event: 'job.urssaf_payments_refresh_failed' }, stackOf(error));
+      return counts;
+    }
+  }
+
+  private pendingRequests(after?: { gt: string }, bookingId?: string) {
+    return this.prisma.payment.findMany({
+      where: {
+        id: after,
+        method: 'avance_immediate',
+        status: 'pending',
+        metadata: { path: ['urssafGateway'], equals: this.urssaf.mode },
+        ...(bookingId ? { bookingId } : {}),
+      },
+      select: {
+        id: true,
+        amountTtc: true,
+        metadata: true,
+        invoice: { select: { invoiceNumber: true } },
+        booking: {
+          select: {
+            clientId: true,
+            startsAt: true,
+            endsAt: true,
+            sessionInvoice: { select: { invoiceNumber: true } },
           },
         },
-        orderBy: { createdAt: 'asc' },
-        take: BATCH,
-      });
+      },
+      orderBy: { id: 'asc' },
+      take: BATCH,
+    });
+  }
 
-      const sent = new Map<string, { id: string; metadata: Record<string, unknown> }>();
-      for (const p of pending) {
-        const metadata = (p.metadata ?? {}) as Record<string, unknown>;
-        const reference = metadata.urssafReference;
-        if (typeof reference === 'string') {
-          sent.set(reference, { id: p.id, metadata });
-          continue;
-        }
-        const invoiceNumber =
-          p.invoice?.invoiceNumber ?? p.booking.sessionInvoice?.invoiceNumber;
-        if (!invoiceNumber && invoicesUploaded(this.config)) {
-          count('awaiting_invoice');
-          continue;
-        }
-        try {
-          const id = await this.resume(p.id, invoiceNumber, {
-            serviceDate: p.booking.startsAt,
-            serviceEndsAt: p.booking.endsAt,
-            amountTtcCents: p.amountTtc,
-            clientId: p.booking.clientId,
-          });
-          if (!id) {
-            await this.noteDeferral(p.id, metadata);
-            count('deferred');
-            continue;
-          }
-          await this.prisma.payment.updateMany({
-            where: { id: p.id, status: 'pending' },
-            data: {
-              metadata: {
-                ...metadata,
-                urssafReference: id,
-                transmittedAt: new Date().toISOString(),
-                transmitAttempts: attemptsOf(metadata) + 1,
-              },
-            },
-          });
-          count('transmitted');
-        } catch (error) {
-          const refusal = error instanceof UnprocessableEntityException;
-          if (refusal) {
-            await settle(
-              p.id,
-              'refused',
-              (error.getResponse() as { message: string }).message,
-            );
-          }
-          count(refusal ? 'refused' : 'failed');
-          this.logger.warn({
-            event: 'urssaf.payment_resume_failed',
-            paymentId: p.id,
-            refusal,
-          });
-        }
+  private async refreshPage(
+    pending: Awaited<ReturnType<UrssafPaymentRequestsService['pendingRequests']>>,
+    settle: SettleUrssafRequest,
+    count: (key: string) => void,
+  ): Promise<void> {
+    const sent = new Map<string, { id: string; metadata: Record<string, unknown> }>();
+    for (const p of pending) {
+      const metadata = (p.metadata ?? {}) as Record<string, unknown>;
+      const reference = metadata.urssafReference;
+      if (typeof reference === 'string') {
+        sent.set(reference, { id: p.id, metadata });
+        continue;
       }
+      const invoiceNumber =
+        p.invoice?.invoiceNumber ?? p.booking.sessionInvoice?.invoiceNumber;
+      if (!invoiceNumber && invoicesUploaded(this.config)) {
+        count('awaiting_invoice');
+        continue;
+      }
+      try {
+        const id = await this.resume(p.id, invoiceNumber, {
+          serviceDate: p.booking.startsAt,
+          serviceEndsAt: p.booking.endsAt,
+          amountTtcCents: p.amountTtc,
+          clientId: p.booking.clientId,
+        });
+        if (!id) {
+          await this.noteDeferral(p.id, metadata);
+          count('deferred');
+          continue;
+        }
+        await this.prisma.payment.updateMany({
+          where: { id: p.id, status: 'pending' },
+          data: {
+            metadata: {
+              ...metadata,
+              urssafReference: id,
+              transmittedAt: new Date().toISOString(),
+              transmitAttempts: attemptsOf(metadata) + 1,
+            },
+          },
+        });
+        count('transmitted');
+      } catch (error) {
+        const refusal = error instanceof UnprocessableEntityException;
+        if (refusal) {
+          await settle(
+            p.id,
+            'refused',
+            (error.getResponse() as { message: string }).message,
+          );
+        }
+        count(refusal ? 'refused' : 'failed');
+        this.logger.warn({
+          event: 'urssaf.payment_resume_failed',
+          paymentId: p.id,
+          refusal,
+        });
+      }
+    }
 
-      const ids = [...sent.keys()];
-      for (let i = 0; i < ids.length; i += SEARCH_CHUNK) {
-        const chunk = ids.slice(i, i + SEARCH_CHUNK);
-        const found = await this.client.searchPaymentRequests(
+    const ids = [...sent.keys()];
+    for (let i = 0; i < ids.length; i += SEARCH_CHUNK) {
+      const chunk = ids.slice(i, i + SEARCH_CHUNK);
+      let found: Awaited<ReturnType<UrssafApiClient['searchPaymentRequests']>>;
+      try {
+        found = await this.client.searchPaymentRequests(
           { idDemandePaiements: chunk },
           { paymentIds: chunk.map((id) => sent.get(id)!.id) },
         );
-        for (const info of found.infoDemandePaiements ?? []) {
-          const held = sent.get(info.idDemandePaiement);
-          if (!held) continue;
-          const paymentId = held.id;
+      } catch (error) {
+        // Read again in 30 minutes; the other requests are still read now.
+        count('unread');
+        this.logger.warn({
+          event: 'urssaf.payment_status_unread',
+          requests: chunk.length,
+          code: error instanceof UrssafApiError ? error.code : (error as Error).name,
+        });
+        continue;
+      }
+      for (const info of found.infoDemandePaiements ?? []) {
+        const held = sent.get(info.idDemandePaiement);
+        if (!held) continue;
+        const paymentId = held.id;
+        try {
           held.metadata = await this.noteStatus(paymentId, held.metadata, info.statut);
           const outcome = requestOutcome(info);
           if (outcome.unpaid && !held.metadata.unpaid) {
@@ -311,18 +351,14 @@ export class UrssafPaymentRequestsService {
           } else {
             count('in_progress');
           }
+        } catch (error) {
+          count('failed');
+          this.logger.error(
+            { event: 'urssaf.payment_settle_failed', paymentId },
+            stackOf(error),
+          );
         }
       }
-
-      this.logger.log({
-        event: 'job.urssaf_payments_refresh',
-        ...counts,
-        ms: Date.now() - started,
-      });
-      return counts;
-    } catch (error) {
-      this.logger.error({ event: 'job.urssaf_payments_refresh_failed' }, stackOf(error));
-      return counts;
     }
   }
 

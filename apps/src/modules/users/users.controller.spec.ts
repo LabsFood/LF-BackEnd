@@ -6,6 +6,7 @@ import { AdminGuard } from '../../auth/admin.guard';
 import { ClerkAuthGuard } from '../../auth/clerk-auth.guard';
 import { ListAdminClientsQueryDto } from './dto/admin-client.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
+import { DataExportService } from './data-export.service';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 
@@ -47,7 +48,10 @@ describe('UsersController', () => {
 
     const moduleRef = await Test.createTestingModule({
       controllers: [UsersController],
-      providers: [{ provide: UsersService, useValue: users }],
+      providers: [
+        { provide: UsersService, useValue: users },
+        { provide: DataExportService, useValue: {} },
+      ],
     })
       .overrideGuard(ClerkAuthGuard)
       .useValue({ canActivate: () => true })

@@ -28,15 +28,12 @@ import {
 import { AdminGuard } from '../../auth/admin.guard';
 import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
 import { CurrentClerkUser } from '../../auth/current-clerk-user.decorator';
-import {
-  DEFAULT_PAGE_SIZE,
-  MAX_PAGE_SIZE,
-  PaginationQueryDto,
-} from '../../common/dto/pagination.dto';
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../../common/dto/pagination.dto';
 import { ApiGeoResponses } from '../../common/swagger/geo-responses';
 import { TAGS } from '../../common/swagger/tags';
 import { UserRole } from '../../generated/prisma/client';
 import { ListAdminClientsQueryDto } from './dto/admin-client.dto';
+import { ListAdminUsersQueryDto } from './dto/list-admin-users.dto';
 import { ChefLegalDto, UpdateChefLegalDto } from './dto/chef-legal.dto';
 import { UpdateChefZonesDto } from './dto/admin-chefs.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
@@ -59,13 +56,17 @@ import {
   PaginatedAdminUsersDto,
   UserWithProfileDto,
 } from './dto/user-response.dto';
+import { DataExportService } from './data-export.service';
 import { UsersService } from './users.service';
 
 @ApiBearerAuth()
 @Controller()
 @UseGuards(ClerkAuthGuard)
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly dataExport: DataExportService,
+  ) {}
 
   private toUserResponse(user: {
     id: string;
@@ -266,8 +267,9 @@ export class UsersController {
     description:
       'Everything the person gave the platform, for the right of access and portability ' +
       '(RGPD art. 15 and 20): their account, client profile (`null` if never filled in), ' +
-      'bookings, quotes and the messages they wrote. Internal ids and payment references ' +
-      'are left out. Each export is audited.',
+      'bookings, quotes, the messages they wrote, payments, reviews, memos, gift cards and ' +
+      'contact messages; for a batch cooker, their profile, candidature, documents (listed), ' +
+      'dishes and payouts. Internal ids and payment references are left out. Each export is audited.',
   })
   @ApiOkResponse({
     description: 'The data, newest first except messages, which read in order.',
@@ -307,7 +309,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   exportMyData(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.exportMyData(user.userId);
+    return this.dataExport.exportMyData(user.userId);
   }
 
   @Patch('me/chef-profile')
@@ -516,12 +518,13 @@ export class UsersController {
     description:
       'Every role, admins included, newest first, one page at a time: ' +
       `\`?page=2&limit=50\`, ${DEFAULT_PAGE_SIZE} per page by default, ${MAX_PAGE_SIZE} at ` +
-      'most. Accounts deleted in Clerk are left out. Each row carries the profile id its ' +
+      'most. `search`, `role` and `sort` apply to every account, not to the page. ' +
+      'Accounts deleted in Clerk are left out. Each row carries the profile id its ' +
       'admin page expects, `clientProfileId` or `chefProfileId`.',
   })
   @ApiOkResponse({ type: PaginatedAdminUsersDto, description: 'One page of accounts.' })
   @ApiAdminAuthResponses()
-  listUsers(@Query() query: PaginationQueryDto) {
+  listUsers(@Query() query: ListAdminUsersQueryDto) {
     return this.users.listUsers(query);
   }
 

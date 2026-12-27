@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { ConfigService } from '@nestjs/config';
 
 import { PrismaService } from '../../prisma/prisma.service';
+import { BookingCodesService } from '../codes/booking-codes.service';
+import { CodesService } from '../codes/codes.service';
+import { GiftCardLedgerService } from '../codes/gift-card-ledger.service';
 import { GroceriesService } from './groceries.service';
 import { GroceriesStripe } from './groceries-stripe';
 
@@ -87,6 +90,11 @@ suite('groceries on a real database (lot 6)', () => {
       audit as never,
       new ConfigService({}),
       alerts as never,
+      new BookingCodesService(
+        prisma,
+        new CodesService(prisma, config, null as never),
+        new GiftCardLedgerService(prisma, config, null as never),
+      ),
     );
     const client = await prisma.user.create({
       data: {
@@ -137,6 +145,7 @@ suite('groceries on a real database (lot 6)', () => {
     const bookingIds = bookings.map((b) => b.id);
     await prisma.groceryRun.deleteMany({ where: { bookingId: { in: bookingIds } } });
     await prisma.payment.deleteMany({ where: { bookingId: { in: bookingIds } } });
+    await prisma.bookingDiscount.deleteMany({ where: { bookingId: { in: bookingIds } } });
     await prisma.booking.deleteMany({ where: { id: { in: bookingIds } } });
     await prisma.serviceOffer.deleteMany({ where: { id: ids.offer } });
     await prisma.chefProfile.deleteMany({ where: { id: ids.chefProfile } });
@@ -250,7 +259,7 @@ suite('groceries on a real database (lot 6)', () => {
         deboursMandateUserAgent: 'booking-browser',
       },
     });
-    const withoutCard = await booking(100);
+    const withoutCard = await booking(104);
 
     // Before the clock: the client already sees the booking card.
     const before = await service.view(`cl_${tag}`, withCard.id);
@@ -288,7 +297,7 @@ suite('groceries on a real database (lot 6)', () => {
   });
 
   it('waits for the batch cooker’s account without telling the client the card failed', async () => {
-    const b = await booking(60);
+    const b = await booking(64);
     await savedCard(b.id);
     await service.confirmCard(`cl_${tag}`, b.id, 'cs_test');
     await prisma.chefProfile.update({
@@ -454,7 +463,23 @@ suite('groceries on a real database (lot 6)', () => {
   });
 
   it('cancels late: the hold is released, the client shops, an unpaid forfait leaves', async () => {
-    const b = await booking(30);
+    const b = await booking(34);
+    // 10 % off 165,00 €: the code follows the new total.
+    await prisma.booking.update({
+      where: { id: b.id },
+      data: { discountCents: 1_650, amountTtc: 14_850, amountAfterTax: 7_425 },
+    });
+    await prisma.bookingDiscount.create({
+      data: {
+        bookingId: b.id,
+        userId: ids.client,
+        side: 'client',
+        source: 'campaign',
+        kind: 'percent',
+        value: 1_000,
+        amountCents: 1_650,
+      },
+    });
     await savedCard(b.id);
     stripe.placeHold.mockResolvedValue({
       ok: true,
@@ -468,7 +493,9 @@ suite('groceries on a real database (lot 6)', () => {
     expect(after).toMatchObject({
       shoppingByClient: true,
       shoppingFeeCents: 0,
-      amountTtc: 15_000,
+      discountCents: 1_500,
+      amountTtc: 13_500,
+      amountAfterTax: 6_750,
     });
   });
 

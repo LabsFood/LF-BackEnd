@@ -28,9 +28,9 @@ import {
   buildPaginationMeta,
   resolvePageBounds,
   type Paginated,
-  type PaginationQueryDto,
 } from '../../common/dto/pagination.dto';
 import { AuditService } from '../../common/audit/audit.service';
+import { containsWord, searchWords } from '../../common/search-words';
 import { ClerkService } from '../../integrations/clerk.service';
 import { GeoService } from '../../integrations/geo.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -60,6 +60,7 @@ import {
   DORMANT_AFTER_DAYS,
   ListAdminClientsQueryDto,
 } from './dto/admin-client.dto';
+import type { AdminUserSort, ListAdminUsersQueryDto } from './dto/list-admin-users.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
 import { cesuFeeBpsFor, cesuFeeRulesInForce } from '../platform-settings/cesu-fee';
@@ -474,50 +475,6 @@ export class UsersService {
     return true;
   }
 
-  /**
-   * The end of an archive (`retentionUntil` passed): what identifies the person is
-   * erased, and so are their conversations (messages go with them), reviews, URSSAF
-   * dossier, profiles' personal fields and notifications. Bookings, invoices and
-   * the audit trail keep pointing at the emptied row.
-   *
-   * ponytail: bookings keep `address_line` and notes, and invoices the name printed
-   * on them, for the 10 years the law asks; `retentionUntil` already covers them.
-   */
-  async anonymiseArchived(userId: string, now = new Date()): Promise<boolean> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user?.deletedAt || user.anonymisedAt) return false;
-    if (!user.retentionUntil || user.retentionUntil > now) return false;
-
-    const conversations = { OR: [{ clientId: user.id }, { supportUserId: user.id }] };
-    await this.prisma.$transaction([
-      this.prisma.conversation.deleteMany({ where: conversations }),
-      this.prisma.conversationParticipant.deleteMany({ where: { userId: user.id } }),
-      this.prisma.review.deleteMany({ where: { authorId: user.id } }),
-      this.prisma.urssafClientDossier.deleteMany({ where: { userId: user.id } }),
-      this.prisma.notification.deleteMany({ where: { userId: user.id } }),
-      this.prisma.clientProfile.updateMany({
-        where: { userId: user.id },
-        data: { addressStreet: null, addressCity: null, addressPostalCode: null },
-      }),
-      this.prisma.chefProfile.updateMany({
-        where: { userId: user.id },
-        data: { displayName: 'Compte supprimé', bio: null, city: null },
-      }),
-      this.prisma.user.update({
-        where: { id: user.id },
-        data: {
-          fullName: null,
-          phone: null,
-          avatarUrl: null,
-          archivedEmail: null,
-          email: archivedPlaceholderEmail(user.id),
-          anonymisedAt: now,
-        },
-      }),
-    ]);
-    return true;
-  }
-
   /** LF-0221: the client's "getting started" checklist, derived from what is stored. */
   async clientOnboarding(clerkUserId: string) {
     const user = await this.ensurePersistedFromClerk(clerkUserId);
@@ -654,92 +611,6 @@ export class UsersService {
       // The booking boxes (CGV art. 5.1), to send back with `consents`.
       contractTerms: CONTRACT_TERMS,
       notificationPreferences,
-    };
-  }
-
-  /**
-   * RGPD (art. 15 and 20): what the person gave the platform, as a file they can keep.
-   * Internal ids and payment-provider references stay out: they mean nothing outside.
-   *
-   * ponytail: account, client profile, bookings, quotes and messages written. Add the
-   * chef side, payments and URSSAF links the day someone asks for them.
-   */
-  async exportMyData(clerkUserId: string) {
-    const user = await this.ensurePersistedFromClerk(clerkUserId);
-    const address = { addressLine: true, addressCity: true, addressPostalCode: true };
-    const [clientProfile, bookings, quotes, messages] = await Promise.all([
-      this.prisma.clientProfile.findUnique({
-        where: { userId: user.id },
-        omit: { id: true, userId: true },
-      }),
-      this.prisma.booking.findMany({
-        where: { clientId: user.id },
-        orderBy: { startsAt: 'desc' },
-        select: {
-          reference: true,
-          startsAt: true,
-          endsAt: true,
-          status: true,
-          persons: true,
-          amountTtc: true,
-          amountAfterTax: true,
-          currency: true,
-          ...address,
-          notes: true,
-          createdAt: true,
-          chefProfile: { select: { displayName: true } },
-        },
-      }),
-      this.prisma.quote.findMany({
-        where: { clientId: user.id },
-        orderBy: { createdAt: 'desc' },
-        select: {
-          reference: true,
-          title: true,
-          status: true,
-          persons: true,
-          mealsCount: true,
-          cuisine: true,
-          diet: true,
-          allergies: true,
-          brief: true,
-          occasion: true,
-          desiredDate: true,
-          timeSlot: true,
-          ...address,
-          budgetCents: true,
-          quoteAmountTtc: true,
-          createdAt: true,
-        },
-      }),
-      this.prisma.message.findMany({
-        where: { senderUserId: user.id },
-        orderBy: { createdAt: 'asc' },
-        select: { body: true, createdAt: true },
-      }),
-    ]);
-
-    this.logger.log({ event: 'user.data_exported', userId: user.id });
-    await this.audit.record({
-      actorType: user.role,
-      actorUserId: user.id,
-      action: 'user.data_exported',
-      subjectType: 'user',
-      subjectId: user.id,
-    });
-
-    return {
-      exportedAt: new Date(),
-      account: {
-        email: user.email,
-        fullName: user.fullName,
-        phone: user.phone,
-        createdAt: user.createdAt,
-      },
-      clientProfile,
-      bookings,
-      quotes,
-      messages,
     };
   }
 
@@ -1335,18 +1206,16 @@ export class UsersService {
     query: ListAdminClientsQueryDto = {},
   ): Promise<Paginated<AdminClientListItem> & { counts: ClientCounts }> {
     const bounds = resolvePageBounds(query);
-    const search = query.search?.trim();
+    const words: Prisma.UserWhereInput[] = searchWords(query.search).map((word) => ({
+      OR: [
+        { fullName: containsWord(word) },
+        { email: containsWord(word) },
+        { archivedEmail: containsWord(word) },
+      ],
+    }));
     const searched: Prisma.UserWhereInput = {
       role: UserRole.client,
-      ...(search
-        ? {
-            OR: [
-              { fullName: { contains: search, mode: 'insensitive' } },
-              { email: { contains: search, mode: 'insensitive' } },
-              { archivedEmail: { contains: search, mode: 'insensitive' } },
-            ],
-          }
-        : {}),
+      ...(words.length ? { AND: words } : {}),
     };
     // Archived accounts only under their own filter (MajorD 08/12).
     const base: Prisma.UserWhereInput = { ...searched, deletedAt: null };
@@ -1369,7 +1238,7 @@ export class UsersService {
       ...(query.activity === 'archived' ? archived : base),
       ...(query.status ? { clientProfile: { status: query.status } } : {}),
       ...(query.activity && query.activity !== 'archived'
-        ? { AND: [activityWhere[query.activity]] }
+        ? { AND: [...words, activityWhere[query.activity]] }
         : {}),
     };
 
@@ -1418,9 +1287,30 @@ export class UsersService {
    * left out: their row only stays for the bookings, with its personal data blanked.
    * Same transaction and tiebreaker as `listClients`, for the same reasons.
    */
-  async listUsers(query: PaginationQueryDto = {}): Promise<Paginated<AdminUserListItem>> {
+  async listUsers(
+    query: ListAdminUsersQueryDto = {},
+  ): Promise<Paginated<AdminUserListItem>> {
     const bounds = resolvePageBounds(query);
-    const where = { deletedAt: null };
+    const words = searchWords(query.search);
+    const where: Prisma.UserWhereInput = {
+      deletedAt: null,
+      ...(query.role ? { role: query.role } : {}),
+      ...(words.length
+        ? {
+            AND: words.map((word) => ({
+              OR: [{ fullName: containsWord(word) }, { email: containsWord(word) }],
+            })),
+          }
+        : {}),
+    };
+    const order = query.order ?? 'asc';
+    const sorts: Record<AdminUserSort, Prisma.UserOrderByWithRelationInput> = {
+      // An account without a name yet comes last, whatever the direction.
+      name: { fullName: { sort: order, nulls: 'last' } },
+      email: { email: order },
+      role: { role: order },
+      createdAt: { createdAt: order },
+    };
 
     const [rows, total] = await this.prisma.$transaction([
       this.prisma.user.findMany({
@@ -1437,7 +1327,11 @@ export class UsersService {
           clientProfile: { select: { id: true } },
           chefProfile: { select: { id: true } },
         },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        orderBy: [
+          ...(query.sort ? [sorts[query.sort]] : []),
+          { createdAt: 'desc' },
+          { id: 'desc' },
+        ],
         skip: bounds.skip,
         take: bounds.take,
       }),

@@ -5,11 +5,11 @@ import { SentryCron } from '@sentry/nestjs';
 import { AuditService } from '../../common/audit/audit.service';
 import { stackOf } from '../../common/logging/app-logger';
 import { PrismaService } from '../../prisma/prisma.service';
-import { UsersService } from './users.service';
+import { AccountErasureService } from './account-erasure.service';
 
 /**
  * Anonymises archived accounts whose legal retention period has ended
- * (`users.retention_until`, see `UsersService.archiveByClerkId`).
+ * (`users.retention_until`, see `UsersService.archiveByClerkId`), then the people without an account.
  *
  * ponytail: in-process cron. Idempotent (`anonymised_at` is checked inside each
  * step), so two API replicas firing it together change nothing twice.
@@ -20,7 +20,7 @@ export class AccountRetentionCron {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly users: UsersService,
+    private readonly erasure: AccountErasureService,
     private readonly audit: AuditService,
   ) {}
 
@@ -39,7 +39,7 @@ export class AccountRetentionCron {
     let done = 0;
     for (const { id } of due) {
       try {
-        if (!(await this.users.anonymiseArchived(id, now))) continue;
+        if (!(await this.erasure.anonymiseArchived(id, now))) continue;
         done += 1;
         await this.audit.record({
           actorType: 'system',
@@ -51,6 +51,12 @@ export class AccountRetentionCron {
       } catch (error) {
         this.logger.error({ event: 'user.anonymise_failed', userId: id }, stackOf(error));
       }
+    }
+    try {
+      const erased = await this.erasure.eraseWithoutAccount(now);
+      this.logger.log({ event: 'job.people_without_account_erased', ...erased });
+    } catch (error) {
+      this.logger.error({ event: 'job.people_without_account_failed' }, stackOf(error));
     }
     if (done > 0) this.logger.log(`Anonymised ${done} archived account(s)`);
     return done;

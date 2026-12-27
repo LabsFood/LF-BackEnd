@@ -282,6 +282,26 @@ describe('UrssafPaymentRequestsService', () => {
       expect(settle).toHaveBeenCalledWith('p2', 'refused', 'URSSAF 40: REFUS Contestée');
     });
 
+    it('goes on when one read, or one settlement, fails', async () => {
+      const { service, prisma, client } = setup();
+      const ids = Array.from({ length: 12 }, (_, i) => `p${i}`);
+      prisma.payment.findMany.mockResolvedValue(ids.map((id) => row(id, `dp-${id}`)));
+      client.searchPaymentRequests
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValueOnce({
+          infoDemandePaiements: [
+            { idDemandePaiement: 'dp-p10', statut: { code: '70' } },
+            { idDemandePaiement: 'dp-p11', statut: { code: '70' } },
+          ],
+        });
+      settle.mockRejectedValueOnce(new Error('database'));
+
+      const counts = await service.refreshPending(settle);
+
+      expect(settle).toHaveBeenCalledWith('p11', 'paid', undefined);
+      expect(counts).toMatchObject({ unread: 1, failed: 1, paid: 1 });
+    });
+
     it('flags an unpaid request once, without settling it before the transfer', async () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
       const { service, prisma, client, audit } = setup();

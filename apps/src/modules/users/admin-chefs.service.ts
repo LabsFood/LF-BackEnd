@@ -6,6 +6,7 @@ import {
   buildPaginationMeta,
   resolvePageBounds,
 } from '../../common/dto/pagination.dto';
+import { containsWord, searchWords } from '../../common/search-words';
 import { GeoService } from '../../integrations/geo.service';
 import { ChefTier, Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -466,8 +467,8 @@ export class AdminChefsService {
     const and: Prisma.ChefProfileWhereInput[] = [LIVE_ACCOUNT];
     if (query.state) and.push(STATE_WHERE[query.state]);
 
-    if (query.q) {
-      const contains = { contains: query.q, mode: 'insensitive' as const };
+    for (const word of searchWords(query.q)) {
+      const contains = containsWord(word);
       and.push({
         OR: [
           { displayName: contains },

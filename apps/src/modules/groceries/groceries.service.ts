@@ -11,12 +11,15 @@ import { ConfigService } from '@nestjs/config';
 import type Stripe from 'stripe';
 
 import { AuditService } from '../../common/audit/audit.service';
+import { eachDue } from '../../common/jobs/each-due';
 import { stackOf } from '../../common/logging/app-logger';
 import { GroceryRun, Prisma, UserRole } from '../../generated/prisma/client';
 import { BrevoService } from '../../integrations/brevo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BookingAlertsService } from '../bookings/booking-alerts.service';
 import { BookingDocumentsService } from '../bookings/booking-documents.service';
+import { BookingCodesService } from '../codes/booking-codes.service';
+import { afterTaxCredit } from '../quotes/domain/quote.rules';
 import { assertOwnSiteUrl } from '../payments/own-site-url';
 import { COVERING_PAYMENT } from '../payments/payment-settlement';
 import { KycStorageService } from '../chef-onboarding/services/kyc-storage.service';
@@ -171,6 +174,7 @@ export class GroceriesService {
     private readonly audit: AuditService,
     private readonly config: ConfigService,
     private readonly alerts: BookingAlertsService,
+    private readonly codes: BookingCodesService,
   ) {
     this.siteUrl = config
       .get<string>('chefOnboarding.publicSiteUrl', 'https://labsfood.fr')
@@ -986,15 +990,19 @@ export class GroceriesService {
     });
     if (paid > 0) return 0;
     const fee = booking.shoppingFeeCents;
-    await this.prisma.booking.update({
-      where: { id: booking.id },
-      data: {
-        shoppingFeeCents: 0,
-        ...(booking.amountTtc !== null
-          ? { amountTtc: Math.max(0, booking.amountTtc - fee) }
-          : {}),
-        priceCents: Math.max(0, booking.priceCents - fee),
-      },
+    const amountTtc = Math.max(0, (booking.amountTtc ?? booking.priceCents) - fee);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.booking.update({
+        where: { id: booking.id },
+        data: {
+          shoppingFeeCents: 0,
+          amountTtc,
+          amountAfterTax: afterTaxCredit(amountTtc),
+          priceCents: Math.max(0, booking.priceCents - fee),
+        },
+      });
+      // The reduction and the gift card follow the new total.
+      await this.codes.onRepriced(tx, booking.id);
     });
     return fee;
   }
@@ -1713,52 +1721,58 @@ export class GroceriesService {
    * deadline, the run is cancelled and the client shops (`closeStaleRuns`).
    */
   async openDueRuns(now: Date) {
-    const bookings = await this.prisma.booking.findMany({
-      where: {
-        status: { in: ['confirmed', 'shopping'] },
-        shoppingByClient: false,
-        deboursMandateAcceptedAt: { not: null },
-        serviceOffer: { shoppingIncluded: true },
-        groceryRun: { is: null },
-        startsAt: { gt: now },
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.booking.findMany({
+          where: {
+            id: after,
+            status: { in: ['confirmed', 'shopping'] },
+            shoppingByClient: false,
+            deboursMandateAcceptedAt: { not: null },
+            serviceOffer: { shoppingIncluded: true },
+            groceryRun: { is: null },
+            startsAt: { gt: now },
+          },
+          select: BOOKING_SELECT,
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async (booking) => {
+        const { run, created } = await this.ensureRun(booking, {}, 'system');
+        // Another replica, or the client, opened it since it was read.
+        if (!created) return false;
+        if (!run.stripePaymentMethodId) {
+          await this.tell(booking.clientId, 'groceries.card_needed', booking.id);
+        }
+        return true;
       },
-      select: BOOKING_SELECT,
-      orderBy: { startsAt: 'asc' },
-      take: 200,
-    });
-    let opened = 0;
-    for (const booking of bookings) {
-      const { run, created } = await this.ensureRun(booking, {}, 'system');
-      // Another replica, or the client, opened it since it was read.
-      if (!created) continue;
-      opened += 1;
-      if (!run.stripePaymentMethodId) {
-        await this.tell(booking.clientId, 'groceries.card_needed', booking.id);
-      }
-    }
-    return opened;
+      this.failed('open'),
+    );
   }
 
   async placeDueHolds(now: Date) {
-    const runs = await this.prisma.groceryRun.findMany({
-      where: {
-        status: 'card_saved',
-        booking: { status: { in: ['confirmed', 'shopping'] } },
-      },
-      select: {
-        id: true,
-        mandateRules: true,
-        budgetCents: true,
-        booking: { select: { startsAt: true } },
-      },
-      take: 200,
-    });
-    let placed = 0;
-    for (const run of runs) {
-      if (now < lockAt(run.booking.startsAt, this.rulesOf(run))) continue;
-      if ((await this.placeHold(run.id, now)) === 'placed') placed += 1;
-    }
-    return placed;
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.groceryRun.findMany({
+          where: {
+            id: after,
+            status: 'card_saved',
+            booking: { status: { in: ['confirmed', 'shopping'] } },
+          },
+          select: {
+            id: true,
+            mandateRules: true,
+            budgetCents: true,
+            booking: { select: { startsAt: true } },
+          },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async (run) =>
+        now >= lockAt(run.booking.startsAt, this.rulesOf(run)) &&
+        (await this.placeHold(run.id, now)) === 'placed',
+      this.failed('hold'),
+    );
   }
 
   /**
@@ -1768,123 +1782,141 @@ export class GroceriesService {
    * Bought groceries stay as they are: the receipts are captured as planned.
    */
   async realignMoved(now: Date) {
-    const runs = await this.prisma.groceryRun.findMany({
-      where: {
-        status: { in: ['hold_placed', 'notice_sent', 'awaiting_client', 'confirmed'] },
-        holdStartsAt: { not: null },
-        receiptsSubmittedAt: null,
-        booking: {
-          status: { in: ['confirmed', 'shopping'] },
-          groceriesValidatedAt: null,
-        },
-      },
-      select: {
-        id: true,
-        status: true,
-        holdPaymentId: true,
-        holdStartsAt: true,
-        booking: {
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.groceryRun.findMany({
+          where: {
+            id: after,
+            status: {
+              in: ['hold_placed', 'notice_sent', 'awaiting_client', 'confirmed'],
+            },
+            holdStartsAt: { not: null },
+            receiptsSubmittedAt: null,
+            booking: {
+              status: { in: ['confirmed', 'shopping'] },
+              groceriesValidatedAt: null,
+            },
+          },
           select: {
             id: true,
-            startsAt: true,
-            clientId: true,
-            chefProfile: { select: { userId: true } },
+            status: true,
+            holdPaymentId: true,
+            holdStartsAt: true,
+            booking: {
+              select: {
+                id: true,
+                startsAt: true,
+                clientId: true,
+                chefProfile: { select: { userId: true } },
+              },
+            },
           },
-        },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async (run) => {
+        if (run.holdStartsAt!.getTime() === run.booking.startsAt.getTime()) return false;
+        const claimed = await this.prisma.groceryRun.updateMany({
+          where: { id: run.id, status: run.status, holdStartsAt: run.holdStartsAt },
+          data: {
+            status: 'card_saved',
+            holdPaymentId: null,
+            holdClaimedAt: null,
+            holdPlacedAt: null,
+            holdExpiresAt: null,
+            holdStartsAt: null,
+            shoppingAt: null,
+            cancelDeadline: null,
+            noticeSentAt: null,
+            noticeNotificationId: null,
+            emailMessageId: null,
+            emailDeliveredAt: null,
+            emailBouncedAt: null,
+            emailLastEvent: null,
+            deadlineHandledAt: null,
+            confirmedAt: null,
+            confirmedBy: null,
+          },
+        });
+        if (claimed.count !== 1) return false;
+        await this.releaseHold(run, 'Hold released: the prestation moved.');
+        await this.tell(run.booking.clientId, 'groceries.moved', run.booking.id);
+        await this.tell(
+          run.booking.chefProfile.userId,
+          'groceries.moved',
+          run.booking.id,
+        );
+        this.logger.log({
+          event: 'groceries.hold_moved',
+          groceryRunId: run.id,
+          bookingId: run.booking.id,
+          at: now.toISOString(),
+        });
+        return true;
       },
-      take: 200,
-    });
-    let moved = 0;
-    for (const run of runs) {
-      if (run.holdStartsAt!.getTime() === run.booking.startsAt.getTime()) continue;
-      const claimed = await this.prisma.groceryRun.updateMany({
-        where: { id: run.id, status: run.status, holdStartsAt: run.holdStartsAt },
-        data: {
-          status: 'card_saved',
-          holdPaymentId: null,
-          holdClaimedAt: null,
-          holdPlacedAt: null,
-          holdExpiresAt: null,
-          holdStartsAt: null,
-          shoppingAt: null,
-          cancelDeadline: null,
-          noticeSentAt: null,
-          noticeNotificationId: null,
-          emailMessageId: null,
-          emailDeliveredAt: null,
-          emailBouncedAt: null,
-          emailLastEvent: null,
-          deadlineHandledAt: null,
-          confirmedAt: null,
-          confirmedBy: null,
-        },
-      });
-      if (claimed.count !== 1) continue;
-      await this.releaseHold(run, 'Hold released: the prestation moved.');
-      moved += 1;
-      await this.tell(run.booking.clientId, 'groceries.moved', run.booking.id);
-      await this.tell(run.booking.chefProfile.userId, 'groceries.moved', run.booking.id);
-      this.logger.log({
-        event: 'groceries.hold_moved',
-        groceryRunId: run.id,
-        bookingId: run.booking.id,
-        at: now.toISOString(),
-      });
-    }
-    return moved;
+      this.failed('moved'),
+    );
   }
 
   /** The cancel deadline passed: the click, or the silence, or « en attente du client ». */
   async handleDeadlines(now: Date) {
     const settings = await groceriesInForce(this.prisma);
-    const runs = await this.prisma.groceryRun.findMany({
-      where: {
-        status: 'notice_sent',
-        cancelDeadline: { lte: now },
-        deadlineHandledAt: null,
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.groceryRun.findMany({
+          where: {
+            id: after,
+            status: 'notice_sent',
+            cancelDeadline: { lte: now },
+            deadlineHandledAt: null,
+          },
+          include: { booking: { select: BOOKING_SELECT } },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async (run) => {
+        const outcome = deadlineOutcome({
+          status: run.status as RunStatus,
+          cancelDeadline: run.cancelDeadline,
+          emailDeliveredAt: run.emailDeliveredAt,
+          emailBouncedAt: run.emailBouncedAt,
+          silenceConfirms: settings.silenceConfirms,
+          now,
+        });
+        if (!outcome) return false;
+        const claimed = await this.prisma.groceryRun.updateMany({
+          where: { id: run.id, status: 'notice_sent', deadlineHandledAt: null },
+          data: {
+            deadlineHandledAt: now,
+            status: outcome,
+            ...(outcome === 'confirmed'
+              ? { confirmedAt: now, confirmedBy: 'silence' }
+              : {}),
+          },
+        });
+        if (claimed.count !== 1) return false;
+        if (outcome === 'confirmed') {
+          await this.tell(
+            run.booking.chefProfile.userId,
+            'groceries.confirmed',
+            run.bookingId,
+          );
+        } else {
+          await this.tell(
+            run.booking.chefProfile.userId,
+            'groceries.awaiting_client',
+            run.bookingId,
+          );
+          await this.tell(
+            run.booking.clientId,
+            'groceries.confirm_needed',
+            run.bookingId,
+          );
+        }
+        return true;
       },
-      include: { booking: { select: BOOKING_SELECT } },
-      take: 200,
-    });
-    let handled = 0;
-    for (const run of runs) {
-      const outcome = deadlineOutcome({
-        status: run.status as RunStatus,
-        cancelDeadline: run.cancelDeadline,
-        emailDeliveredAt: run.emailDeliveredAt,
-        emailBouncedAt: run.emailBouncedAt,
-        silenceConfirms: settings.silenceConfirms,
-        now,
-      });
-      if (!outcome) continue;
-      const claimed = await this.prisma.groceryRun.updateMany({
-        where: { id: run.id, status: 'notice_sent', deadlineHandledAt: null },
-        data: {
-          deadlineHandledAt: now,
-          status: outcome,
-          ...(outcome === 'confirmed'
-            ? { confirmedAt: now, confirmedBy: 'silence' }
-            : {}),
-        },
-      });
-      if (claimed.count !== 1) continue;
-      handled += 1;
-      if (outcome === 'confirmed') {
-        await this.tell(
-          run.booking.chefProfile.userId,
-          'groceries.confirmed',
-          run.bookingId,
-        );
-      } else {
-        await this.tell(
-          run.booking.chefProfile.userId,
-          'groceries.awaiting_client',
-          run.bookingId,
-        );
-        await this.tell(run.booking.clientId, 'groceries.confirm_needed', run.bookingId);
-      }
-    }
-    return handled;
+      this.failed('deadline'),
+    );
   }
 
   /**
@@ -1892,69 +1924,85 @@ export class GroceriesService {
    * refusal, the client shops. And a cancelled prestation releases its hold.
    */
   async closeStaleRuns(now: Date) {
-    let closed = 0;
-    const failed = await this.prisma.groceryRun.findMany({
-      where: { status: { in: ['hold_failed', 'card_saved', 'awaiting_card'] } },
-      include: { booking: { select: BOOKING_SELECT } },
-      take: 200,
-    });
-    for (const run of failed) {
-      if (now < shoppingDeadline(run.booking)) continue;
-      await this.cancelRun(
-        run,
-        run.booking,
-        'system',
-        'No hold on the card by the shopping deadline.',
-        now,
-      );
-      closed += 1;
-    }
-    const orphans = await this.prisma.groceryRun.findMany({
-      where: {
-        status: { notIn: ['cancelled', 'captured', 'settled'] },
-        booking: { status: 'cancelled' },
+    const late = await eachDue(
+      ({ after, take }) =>
+        this.prisma.groceryRun.findMany({
+          where: {
+            id: after,
+            status: { in: ['hold_failed', 'card_saved', 'awaiting_card'] },
+          },
+          include: { booking: { select: BOOKING_SELECT } },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async (run) => {
+        if (now < shoppingDeadline(run.booking)) return false;
+        await this.cancelRun(
+          run,
+          run.booking,
+          'system',
+          'No hold on the card by the shopping deadline.',
+          now,
+        );
+        return true;
       },
-      include: { booking: { select: BOOKING_SELECT } },
-      take: 200,
-    });
-    for (const run of orphans) {
-      if (run.receiptsSubmittedAt) continue;
-      await this.cancelRun(
-        run,
-        run.booking,
-        'system',
-        'The prestation was cancelled.',
-        now,
-      );
-      closed += 1;
-    }
-    return closed;
+      this.failed('close'),
+    );
+    const orphans = await eachDue(
+      ({ after, take }) =>
+        this.prisma.groceryRun.findMany({
+          where: {
+            id: after,
+            receiptsSubmittedAt: null,
+            status: { notIn: ['cancelled', 'captured', 'settled'] },
+            booking: { status: 'cancelled' },
+          },
+          include: { booking: { select: BOOKING_SELECT } },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async (run) => {
+        await this.cancelRun(
+          run,
+          run.booking,
+          'system',
+          'The prestation was cancelled.',
+          now,
+        );
+        return true;
+      },
+      this.failed('close'),
+    );
+    return late + orphans;
   }
 
   /** The captures due: 24 h after the deposit, or 6 h before the hold expires. */
   async captureDue(now: Date) {
-    const runs = await this.prisma.groceryRun.findMany({
-      where: {
-        status: {
-          in: ['receipts_submitted', 'confirmed', 'notice_sent', 'awaiting_client'],
-        },
-        capturedAt: null,
-        holdPaymentId: { not: null },
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.groceryRun.findMany({
+          where: {
+            id: after,
+            status: {
+              in: ['receipts_submitted', 'confirmed', 'notice_sent', 'awaiting_client'],
+            },
+            capturedAt: null,
+            holdPaymentId: { not: null },
+          },
+          include: { lines: true, booking: { select: BOOKING_SELECT } },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async (run) => {
+        const due =
+          (run.status === 'receipts_submitted' &&
+            run.captureDueAt &&
+            now >= run.captureDueAt) ||
+          safetyCaptureDue(run.holdExpiresAt, now);
+        return due ? this.capture(run, now) : false;
       },
-      include: { lines: true, booking: { select: BOOKING_SELECT } },
-      take: 200,
-    });
-    let captured = 0;
-    for (const run of runs) {
-      const due =
-        (run.status === 'receipts_submitted' &&
-          run.captureDueAt &&
-          now >= run.captureDueAt) ||
-        safetyCaptureDue(run.holdExpiresAt, now);
-      if (!due) continue;
-      if (await this.capture(run, now)) captured += 1;
-    }
-    return captured;
+      this.failed('capture'),
+    );
   }
 
   private async capture(
@@ -2132,21 +2180,35 @@ export class GroceriesService {
 
   /** Settled once the contest window is closed and every contest decided. */
   async settleDue(now: Date) {
-    const runs = await this.prisma.groceryRun.findMany({
-      where: { status: 'captured', settledAt: null, receiptsSubmittedAt: { not: null } },
-      include: { lines: true },
-      take: 200,
-    });
-    let settled = 0;
-    for (const run of runs) {
-      if (!settles(run.contestClosesAt, run.lines, now)) continue;
-      const { count } = await this.prisma.groceryRun.updateMany({
-        where: { id: run.id, status: 'captured' },
-        data: { status: 'settled', settledAt: now },
-      });
-      settled += count;
-    }
-    return settled;
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.groceryRun.findMany({
+          where: {
+            id: after,
+            status: 'captured',
+            settledAt: null,
+            receiptsSubmittedAt: { not: null },
+          },
+          include: { lines: true },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async (run) => {
+        if (!settles(run.contestClosesAt, run.lines, now)) return false;
+        const { count } = await this.prisma.groceryRun.updateMany({
+          where: { id: run.id, status: 'captured' },
+          data: { status: 'settled', settledAt: now },
+        });
+        return count === 1;
+      },
+      this.failed('settle'),
+    );
+  }
+
+  /** One groceries run failing at a step: logged, the next ones go on. */
+  private failed(step: string) {
+    return (error: unknown, { id }: { id: string }) =>
+      this.logger.error({ event: 'groceries.step_failed', step, id }, stackOf(error));
   }
 
   private async tell(userId: string, type: string, bookingId: string) {

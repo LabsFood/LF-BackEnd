@@ -1,29 +1,29 @@
 import { AuditService } from '../../common/audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccountRetentionCron } from './account-retention.cron';
-import { UsersService } from './users.service';
+import { AccountErasureService } from './account-erasure.service';
 
 describe('AccountRetentionCron', () => {
   const now = new Date('2036-12-03T04:00:00.000Z');
   let prisma: { user: { findMany: jest.Mock } };
-  let users: { anonymiseArchived: jest.Mock };
+  let erasure: { anonymiseArchived: jest.Mock; eraseWithoutAccount: jest.Mock };
   let audit: { record: jest.Mock };
   let cron: AccountRetentionCron;
 
   beforeEach(() => {
     prisma = { user: { findMany: jest.fn() } };
-    users = { anonymiseArchived: jest.fn() };
+    erasure = { anonymiseArchived: jest.fn(), eraseWithoutAccount: jest.fn() };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     cron = new AccountRetentionCron(
       prisma as unknown as PrismaService,
-      users as unknown as UsersService,
+      erasure as unknown as AccountErasureService,
       audit as unknown as AuditService,
     );
   });
 
   it('anonymises the archives whose retention ended, and journals each', async () => {
     prisma.user.findMany.mockResolvedValue([{ id: 'u-1' }, { id: 'u-2' }]);
-    users.anonymiseArchived.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    erasure.anonymiseArchived.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
 
     await expect(cron.runDaily(now)).resolves.toBe(1);
 
@@ -44,7 +44,7 @@ describe('AccountRetentionCron', () => {
 
   it('carries on past one failure', async () => {
     prisma.user.findMany.mockResolvedValue([{ id: 'u-1' }, { id: 'u-2' }]);
-    users.anonymiseArchived
+    erasure.anonymiseArchived
       .mockRejectedValueOnce(new Error('lock timeout'))
       .mockResolvedValueOnce(true);
 

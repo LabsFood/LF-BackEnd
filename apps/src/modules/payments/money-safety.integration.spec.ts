@@ -4,6 +4,7 @@ import { PrismaPg } from '@prisma/adapter-pg';
 
 import { PrismaClient, type Prisma } from '../../generated/prisma/client';
 import { BookingRequestsService } from '../bookings/booking-requests.service';
+import { AdminAttentionService } from '../stats/admin-attention.service';
 import { StatsService } from '../stats/stats.service';
 import { PaymentIncidentsService } from './payment-incidents.service';
 import { ChefPayoutsService } from './payouts/chef-payouts.service';
@@ -118,7 +119,8 @@ suite('money safety (database)', () => {
     await prisma.chefPayout.deleteMany();
     await prisma.commission.deleteMany();
     await prisma.payment.deleteMany();
-    await prisma.booking.deleteMany();
+    // Whatever the other suites left behind on the same database goes with them.
+    await prisma.$executeRaw`TRUNCATE bookings CASCADE`;
     payments.recoverSavedCardCharges.mockReset().mockResolvedValue([]);
     payments.chargeSavedCard.mockReset().mockResolvedValue({ ok: true });
     createReversal.mockReset().mockResolvedValue({ id: 'trr_1' });
@@ -212,6 +214,48 @@ suite('money safety (database)', () => {
       amountHt: 5000,
       amountVat: 500,
       vat: [{ rateBps: 1000, amountTtc: 5500, amountHt: 5000, amountVat: 500 }],
+    });
+  });
+
+  it('tells the team what waits, until it is dealt with', async () => {
+    const attention = new AdminAttentionService(prisma as never);
+    const before = await attention.read();
+    const refused = await booking();
+    await pay(refused.id, { method: 'avance_immediate', status: 'failed', paidAt: null });
+    // Paid by card since: nothing left to do.
+    const settled = await booking();
+    await pay(settled.id, { method: 'avance_immediate', status: 'failed', paidAt: null });
+    await pay(settled.id);
+    const issue = await prisma.bookingIssue.create({
+      data: { bookingId: refused.id, reason: 'client_absent' },
+    });
+    await prisma.quote.create({
+      data: {
+        reference: `DEM-${randomUUID().slice(0, 8)}`,
+        clientId: ids.client,
+        title: 'Anniversaire',
+        persons: 4,
+        mealsCount: 3,
+        cuisine: 'Italienne',
+        brief: 'Un repas de famille.',
+      },
+    });
+
+    expect(await attention.read()).toEqual({
+      ...before,
+      urssafRefused: before.urssafRefused + 1,
+      openIssues: before.openIssues + 1,
+      quotesNeedingChef: before.quotesNeedingChef + 1,
+    });
+
+    await pay(refused.id);
+    await prisma.bookingIssue.update({
+      where: { id: issue.id },
+      data: { resolvedAt: NOW, resolution: 'dismissed' },
+    });
+    expect(await attention.read()).toMatchObject({
+      urssafRefused: before.urssafRefused,
+      openIssues: before.openIssues,
     });
   });
 });

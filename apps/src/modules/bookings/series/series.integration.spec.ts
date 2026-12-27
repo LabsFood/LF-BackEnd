@@ -277,6 +277,24 @@ suite('regular sessions on a real database', () => {
     expect(await prisma.booking.count({ where: { clientId: ids.client } })).toBe(1);
   });
 
+  it('makes one booking of a request sent twice, one after the other or together', async () => {
+    const twice = body({ requestId: randomUUID() });
+    const [first, second] = await Promise.all([
+      series.start(clerk.client, twice),
+      series.start(clerk.client, twice),
+    ]);
+    const third = await series.start(clerk.client, twice);
+    expect([second.id, third.id]).toEqual([first.id, first.id]);
+    expect(await prisma.booking.count({ where: { clientId: ids.client } })).toBe(1);
+    // Another request on the same slot is still refused, and another person's id is theirs.
+    await expect(
+      series.start(clerk.client, body({ requestId: randomUUID() })),
+    ).rejects.toMatchObject({ response: { code: 'SLOT_UNAVAILABLE' } });
+    await expect(series.start(clerk.other, twice)).rejects.toMatchObject({
+      response: { code: 'SLOT_UNAVAILABLE' },
+    });
+  });
+
   it('starts nothing while the switch is off, nor without a payment method', async () => {
     await expect(
       series.start(clerk.client, body({ paymentMethod: undefined })),

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { BookingsModule } from '../bookings/bookings.module';
 import { ChefOnboardingModule } from '../chef-onboarding/chef-onboarding.module';
+import { CodesCoreModule } from '../codes/codes-core.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
 import {
@@ -18,7 +19,13 @@ import { GroceriesStripe } from './groceries-stripe';
  * Stripe webhooks reach it through `StripeWebhooksModule`, which imports it.
  */
 @Module({
-  imports: [UsersModule, NotificationsModule, BookingsModule, ChefOnboardingModule],
+  imports: [
+    UsersModule,
+    NotificationsModule,
+    BookingsModule,
+    ChefOnboardingModule,
+    CodesCoreModule,
+  ],
   controllers: [GroceriesController, AdminGroceriesController, BrevoWebhookController],
   providers: [GroceriesService, GroceriesStripe, GroceriesCron],
   exports: [GroceriesService],

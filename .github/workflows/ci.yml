@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   quality:
-    name: Lint + unit tests
+    name: Lint + tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -23,6 +23,17 @@ jobs:
     env:
       # prisma.config.ts throws without a URL; `prisma generate` never connects.
       SUPABASE_DB_URL: postgresql://ci:ci@localhost:5432/ci
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 2s
+          --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       # Tests must run on the Node the image ships. A Dependabot bump of the
@@ -46,6 +57,22 @@ jobs:
       - run: npm run lint
       # ts-jest type-checks the specs; `nest build` in the image covers src.
       - run: npx jest --ci
+      # The suites that need a real database: money, codes, series… Skipped above, since
+      # none of these variables is set there. A new one adds its variable here.
+      - name: Tests on a real database
+        env:
+          SUPABASE_DB_MIGRATION_URL: postgresql://ci:ci@localhost:5432/ci
+          CODES_IT_DB: postgresql://ci:ci@localhost:5432/ci
+          GROCERIES_IT_DB: postgresql://ci:ci@localhost:5432/ci
+          MEAL_PLANS_IT_DB: postgresql://ci:ci@localhost:5432/ci
+          PAYMENTS_IT_DB: postgresql://ci:ci@localhost:5432/ci
+          PERSONAL_DATA_IT_DB: postgresql://ci:ci@localhost:5432/ci
+          PUSH_IT_DB: postgresql://ci:ci@localhost:5432/ci
+          SERIES_IT_DB: postgresql://ci:ci@localhost:5432/ci
+          SUBSCRIPTIONS_IT_DB: postgresql://ci:ci@localhost:5432/ci
+        run: |
+          npx prisma migrate deploy
+          npx jest --ci --runInBand --forceExit integration.spec
 
   api-compat:
     name: API compatible with production

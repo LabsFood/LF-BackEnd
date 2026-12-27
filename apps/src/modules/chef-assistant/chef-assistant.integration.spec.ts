@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { ConfigService } from '@nestjs/config';
 
+import { parisToday } from '../../common/paris-time';
 import { PrismaService } from '../../prisma/prisma.service';
 import { emptyRequest } from '../meal-plans/domain/request.rules';
 import { TASTE_CONSENT } from '../meal-plans/memory/taste.rules';
@@ -148,7 +149,8 @@ suite('Artemis for a batch cooker, on a real database', () => {
         })
       ).id;
     }
-    const startsAt = new Date(Date.now() + 1.2 * DAY);
+    // Tomorrow evening in Paris, whatever the hour the suite runs at.
+    const startsAt = new Date(parisToday(new Date()).getTime() + DAY + 17 * 3_600_000);
     ids.booking = (
       await prisma.booking.create({
         data: {

@@ -12,6 +12,7 @@ import {
   Prisma,
 } from '../../../generated/prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
+import { containsWord, searchWords } from '../../../common/search-words';
 import { ClerkService } from '../../../integrations/clerk.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
@@ -101,15 +102,14 @@ export class ChefApplicationsAdminService {
         : IN_QUEUE,
     );
     if (query.hasPendingDocuments) and.push(HAS_PENDING_DOCUMENTS);
-    if (query.q) {
-      const q = query.q.trim();
+    for (const word of searchWords(query.q)) {
       and.push({
         OR: [
-          { firstName: { contains: q, mode: 'insensitive' } },
-          { lastName: { contains: q, mode: 'insensitive' } },
-          { email: { contains: q, mode: 'insensitive' } },
-          { addressCity: { contains: q, mode: 'insensitive' } },
-          { reference: { contains: q, mode: 'insensitive' } },
+          { firstName: containsWord(word) },
+          { lastName: containsWord(word) },
+          { email: containsWord(word) },
+          { addressCity: containsWord(word) },
+          { reference: containsWord(word) },
         ],
       });
     }

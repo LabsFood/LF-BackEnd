@@ -354,6 +354,8 @@ model Booking {
   /// Notifications du téléphone : « Session confirmée » et le rappel de la veille.
   confirmedPushAt           DateTime?                  @map("confirmed_push_at") @db.Timestamptz(6)
   evePushAt                 DateTime?                  @map("eve_push_at") @db.Timestamptz(6)
+  /// The id the screen gave this booking: the same one sent twice makes one booking.
+  requestId                 String?                    @map("request_id") @db.Uuid
   createdAt                 DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                 DateTime                   @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   bookingMeals              BookingMeal[]
@@ -379,6 +381,7 @@ model Booking {
   referrals                 Referral[]
   seriesDate                BookingSeriesDate?
 
+  @@unique([clientId, requestId], map: "uq_bookings_client_id_request_id")
   @@index([clientId, startsAt], map: "ix_bookings_client_starts_at")
   @@index([chefProfileId, startsAt], map: "ix_bookings_provider_starts_at")
   @@index([status, startsAt], map: "ix_bookings_status_starts_at")

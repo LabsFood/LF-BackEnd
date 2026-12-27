@@ -117,6 +117,7 @@ describe('SessionInvoicesService', () => {
     it('says the mode and that no invoice is there yet', async () => {
       const { service } = setup();
       await expect(service.current(BOOKING_ID)).resolves.toEqual({
+        expectedTtcCents: 18000,
         invoicingMode: 'upload',
         invoice: null,
       });
@@ -136,6 +137,7 @@ describe('SessionInvoicesService', () => {
         payments: [{ method: 'avance_immediate', metadata: { urssafReference: 'dp-1' } }],
       });
       await expect(service.current(BOOKING_ID)).resolves.toEqual({
+        expectedTtcCents: 18000,
         invoicingMode: 'generated',
         invoice: {
           invoiceNumber: 'FA-2026-0041',

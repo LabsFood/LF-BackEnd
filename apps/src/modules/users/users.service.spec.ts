@@ -1017,50 +1017,6 @@ describe('UsersService', () => {
     });
   });
 
-  describe('exportMyData', () => {
-    it("gives the person's own data only, without internal ids, and audits it", async () => {
-      jest.spyOn(service, 'ensurePersistedFromClerk').mockResolvedValue({
-        id: 'uuid-1',
-        clerkUserId: 'user_1',
-        email: 'marie@example.com',
-        fullName: 'Marie Dupont',
-        phone: null,
-        role: UserRole.client,
-        createdAt: new Date('2026-09-01T08:00:00.000Z'),
-      } as never);
-      const bookings = jest.fn().mockResolvedValue([{ reference: 'LF-2026-0001' }]);
-      const quotes = jest.fn().mockResolvedValue([]);
-      const messages = jest.fn().mockResolvedValue([{ body: 'Bonjour' }]);
-      Object.assign(prisma, {
-        booking: { findMany: bookings },
-        quote: { findMany: quotes },
-        message: { findMany: messages },
-      });
-      prisma.clientProfile.findUnique.mockResolvedValue({ allergies: ['Arachides'] });
-
-      const data = await service.exportMyData('user_1');
-
-      expect(data).toMatchObject({
-        account: { email: 'marie@example.com', fullName: 'Marie Dupont', phone: null },
-        clientProfile: { allergies: ['Arachides'] },
-        bookings: [{ reference: 'LF-2026-0001' }],
-        quotes: [],
-        messages: [{ body: 'Bonjour' }],
-      });
-      expect(data.account).not.toHaveProperty('clerkUserId');
-      expect(prisma.clientProfile.findUnique.mock.calls[0][0]).toEqual({
-        where: { userId: 'uuid-1' },
-        omit: { id: true, userId: true },
-      });
-      expect(bookings.mock.calls[0][0].where).toEqual({ clientId: 'uuid-1' });
-      expect(quotes.mock.calls[0][0].where).toEqual({ clientId: 'uuid-1' });
-      expect(messages.mock.calls[0][0].where).toEqual({ senderUserId: 'uuid-1' });
-      expect(audit.record).toHaveBeenCalledWith(
-        expect.objectContaining({ action: 'user.data_exported', subjectId: 'uuid-1' }),
-      );
-    });
-  });
-
   describe('getProfileByClerkUserId', () => {
     it('returns the chef profile for a chef user', async () => {
       jest.spyOn(service, 'ensurePersistedFromClerk').mockResolvedValue({
@@ -1392,10 +1348,14 @@ describe('UsersService', () => {
 
       const base = {
         role: UserRole.client,
-        OR: [
-          { fullName: { contains: 'Dupont', mode: 'insensitive' } },
-          { email: { contains: 'Dupont', mode: 'insensitive' } },
-          { archivedEmail: { contains: 'Dupont', mode: 'insensitive' } },
+        AND: [
+          {
+            OR: [
+              { fullName: { contains: 'Dupont', mode: 'insensitive' } },
+              { email: { contains: 'Dupont', mode: 'insensitive' } },
+              { archivedEmail: { contains: 'Dupont', mode: 'insensitive' } },
+            ],
+          },
         ],
         deletedAt: null,
       };
@@ -1404,6 +1364,17 @@ describe('UsersService', () => {
       );
       // The tabs count within the same search.
       expect(prisma.user.count).toHaveBeenCalledWith({ where: base });
+    });
+
+    it('keeps the search when an activity is chosen too', async () => {
+      await service.listClients({ search: 'dupont marie', activity: 'booked' });
+
+      const { where } = prisma.user.findMany.mock.calls[0][0];
+      expect(where.AND).toHaveLength(3);
+      expect(where.AND[1].OR[0]).toEqual({
+        fullName: { contains: 'marie', mode: 'insensitive' },
+      });
+      expect(where.AND[2]).toEqual({ bookingsAsClient: { some: SESSION } });
     });
 
     it('keeps clients with a session, or without any', async () => {
@@ -1553,6 +1524,38 @@ describe('UsersService', () => {
       );
       expect(prisma.user.count).toHaveBeenCalledWith({ where });
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('searches, filters and sorts every account, not the page', async () => {
+      await service.listUsers({
+        search: ' dupont  marie ',
+        role: UserRole.chef,
+        sort: 'name',
+        order: 'desc',
+      });
+
+      const word = (contains: string) => ({
+        OR: [
+          { fullName: { contains, mode: 'insensitive' } },
+          { email: { contains, mode: 'insensitive' } },
+        ],
+      });
+      const where = {
+        deletedAt: null,
+        role: UserRole.chef,
+        AND: [word('dupont'), word('marie')],
+      };
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where,
+          orderBy: [
+            { fullName: { sort: 'desc', nulls: 'last' } },
+            { createdAt: 'desc' },
+            { id: 'desc' },
+          ],
+        }),
+      );
+      expect(prisma.user.count).toHaveBeenCalledWith({ where });
     });
 
     it('flattens each profile to the id its admin page expects', async () => {
@@ -1880,53 +1883,6 @@ describe('UsersService', () => {
 
       await expect(service.archiveByClerkId('user_gone')).resolves.toBe(false);
       expect(prisma.$transaction).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('anonymiseArchived', () => {
-    const now = new Date('2036-12-03T04:00:00.000Z');
-    const archived = {
-      id: 'uuid-1',
-      deletedAt: new Date('2026-12-08T10:00:00.000Z'),
-      retentionUntil: new Date('2036-12-02T09:00:00.000Z'),
-      anonymisedAt: null,
-    };
-
-    it('erases identity and messages once the retention period is over', async () => {
-      prisma.user.findUnique.mockResolvedValue(archived);
-
-      await expect(service.anonymiseArchived('uuid-1', now)).resolves.toBe(true);
-
-      expect(prisma.conversation.deleteMany).toHaveBeenCalledWith({
-        where: { OR: [{ clientId: 'uuid-1' }, { supportUserId: 'uuid-1' }] },
-      });
-      expect(prisma.user.update).toHaveBeenCalledWith({
-        where: { id: 'uuid-1' },
-        data: {
-          fullName: null,
-          phone: null,
-          avatarUrl: null,
-          archivedEmail: null,
-          email: 'archived-uuid-1@deleted.invalid',
-          anonymisedAt: now,
-        },
-      });
-    });
-
-    it('waits until the retention period is over', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        ...archived,
-        retentionUntil: new Date('2037-01-01T00:00:00.000Z'),
-      });
-
-      await expect(service.anonymiseArchived('uuid-1', now)).resolves.toBe(false);
-      expect(prisma.$transaction).not.toHaveBeenCalled();
-    });
-
-    it('never touches a live account', async () => {
-      prisma.user.findUnique.mockResolvedValue({ ...archived, deletedAt: null });
-
-      await expect(service.anonymiseArchived('uuid-1', now)).resolves.toBe(false);
     });
   });
 });

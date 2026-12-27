@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { SentryCron } from '@sentry/nestjs';
 
 import { AuditService } from '../../common/audit/audit.service';
+import { eachDue } from '../../common/jobs/each-due';
 import { stackOf } from '../../common/logging/app-logger';
 import { DAY_MS } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
@@ -160,43 +161,60 @@ export class BookingDocumentsService {
     const started = Date.now();
     const since = new Date(now.getTime() - RETRY_WINDOW_MS);
     try {
-      const due = await this.prisma.booking.findMany({
-        where: {
-          contractVersion: { not: null },
-          concludedAt: { not: null, gte: since },
-          contractMailSentAt: null,
-          withdrawnAt: null,
+      const failed = (error: unknown, { id }: { id: string }) =>
+        this.logger.error(
+          { event: 'booking.contract_mail_failed', bookingId: id },
+          stackOf(error),
+        );
+      let pending = 0;
+      const sent = await eachDue(
+        ({ after, take }) =>
+          this.prisma.booking.findMany({
+            where: {
+              id: after,
+              contractVersion: { not: null },
+              concludedAt: { not: null, gte: since },
+              contractMailSentAt: null,
+              withdrawnAt: null,
+            },
+            select: CONTRACT_SELECT,
+            orderBy: { id: 'asc' },
+            take,
+          }),
+        async (booking) => {
+          const left = await this.sendContract(booking, now);
+          if (!left) pending += 1;
+          return left;
         },
-        select: CONTRACT_SELECT,
-        orderBy: { concludedAt: 'asc' },
-        take: BATCH,
-      });
-      let sent = 0;
-      for (const booking of due) {
-        if (await this.sendContract(booking, now)) sent += 1;
-      }
+        failed,
+        BATCH,
+      );
 
-      const unacknowledged = await this.prisma.booking.findMany({
-        where: { withdrawnAt: { gte: since }, withdrawalAckSentAt: null },
-        select: CONTRACT_SELECT,
-        take: BATCH,
-      });
-      let acknowledged = 0;
-      for (const booking of unacknowledged) {
-        const due = booking.withdrawalDueCents;
-        const paid = await netReceivedCents(this.prisma, booking.id);
-        const ok = await this.withdrawals.acknowledge(booking, booking.withdrawnAt!, {
-          dueCents: due,
-          refundCents: due === null ? null : Math.max(0, paid - due),
-        });
-        if (ok) acknowledged += 1;
-      }
+      const acknowledged = await eachDue(
+        ({ after, take }) =>
+          this.prisma.booking.findMany({
+            where: { id: after, withdrawnAt: { gte: since }, withdrawalAckSentAt: null },
+            select: CONTRACT_SELECT,
+            orderBy: { id: 'asc' },
+            take,
+          }),
+        async (booking) => {
+          const due = booking.withdrawalDueCents;
+          const paid = await netReceivedCents(this.prisma, booking.id);
+          return this.withdrawals.acknowledge(booking, booking.withdrawnAt!, {
+            dueCents: due,
+            refundCents: due === null ? null : Math.max(0, paid - due),
+          });
+        },
+        failed,
+        BATCH,
+      );
 
       this.logger.log({
         event: 'job.contract_mail',
         sent,
         acknowledged,
-        pending: due.length - sent,
+        pending,
         ms: Date.now() - started,
       });
       return { sent, acknowledged };

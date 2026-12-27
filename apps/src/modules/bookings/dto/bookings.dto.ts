@@ -420,6 +420,17 @@ export class NewBookingDto {
   @ValidateNested()
   @Type(() => RepeatBookingDto)
   repeat?: RepeatBookingDto;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'An id the screen makes for this booking and sends again with the same body when ' +
+      'the answer was lost: the booking already created is answered, never a second one ' +
+      'nor `SLOT_UNAVAILABLE`. A changed body needs a new id.',
+  })
+  @IsOptional()
+  @IsUUID()
+  requestId?: string;
 }
 
 export class NewBookingForClientDto extends NewBookingDto {
@@ -435,6 +446,7 @@ export class UpdateBookingDto extends PartialType(
     'consents',
     'paymentMethod',
     'repeat',
+    'requestId',
   ] as const),
 ) {
   @ApiPropertyOptional({
@@ -511,6 +523,7 @@ export class AdminUpdateBookingDto extends PartialType(
     'consents',
     'paymentMethod',
     'repeat',
+    'requestId',
   ] as const),
 ) {
   @ApiPropertyOptional({

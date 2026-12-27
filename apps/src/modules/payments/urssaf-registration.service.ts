@@ -31,7 +31,7 @@ const PROBLEM_MESSAGES: Record<string, string> = {
   TOO_LONG: 'At most 38 characters.',
 };
 
-/** Clients checked per run: method 020 allows 300 calls a minute. */
+/** Clients read at a time: method 020 allows 300 calls a minute. */
 const BATCH = 100;
 /** Under the 30 minutes between two runs, above the longest one. */
 const URSSAF_LEASE_MS = 25 * 60_000;
@@ -181,14 +181,18 @@ export class UrssafRegistrationService {
     const started = Date.now();
     const counts: Record<string, number> = {};
     try {
-      const waiting = await this.prisma.urssafLink.findMany({
-        where: { status: 'pending' },
-        distinct: ['clientId'],
-        select: { clientId: true },
-        orderBy: { requestedAt: 'asc' },
-        take: BATCH,
-      });
-      for (const { clientId } of waiting) {
+      const waiting = (after?: { gt: string }) =>
+        this.prisma.urssafLink.findMany({
+          where: { status: 'pending', clientId: after },
+          distinct: ['clientId'],
+          select: { clientId: true },
+          orderBy: { clientId: 'asc' },
+          take: BATCH,
+        });
+      // Every client, page by page: one who never accepts does not hide the next ones.
+      let page = await waiting();
+      for (let i = 0; i < page.length; i += 1) {
+        const { clientId } = page[i];
         let outcome: string;
         try {
           const idClient = await this.register(clientId);
@@ -204,6 +208,10 @@ export class UrssafRegistrationService {
           });
         }
         counts[outcome] = (counts[outcome] ?? 0) + 1;
+        if (i === BATCH - 1) {
+          page = await waiting({ gt: clientId });
+          i = -1;
+        }
       }
       this.logger.log({
         event: 'job.urssaf_links_refresh',

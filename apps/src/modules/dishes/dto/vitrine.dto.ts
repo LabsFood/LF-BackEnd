@@ -8,6 +8,7 @@ import {
   IsISO8601,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
   Matches,
   MaxLength,
@@ -67,6 +68,16 @@ export class WeekMenusQueryDto extends PaginationQueryDto {
   @IsString()
   @Matches(/^batch-cooker-(a|sur)-[a-z0-9-]{1,100}$/)
   cityPage?: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'One batch cooker (`chefProfile.id`): their card alone, kept even when they are ' +
+      'fully booked this week. For a screen that arrives with the choice already made.',
+  })
+  @IsOptional()
+  @IsUUID()
+  chef?: string;
 
   @ApiPropertyOptional({
     description:

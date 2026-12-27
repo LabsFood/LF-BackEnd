@@ -3,11 +3,18 @@
  * client, when a slot starts, and who may act in which status.
  */
 
+import type { Prisma } from '../../../generated/prisma/client';
 import { parisMinute, parisToday } from '../../../common/paris-time';
 import { netPrice } from '../../payments/payouts/net-price';
 import { TAX_CREDIT_BPS } from '../../platform-settings/pricing.constants';
 
 const BPS = 10_000;
+
+/** Nobody to answer it: the client chose no batch cooker, or theirs said no. */
+export const NEEDS_CHEF = {
+  assignedChefUserId: null,
+  status: { in: ['submitted', 'in_review', 'chef_declined', 'declined'] },
+} satisfies Prisma.QuoteWhereInput;
 
 export const MIN_NET_CENTS = 1_000; // 10 €
 export const MAX_NET_CENTS = 2_000_000; // 20 000 €

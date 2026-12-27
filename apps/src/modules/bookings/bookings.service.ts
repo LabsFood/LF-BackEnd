@@ -124,6 +124,12 @@ export interface CreatedBooking {
   endsAt: Date;
 }
 
+/** `BookingSeriesService`: the held slot this confirms, what to write with the row. */
+interface CreateOptions {
+  seriesDateId?: string;
+  onCreated?: (tx: Prisma.TransactionClient, created: CreatedBooking) => Promise<void>;
+}
+
 const HOUR_MS = 60 * 60 * 1000;
 /** An unpaid `pending` booking holds its slot this long… */
 export const HOLD_MS = 72 * HOUR_MS;
@@ -327,21 +333,43 @@ export class BookingsService {
   /**
    * A `pending` booking, priced here from the service offer. A batch cooker books for a client they already know;
    * the client accepts by paying.
+   *
+   * Sent twice with the same `requestId` (the answer was lost on the way), it answers the
+   * booking already created: otherwise the first one refuses the second its own slot.
    */
   async create(
     role: Audience,
     clerkUserId: string,
     dto: NewBookingDto & { clientId?: string },
-    /** `BookingSeriesService`: the held slot this confirms, what to write with the row. */
-    opts: {
-      seriesDateId?: string;
-      onCreated?: (
-        tx: Prisma.TransactionClient,
-        created: CreatedBooking,
-      ) => Promise<void>;
-    } = {},
+    opts: CreateOptions = {},
   ) {
     const caller = await this.caller(role, clerkUserId);
+    const already = await this.alreadyCreated(caller, dto.requestId);
+    if (already) return already;
+    try {
+      return await this.createOnce(caller, dto, opts);
+    } catch (error) {
+      // The two sent at the same time: the second is refused once the first is written.
+      const first = await this.alreadyCreated(caller, dto.requestId);
+      if (first) return first;
+      throw error;
+    }
+  }
+
+  private async alreadyCreated(caller: Caller, requestId: string | undefined) {
+    if (!requestId) return null;
+    const booking = await this.prisma.booking.findFirst({
+      where: { requestId, ...this.scope(caller) },
+      select: { id: true },
+    });
+    return booking && this.view(caller, booking.id);
+  }
+
+  private async createOnce(
+    caller: Caller,
+    dto: NewBookingDto & { clientId?: string },
+    opts: CreateOptions,
+  ) {
     const now = new Date();
     if (dto.startsAt.getTime() <= now.getTime()) {
       throw invalid('`startsAt` must be in the future.');
@@ -508,6 +536,7 @@ export class BookingsService {
         const created = await tx.booking.create({
           data: {
             reference,
+            requestId: dto.requestId ?? null,
             clientId,
             chefProfileId: offer.chefProfileId,
             serviceOfferId: offer.id,

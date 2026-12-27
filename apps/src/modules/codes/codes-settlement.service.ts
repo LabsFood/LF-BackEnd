@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
+import { eachDue } from '../../common/jobs/each-due';
 import { stackOf } from '../../common/logging/app-logger';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -12,7 +13,6 @@ import { withheldCommission } from '../payments/payouts/net-price';
 import { discountShare } from './domain/codes.rules';
 import { GiftCardLedgerService } from './gift-card-ledger.service';
 
-const BATCH = 100;
 /** The session took place, or is being argued about once it did. */
 const TOOK_PLACE = {
   notIn: ['pending', 'cancelled', 'disputed'],
@@ -36,30 +36,30 @@ export class CodesSettlementService {
   ) {}
 
   async settleGiftCards(now = new Date()): Promise<number> {
-    const due = await this.prisma.payment.findMany({
-      where: {
-        method: 'carte_cadeau',
-        status: 'pending',
-        booking: { endsAt: { lte: now }, status: TOOK_PLACE },
-      },
-      select: { id: true },
-      orderBy: { createdAt: 'asc' },
-      take: BATCH,
-    });
-    let settled = 0;
-    for (const { id } of due) {
-      try {
-        if (!(await this.settleOne(id, now))) continue;
-        settled += 1;
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.payment.findMany({
+          where: {
+            id: after,
+            method: 'carte_cadeau',
+            status: 'pending',
+            booking: { endsAt: { lte: now }, status: TOOK_PLACE },
+          },
+          select: { id: true },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async ({ id }) => {
+        if (!(await this.settleOne(id, now))) return false;
         await this.payouts.payCardNow(id);
-      } catch (error) {
+        return true;
+      },
+      (error, { id }) =>
         this.logger.error(
           { event: 'gift_card.settle_failed', paymentId: id },
           stackOf(error),
-        );
-      }
-    }
-    return settled;
+        ),
+    );
   }
 
   private settleOne(paymentId: string, now: Date): Promise<boolean> {
@@ -114,62 +114,69 @@ export class CodesSettlementService {
   }
 
   async settleReferrals(now = new Date()): Promise<number> {
-    const pending = await this.prisma.referral.findMany({
-      where: {
-        status: 'pending',
-        booking: { endsAt: { lte: now }, status: TOOK_PLACE },
-      },
-      include: {
-        sponsor: { select: { deletedAt: true } },
-        booking: {
-          select: {
-            amountTtc: true,
-            priceCents: true,
-            payments: {
-              where: {
-                purpose: 'service',
-                status: { in: ['succeeded', 'partially_refunded'] },
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.referral.findMany({
+          where: {
+            id: after,
+            status: 'pending',
+            booking: { endsAt: { lte: now }, status: TOOK_PLACE },
+          },
+          include: {
+            sponsor: { select: { deletedAt: true } },
+            booking: {
+              select: {
+                amountTtc: true,
+                priceCents: true,
+                payments: {
+                  where: {
+                    purpose: 'service',
+                    status: { in: ['succeeded', 'partially_refunded'] },
+                  },
+                  select: { amountTtc: true },
+                },
               },
-              select: { amountTtc: true },
             },
           },
-        },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async ({ booking, sponsor, ...referral }) => {
+        const paid = booking!.payments.reduce((sum, p) => sum + p.amountTtc, 0);
+        if (paid < (booking!.amountTtc ?? booking!.priceCents)) return false;
+        const rewarded = !sponsor.deletedAt && referral.sponsorBps > 0;
+        const chef = referral.sponsorRole === 'chef';
+        return this.prisma.$transaction(async (tx) => {
+          const moved = await tx.referral.updateMany({
+            where: { id: referral.id, status: 'pending' },
+            data: { status: 'settled', settledAt: now },
+          });
+          if (moved.count !== 1) return false;
+          if (!rewarded) return true;
+          await tx.codeGrant.create({
+            data: {
+              userId: referral.sponsorUserId,
+              side: chef ? 'chef' : 'client',
+              source: 'referral_sponsor',
+              kind: chef ? 'commission' : 'percent',
+              value: referral.sponsorBps,
+              referralId: referral.id,
+            },
+          });
+          await this.notifications.notify(
+            referral.sponsorUserId,
+            chef ? 'referral.rewarded_chef' : 'referral.rewarded',
+            { type: 'referral', id: referral.id },
+            tx,
+          );
+          return true;
+        });
       },
-      orderBy: { createdAt: 'asc' },
-      take: 500,
-    });
-    let settled = 0;
-    for (const { booking, sponsor, ...referral } of pending) {
-      const paid = booking!.payments.reduce((sum, p) => sum + p.amountTtc, 0);
-      if (paid < (booking!.amountTtc ?? booking!.priceCents)) continue;
-      const rewarded = !sponsor.deletedAt && referral.sponsorBps > 0;
-      const chef = referral.sponsorRole === 'chef';
-      await this.prisma.$transaction(async (tx) => {
-        const moved = await tx.referral.updateMany({
-          where: { id: referral.id, status: 'pending' },
-          data: { status: 'settled', settledAt: now },
-        });
-        if (moved.count !== 1) return;
-        settled += 1;
-        if (!rewarded) return;
-        await tx.codeGrant.create({
-          data: {
-            userId: referral.sponsorUserId,
-            side: chef ? 'chef' : 'client',
-            source: 'referral_sponsor',
-            kind: chef ? 'commission' : 'percent',
-            value: referral.sponsorBps,
-            referralId: referral.id,
-          },
-        });
-        await this.notifications.notify(
-          referral.sponsorUserId,
-          chef ? 'referral.rewarded_chef' : 'referral.rewarded',
-          { type: 'referral', id: referral.id },
-          tx,
-        );
-      });
-    }
-    return settled;
+      (error, { id }) =>
+        this.logger.error(
+          { event: 'referral.settle_failed', referralId: id },
+          stackOf(error),
+        ),
+    );
   }
 }

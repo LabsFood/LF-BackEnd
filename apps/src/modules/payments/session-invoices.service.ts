@@ -14,7 +14,12 @@ import { SupabaseService } from '../../integrations/supabase.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 import { BookingPaymentsService } from './booking-payments.service';
-import { sentToUrssaf, sessionInvoiceProblems } from './domain/session-invoice.rules';
+import {
+  invoiceExpected,
+  RECEIVED,
+  sentToUrssaf,
+  sessionInvoiceProblems,
+} from './domain/session-invoice.rules';
 import { invoicesUploaded } from './legacy-invoicing';
 import {
   assertInvoicePdf,
@@ -36,14 +41,6 @@ export interface SessionInvoiceToSave {
   /** `YYYY-MM-DD`. */
   invoiceDate: string;
 }
-
-/** What gift cards paid, or set aside, for a session. */
-const giftCardCents = (
-  payments: { method: string; status: string; amountTtc: number }[],
-): number =>
-  payments
-    .filter((p) => p.method === 'carte_cadeau' && p.status !== 'failed')
-    .reduce((sum, p) => sum + p.amountTtc, 0);
 
 /**
  * The session invoices admins upload while the platform does not invoice itself
@@ -92,12 +89,13 @@ export class SessionInvoicesService {
   ) {
     assertInvoicesUploaded(this.config);
     const booking = await this.booking(bookingId);
+    const expected = invoiceExpected(booking);
     const invoiceNumber = input.invoiceNumber.trim();
 
     const problems = sessionInvoiceProblems({
       invoiceNumber,
       invoiceDate: input.invoiceDate,
-      serviceDay: ymd(parisToday(booking.startsAt)),
+      serviceDay: ymd(parisToday(expected.from)),
       today: ymd(parisToday(new Date())),
     });
     if (problems.length > 0) {
@@ -131,7 +129,7 @@ export class SessionInvoicesService {
     const data = {
       invoiceNumber,
       invoiceDate: new Date(`${input.invoiceDate}T00:00:00.000Z`),
-      amountTtcCents: booking.amountTtc ?? booking.priceCents,
+      amountTtcCents: expected.amountTtcCents,
       currency: booking.currency,
       storagePath,
       uploadedById: admin.id,
@@ -213,6 +211,7 @@ export class SessionInvoicesService {
     const booking = await this.booking(bookingId);
     const invoice = booking.sessionInvoice;
     return {
+      expectedTtcCents: invoiceExpected(booking).amountTtcCents,
       invoicingMode: invoicesUploaded(this.config) ? 'upload' : 'generated',
       invoice: invoice
         ? {
@@ -242,8 +241,8 @@ export class SessionInvoicesService {
   }
 
   /**
-   * `GET /admin/session-invoices/missing`: the sessions paid, or held at URSSAF, with no
-   * invoice yet. Oldest session first; 200 at most.
+   * `GET /admin/session-invoices/missing`: the sessions paid, or held at URSSAF, and the
+   * late cancellation fees paid, with no invoice yet. Oldest session first; 200 at most.
    */
   async missing() {
     const bookings = await this.prisma.booking.findMany({
@@ -251,11 +250,11 @@ export class SessionInvoicesService {
         sessionInvoice: null,
         payments: {
           some: {
-            purpose: 'service',
+            purpose: { in: ['service', 'cancellation_fee'] },
             // A gift card was sold with its VAT: its part is not invoiced again.
             method: { not: 'carte_cadeau' },
             OR: [
-              { status: 'succeeded' },
+              { status: { in: [...RECEIVED] } },
               { method: 'avance_immediate', status: 'pending' },
             ],
           },
@@ -264,14 +263,21 @@ export class SessionInvoicesService {
       select: {
         id: true,
         reference: true,
+        status: true,
         startsAt: true,
         amountTtc: true,
         priceCents: true,
         client: { select: { fullName: true, email: true } },
         chefProfile: { select: { displayName: true } },
         payments: {
-          where: { purpose: 'service' },
-          select: { method: true, status: true, amountTtc: true },
+          where: { purpose: { in: ['service', 'cancellation_fee'] } },
+          select: {
+            purpose: true,
+            method: true,
+            status: true,
+            amountTtc: true,
+            paidAt: true,
+          },
         },
       },
       orderBy: { startsAt: 'asc' },
@@ -281,7 +287,9 @@ export class SessionInvoicesService {
       bookingId: b.id,
       reference: b.reference,
       startsAt: b.startsAt,
-      amountTtcCents: (b.amountTtc ?? b.priceCents) - giftCardCents(b.payments),
+      amountTtcCents: invoiceExpected(b).amountTtcCents,
+      /** `cancellation_fee`: the client cancelled late, only the fee is invoiced. */
+      kind: invoiceExpected(b).kind,
       clientName: b.client.fullName ?? b.client.email,
       chefName: b.chefProfile.displayName,
       methods: [...new Set(b.payments.map((p) => p.method))].filter(
@@ -316,12 +324,22 @@ export class SessionInvoicesService {
       where: { id: bookingId },
       select: {
         id: true,
+        status: true,
         startsAt: true,
         amountTtc: true,
         priceCents: true,
         currency: true,
         client: { select: { email: true, fullName: true } },
-        payments: { select: { method: true, metadata: true } },
+        payments: {
+          select: {
+            purpose: true,
+            method: true,
+            status: true,
+            amountTtc: true,
+            paidAt: true,
+            metadata: true,
+          },
+        },
         sessionInvoice: {
           select: {
             invoiceNumber: true,

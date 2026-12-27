@@ -9,13 +9,17 @@ import { AdminGuard } from '../../auth/admin.guard';
 import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
 import { CurrentClerkUser } from '../../auth/current-clerk-user.decorator';
 import { TAGS } from '../../common/swagger/tags';
+import { AdminAttentionService } from './admin-attention.service';
 import { StatsService } from './stats.service';
 
 @ApiBearerAuth()
 @Controller()
 @UseGuards(ClerkAuthGuard)
 export class StatsController {
-  constructor(private readonly stats: StatsService) {}
+  constructor(
+    private readonly stats: StatsService,
+    private readonly attention: AdminAttentionService,
+  ) {}
 
   @Get('me/dashboard')
   @ApiTags(TAGS.dashboards)
@@ -65,6 +69,34 @@ export class StatsController {
   @ApiClerkAuthResponses()
   meStats(@CurrentClerkUser() user: ClerkUser) {
     return this.stats.getMyStats(user.userId);
+  }
+
+  @Get('admin/attention')
+  @ApiTags(TAGS.adminDashboard)
+  @UseGuards(AdminGuard)
+  @ApiOperation({
+    summary: 'What waits for the team',
+    description:
+      'Counts only, for the bell of the console: problems reported on a prestation, ' +
+      'custom requests without a batch cooker, contested grocery lines, bank disputes on ' +
+      'groceries, prestations URSSAF refused and still owed, registrations URSSAF ' +
+      'refused, and CESU whose receipt nobody confirmed.',
+  })
+  @ApiOkResponse({
+    description: 'One number per queue.',
+    example: {
+      openIssues: 1,
+      quotesNeedingChef: 2,
+      contestedGroceryLines: 1,
+      groceryDisputes: 0,
+      urssafRefused: 1,
+      urssafRegistrationsFailed: 0,
+      cesuToConfirm: 3,
+    },
+  })
+  @ApiAdminAuthResponses()
+  adminAttention() {
+    return this.attention.read();
   }
 
   @Get('admin/dashboard')

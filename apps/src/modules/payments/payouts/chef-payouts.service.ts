@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 
 import { AuditService } from '../../../common/audit/audit.service';
+import { eachDue } from '../../../common/jobs/each-due';
 import type { ChefTier, PaymentMethod, Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { chefTierLabels } from '../../platform-settings/chef-tiers';
@@ -35,6 +36,11 @@ const BANK_METHODS: PaymentMethod[] = ['cesu', 'avance_immediate'];
 const PAYOUT_METHODS: PaymentMethod[] = [...BANK_METHODS, 'cb', 'carte_cadeau'];
 /** Paid out by Stripe transfer; a gift card from the balance, since it has no charge. */
 const TRANSFER_METHODS: PaymentMethod[] = ['cb', 'carte_cadeau'];
+
+/** Left to the webhook that is paying it. */
+const CARD_RETRY_AFTER_MS = 30 * 60_000;
+/** Stripe forgets an idempotency key after 24 h: past this, its transfers are read. */
+const KEY_LIFE_MS = 20 * 3_600_000;
 
 type PayoutActor = { type: 'admin'; userId: string } | { type: 'system' };
 
@@ -537,6 +543,48 @@ export class ChefPayoutsService {
   }
 
   /**
+   * The card payments whose net could not leave: the client paid before the batch
+   * cooker's Stripe account was ready, their legal identity was missing, Stripe was
+   * silent. Paid as soon as nothing stands in the way. Card lines only: a gift card line
+   * may already have been paid by bank transfer.
+   */
+  payWaitingCards(now = new Date()): Promise<number> {
+    if (!this.stripe.configured) return Promise.resolve(0);
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.chefPayout.findMany({
+          where: {
+            id: after,
+            status: 'payable',
+            method: 'cb',
+            createdAt: { lte: new Date(now.getTime() - CARD_RETRY_AFTER_MS) },
+            chefProfile: {
+              stripeAccountId: { not: null },
+              stripeChargesEnabled: true,
+              stripePayoutsEnabled: true,
+            },
+          },
+          select: { id: true, chefProfileId: true, paymentId: true },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async (payout) => {
+        if ((await this.statements.blockers(payout.chefProfileId)).length > 0) {
+          return false;
+        }
+        await this.settle({ type: 'system' }, payout.chefProfileId, [payout.id]);
+        return true;
+      },
+      (error, payout) =>
+        this.logger.error({
+          event: 'payout.card_transfer_failed',
+          paymentId: payout.paymentId,
+          reason: error instanceof Error ? error.message : 'unknown error',
+        }),
+    );
+  }
+
+  /**
    * A refund takes the same share off the batch cooker's net (MajorD, 27/12), at the
    * rates frozen on the payout. Not paid yet: the payout is worked out again on what is
    * left, or dropped when nothing is. Paid by Stripe: the share is taken back from that
@@ -749,6 +797,7 @@ export class ChefPayoutsService {
         id: true,
         method: true,
         netCents: true,
+        createdAt: true,
         payment: {
           select: {
             stripeChargeId: true,
@@ -774,6 +823,11 @@ export class ChefPayoutsService {
     }
     for (const card of cardLines) {
       if (card.netCents <= 0) continue;
+      const already = await this.formerTransfer(card);
+      if (already) {
+        transfers.set(card.id, already);
+        continue;
+      }
       const transfer = await this.stripe.getClient().transfers.create(
         {
           amount: card.netCents,
@@ -792,6 +846,19 @@ export class ChefPayoutsService {
       transfers.set(card.id, transfer.id);
     }
     return transfers;
+  }
+
+  /** A transfer already made for an old line, whose payout could not be marked paid. */
+  private async formerTransfer(card: {
+    id: string;
+    createdAt: Date;
+    payment: { bookingId: string };
+  }): Promise<string | null> {
+    if (Date.now() - card.createdAt.getTime() < KEY_LIFE_MS) return null;
+    const { data } = await this.stripe
+      .getClient()
+      .transfers.list({ transfer_group: card.payment.bookingId, limit: 100 });
+    return data.find((t) => t.metadata?.chefPayoutId === card.id)?.id ?? null;
   }
 
   /** Every line still to pay, all batch cookers, for the day's export. */
