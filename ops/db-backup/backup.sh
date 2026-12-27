@@ -34,3 +34,7 @@ AWS_DEFAULT_REGION=auto aws s3 cp "$file" "s3://${R2_BUCKET}/${PREFIX}/${stamp}.
 
 rm -f "$file"
 echo "backup: done ${PREFIX}/${stamp}.dump.age"
+
+# After the database, never instead of it: if this fails, the dump is already safe and
+# the run still shows as failed.
+BACKUP_ENDPOINT="$endpoint" /usr/local/bin/files.sh
