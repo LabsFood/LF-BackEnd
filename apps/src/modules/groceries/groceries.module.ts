@@ -11,7 +11,13 @@ import {
   GroceriesController,
 } from './groceries.controller';
 import { GroceriesCron } from './groceries.cron';
-import { GroceriesService } from './groceries.service';
+import { GroceriesAccessService } from './groceries-access.service';
+import { GroceryCardService } from './grocery-card.service';
+import { GroceryHoldsService } from './grocery-holds.service';
+import { GroceryNoticeService } from './grocery-notice.service';
+import { GroceryReceiptsService } from './grocery-receipts.service';
+import { GrocerySettlementService } from './grocery-settlement.service';
+import { GroceryDisputesService } from './grocery-disputes.service';
 import { GroceriesStripe } from './groceries-stripe';
 
 /**
@@ -27,7 +33,17 @@ import { GroceriesStripe } from './groceries-stripe';
     CodesCoreModule,
   ],
   controllers: [GroceriesController, AdminGroceriesController, BrevoWebhookController],
-  providers: [GroceriesService, GroceriesStripe, GroceriesCron],
-  exports: [GroceriesService],
+  providers: [
+    GroceriesAccessService,
+    GroceryCardService,
+    GroceryHoldsService,
+    GroceryNoticeService,
+    GroceryReceiptsService,
+    GrocerySettlementService,
+    GroceryDisputesService,
+    GroceriesStripe,
+    GroceriesCron,
+  ],
+  exports: [GroceryCardService, GroceryHoldsService, GroceryDisputesService],
 })
 export class GroceriesModule {}

@@ -91,6 +91,10 @@ The `*.integration.spec.ts` suites run in CI on a throwaway Postgres (`ci.yml`, 
 database »); locally each is skipped until its `…_IT_DB` variable names a migrated database.
 A job that reads rows « due » goes through `eachDue` (`common/jobs/each-due.ts`), never a plain
 `take`: rows that wait would hide the ones behind.
+A job is declared with `MonitoredCron`, and calls `jobFailed(error)` wherever it catches an
+error to go on: without it Sentry marks the run as a success. A status and the bell that
+tells of it are written together (`moveAndTell`); a number that must not repeat is taken
+under a lock (`common/numbering.ts`).
 
 ### Auth testing without Clerk
 
@@ -152,6 +156,9 @@ Change register: [`docs/evolution/payments-stripe-cb-evolution.md`](docs/evoluti
   (`account.updated` comes from a second, "Connected accounts" Dashboard endpoint).
   Commission: the admin setting, falling back to `PAYMENTS_COMMISSION_RATE_BPS=1500` (15 % HT)
   and `PAYMENTS_COMMISSION_VAT_RATE_BPS=2000`.
+- VAT of a prestation: `platform_settings.service_vat_rates`, dated periods read through
+  `payouts/service-vat.ts` (default 10 %). A new rate is a new period, never a deploy; a
+  payment keeps the rate of its day.
 
 Local webhook loop:
 
@@ -426,7 +433,7 @@ Lab's Food team. In-house (Stream was dropped): module `modules/messaging/`.
 | Actor                    | Routes                                                                                                                                                                              |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Client or batch cooker   | `GET\|POST /me/conversations`, `POST /me/conversations/support`, `GET .../unread-count`, `GET .../:id`, `GET\|POST .../:id/messages`, `POST .../:id/read`, `.../:id/attachments/…` |
-| Admin                    | `GET /admin/conversations[?type=&filter=unread\|flagged]`, `GET .../counts`, `POST .../support`, `GET .../:id`, `GET\|POST .../:id/messages`, `POST .../:id/read\|unread`, `.../dismiss-flag` |
+| Admin                    | `GET /admin/conversations[?type=&filter=unread\|flagged&q=]` (`q` searches every thread), `GET .../counts`, `POST .../support`, `GET .../:id`, `GET\|POST .../:id/messages`, `POST .../:id/read\|unread`, `.../dismiss-flag` |
 
 ### Batch cookers in the back office (LF-0164)
 
@@ -625,7 +632,7 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
   (for a client the batch cooker already knows) and `POST /admin/bookings`
   (availability not checked, audited) make it `pending`, priced on the server:
   paying it confirms it, and unpaid it holds the slot 72 h before it is
-  cancelled. **Except a batch cooker's** (`POST /chef/bookings`, MajorD 15/12): it
+  cancelled (both sides told, bell and e-mail). **Except a batch cooker's** (`POST /chef/bookings`, MajorD 15/12): it
   is a proposal (`bookings.proposal_accept_by`) the client accepts
   (`POST /me/bookings/:id/proposal/accept`, booking boxes in the body) or declines
   (`…/proposal/decline`) within 72 h, cut 12 h before the start (24 h ahead at

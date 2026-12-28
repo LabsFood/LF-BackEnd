@@ -12,7 +12,7 @@ import type { DishesService } from '../dishes/dishes.service';
 import type { IngredientEnrichmentService } from '../ingredients/ingredient-enrichment.service';
 import type { Extraction, ExtractedRecipe } from './extraction/schema';
 import type { RecipeImportStorageService } from './recipe-import-storage.service';
-import { RecipeImportService } from './recipe-import.service';
+import { IMPORTS_PER_MONTH, RecipeImportService } from './recipe-import.service';
 
 const CHEF = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
@@ -60,7 +60,8 @@ function setup(
     extraction?: Extraction;
     gatewayError?: Error;
     settings?: unknown;
-    counts?: [number, number];
+    /** Aujourd'hui, en cours, ce mois-ci. */
+    counts?: number[];
     existing?: { id: string; name: string }[];
     sheets?: {
       links: Map<string, string>;
@@ -378,6 +379,11 @@ describe('RecipeImportService', () => {
       .create('clerk', { sourceType: 'title', title: 'Tarte' })
       .catch((e: unknown) => e);
     expect((error as HttpException).getStatus()).toBe(429);
+
+    const month = setup({ counts: [0, 0, IMPORTS_PER_MONTH] });
+    await expect(
+      month.service.create('clerk', { sourceType: 'title', title: 'Tarte' }),
+    ).rejects.toMatchObject({ response: { code: 'RECIPE_IMPORT_QUOTA' } });
   });
 
   it('ne montre pas l’import d’un autre cuisinier', async () => {

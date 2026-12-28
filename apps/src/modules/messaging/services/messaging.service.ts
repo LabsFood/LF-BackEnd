@@ -1,3 +1,4 @@
+import { trackWork } from '../../../common/background';
 import {
   ConflictException,
   ForbiddenException,
@@ -494,8 +495,8 @@ export class MessagingService {
         data: { conversationId: conversation.id, message: toAdminMessageView(message) },
       },
     });
-    if (alertTeam) void this.alertTeam(conversation, message.body);
-    void this.pushToOthers(conversation, sender);
+    if (alertTeam) void trackWork(this.alertTeam(conversation, message.body));
+    void trackWork(this.pushToOthers(conversation, sender));
 
     return { message, masked };
   }

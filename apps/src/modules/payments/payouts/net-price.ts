@@ -1,4 +1,7 @@
+import { parisToday } from '../../../common/paris-time';
+import { isFrenchPublicHoliday } from '../../bookings/domain/withdrawal.rules';
 import { cesuFeeCents } from '../../platform-settings/cesu-fee';
+import { serviceVatRateBps } from './service-vat';
 
 /**
  * The « prix net » formula (MajorD, 25/11/2026): Lab’s Food sells the
@@ -15,13 +18,6 @@ import { cesuFeeCents } from '../../platform-settings/cesu-fee';
  */
 
 const BPS = 10_000;
-
-/**
- * VAT on home meal preparation sold as a "service à la personne": 10 %
- * (https://entreprendre.service-public.gouv.fr/vosdroits/F31596, confirmed by MajorD
- * 25/11/2026). The rate in force when a payout is created is frozen on it.
- */
-export const SERVICE_VAT_RATE_BPS = 1000;
 
 export interface NetPriceInput {
   amountTtcCents: number;
@@ -100,7 +96,14 @@ export function netPrice(input: NetPriceInput): NetPrice {
 /** Two working days after receipt, a payout not made yet is late. */
 export const PAYOUT_LATE_AFTER_WORKING_DAYS = 2;
 
-/** Whether `receivedAt` is more than `days` working days (Mon-Fri) before `now`. */
+/** Monday to Friday, French public holidays aside, on the Paris calendar. */
+function isWorkingDay(at: Date): boolean {
+  const day = parisToday(at);
+  const weekday = day.getUTCDay();
+  return weekday !== 0 && weekday !== 6 && !isFrenchPublicHoliday(day);
+}
+
+/** Whether `receivedAt` is more than `days` working days before `now`. */
 export function isLate(
   receivedAt: Date,
   now: Date,
@@ -110,8 +113,7 @@ export function isLate(
   const cursor = new Date(receivedAt);
   while (cursor < now) {
     cursor.setUTCDate(cursor.getUTCDate() + 1);
-    const day = cursor.getUTCDay();
-    if (day !== 0 && day !== 6 && cursor <= now) counted += 1;
+    if (cursor <= now && isWorkingDay(cursor)) counted += 1;
     if (counted > days) return true;
   }
   return false;
@@ -119,7 +121,7 @@ export function isLate(
 
 /**
  * The day a payout received at `receivedAt` is due: the `days`-th working day
- * (Mon-Fri) after it, the same count `isLate` uses. Shown to the batch cooker as
+ * after it, the same count `isLate` uses. Shown to the batch cooker as
  * « prévu au plus tard le … ».
  */
 export function payoutDueBy(
@@ -130,8 +132,7 @@ export function payoutDueBy(
   const cursor = new Date(receivedAt);
   while (counted < days) {
     cursor.setUTCDate(cursor.getUTCDate() + 1);
-    const day = cursor.getUTCDay();
-    if (day !== 0 && day !== 6) counted += 1;
+    if (isWorkingDay(cursor)) counted += 1;
   }
   return cursor;
 }
@@ -146,11 +147,12 @@ export function withheldCommission(
   rateBps: number,
   discountTtcCents = 0,
 ) {
-  const basisAmountCents = htOf(amountTtcCents, SERVICE_VAT_RATE_BPS);
+  const vatRateBps = serviceVatRateBps();
+  const basisAmountCents = htOf(amountTtcCents, vatRateBps);
   const { commissionCents: amountHtCents } = offeredCommission(
     amountTtcCents,
     discountTtcCents,
-    SERVICE_VAT_RATE_BPS,
+    vatRateBps,
     rateBps,
   );
   return {

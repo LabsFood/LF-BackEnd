@@ -9,12 +9,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { CARD_ONLY_OUTSIDE_FRANCE } from '../../common/commune.rules';
 import { cardOnlyForClient } from '../users/french-tax-resident';
 import { AuditService } from '../../common/audit/audit.service';
 import { withJobLease } from '../../common/jobs/job-lease';
+import { MonitoredCron } from '../../common/jobs/monitored-cron';
+import { parisToday, ymd } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TAX_CREDIT_BPS } from '../platform-settings/pricing.constants';
@@ -49,7 +50,8 @@ import { invoicesUploaded } from './legacy-invoicing';
 import { assertMethodCombinable } from './payment-mix';
 import { PaymentIncidentsService } from './payment-incidents.service';
 import { PaymentsService } from './payments.service';
-import { htOf, SERVICE_VAT_RATE_BPS, withheldCommission } from './payouts/net-price';
+import { htOf, withheldCommission } from './payouts/net-price';
+import { serviceVatRateBps } from './payouts/service-vat';
 import { sasIdentity } from './sas-identity';
 
 const BPS = 10_000;
@@ -279,6 +281,8 @@ export class BookingPaymentsService {
       });
     }
 
+    const vatRateBps = serviceVatRateBps();
+    const htCents = htOf(coverage.amountTtcCents, vatRateBps);
     return {
       bookingId: booking.id,
       reference: booking.reference,
@@ -287,7 +291,7 @@ export class BookingPaymentsService {
       startsAt: booking.startsAt,
       status: await this.state(booking, coverage.fullyCovered),
       // The day the prestation ends is the day its payment falls due.
-      dueAt: booking.endsAt.toISOString().slice(0, 10),
+      dueAt: ymd(parisToday(booking.endsAt)),
       amounts: {
         totalCents: coverage.amountTtcCents,
         paidCents: coverage.coveredAmountCents,
@@ -297,11 +301,9 @@ export class BookingPaymentsService {
           : coverage.amountTtcCents - afterTaxCredit(coverage.amountTtcCents),
         // The HT / VAT split of the total, made as the invoice will make it (`htOf`,
         // rate in force): the screen shows it before payment and never computes it.
-        htCents: htOf(coverage.amountTtcCents, SERVICE_VAT_RATE_BPS),
-        vatCents:
-          Math.max(0, coverage.amountTtcCents) -
-          htOf(coverage.amountTtcCents, SERVICE_VAT_RATE_BPS),
-        vatRateBps: SERVICE_VAT_RATE_BPS,
+        htCents,
+        vatCents: Math.max(0, coverage.amountTtcCents) - htCents,
+        vatRateBps,
         currency: booking.currency.toLowerCase(),
       },
       methods,
@@ -618,7 +620,7 @@ export class BookingPaymentsService {
 
   /** Every 30 min, with the API: sends the deferred requests and settles the answers. */
   @Cron(CronExpression.EVERY_30_MINUTES, { name: 'urssaf-payments-refresh' })
-  @SentryCron('urssaf-payments-refresh', {
+  @MonitoredCron('urssaf-payments-refresh', {
     checkinMargin: 10,
     maxRuntime: 10,
     failureIssueThreshold: 2,
@@ -775,7 +777,6 @@ export class BookingPaymentsService {
         client: { select: { id: true, fullName: true, email: true } },
       },
       orderBy: [{ status: 'asc' }, { requestedAt: 'desc' }],
-      take: 200,
     });
     return links.map((link) => ({
       ...this.linkView(link),
@@ -927,7 +928,6 @@ export class BookingPaymentsService {
         },
       },
       orderBy: { createdAt: 'desc' },
-      take: 200,
     });
     const uploaded = invoicesUploaded(this.config);
     return payments.map((payment) => {

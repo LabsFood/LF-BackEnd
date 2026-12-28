@@ -201,32 +201,32 @@ export class ChefApplicationsAdminService {
    * who sent a document since (a renewal), reviewed from their batch cooker page.
    */
   async counts() {
-    const live: Prisma.ChefApplicationWhereInput = { chefProfileId: { not: null } };
-    const count = (...where: Prisma.ChefApplicationWhereInput[]) =>
-      this.prisma.chefApplication.count({ where: { AND: [live, ...where] } });
-    const [
-      all,
-      submitted,
-      changesRequested,
-      rejected,
-      pendingDocuments,
-      approvedPending,
-    ] = await Promise.all([
-      count(IN_QUEUE),
-      count({ status: ChefApplicationStatus.submitted }),
-      count({ status: ChefApplicationStatus.changes_requested }),
-      count({ status: ChefApplicationStatus.rejected }),
-      count(IN_QUEUE, HAS_PENDING_DOCUMENTS),
-      count({ status: ChefApplicationStatus.approved }, HAS_PENDING_DOCUMENTS),
-    ]);
-    return {
-      all,
-      submitted,
-      changesRequested,
-      rejected,
-      pendingDocuments,
-      approvedWithPendingDocuments: approvedPending,
-    };
+    // One read of the table: the console asks for these numbers all day long.
+    const pending = Prisma.sql`EXISTS (
+      SELECT 1 FROM chef_documents d
+      WHERE d.chef_profile_id = a.chef_profile_id
+        AND d.status::text IN (${Prisma.join(AWAITING_DECISION)}))`;
+    const [row] = await this.prisma.$queryRaw<
+      {
+        all: number;
+        submitted: number;
+        changesRequested: number;
+        rejected: number;
+        pendingDocuments: number;
+        approvedWithPendingDocuments: number;
+      }[]
+    >`
+      SELECT
+        count(*) FILTER (WHERE a.status <> 'approved')::int AS "all",
+        count(*) FILTER (WHERE a.status = 'submitted')::int AS "submitted",
+        count(*) FILTER (WHERE a.status = 'changes_requested')::int AS "changesRequested",
+        count(*) FILTER (WHERE a.status = 'rejected')::int AS "rejected",
+        count(*) FILTER (WHERE a.status <> 'approved' AND ${pending})::int AS "pendingDocuments",
+        count(*) FILTER (WHERE a.status = 'approved' AND ${pending})::int
+          AS "approvedWithPendingDocuments"
+      FROM chef_applications a
+      WHERE a.chef_profile_id IS NOT NULL`;
+    return row;
   }
 
   /**

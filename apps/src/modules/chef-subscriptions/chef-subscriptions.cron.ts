@@ -1,6 +1,6 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { stackOf } from '../../common/logging/app-logger';
 import type { Prisma } from '../../generated/prisma/client';
@@ -34,7 +34,7 @@ export class ChefSubscriptionsCron {
   ) {}
 
   @Cron(CronExpression.EVERY_HOUR, { name: 'chef-subscriptions' })
-  @SentryCron('chef-subscriptions', {
+  @MonitoredCron('chef-subscriptions', {
     checkinMargin: 10,
     maxRuntime: 20,
     failureIssueThreshold: 2,
@@ -182,6 +182,7 @@ export class ChefSubscriptionsCron {
         await work(row);
         done += 1;
       } catch (error) {
+        jobFailed(error);
         this.logger.error(
           { event: 'chef_subscription.job_failed', chefProfileId: row.chefProfileId },
           stackOf(error),

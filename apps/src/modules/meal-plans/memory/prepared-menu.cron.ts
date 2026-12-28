@@ -1,6 +1,6 @@
+import { jobFailed, MonitoredCron } from '../../../common/jobs/monitored-cron';
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { stackOf } from '../../../common/logging/app-logger';
 import { runInJobContext } from '../../../common/logging/request-context';
@@ -41,7 +41,7 @@ export class PreparedMenuCron {
   ) {}
 
   @Cron('0 8 * * 0', { name: 'prepared-menus', timeZone: 'Europe/Paris' })
-  @SentryCron('prepared-menus', {
+  @MonitoredCron('prepared-menus', {
     checkinMargin: 30,
     maxRuntime: 120,
     failureIssueThreshold: 1,
@@ -84,6 +84,7 @@ export class PreparedMenuCron {
       try {
         if (await this.prepare(userId, now)) prepared += 1;
       } catch (error) {
+        jobFailed(error);
         this.logger.error(
           { event: 'prepared_menu.failed', clientId: userId },
           stackOf(error),

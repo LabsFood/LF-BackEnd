@@ -415,6 +415,7 @@ model BookingSeries {
 
   @@index([clientId, endedAt], map: "ix_booking_series_client_id")
   @@index([chefProfileId, endedAt], map: "ix_booking_series_chef_profile_id")
+  @@index([serviceOfferId], map: "ix_booking_series_service_offer_id")
   @@map("booking_series")
 }
 
@@ -621,6 +622,7 @@ model Meal {
   @@index([variantOfId], map: "ix_meals_variant_of_id")
   @@index([reviewPendingSince], map: "ix_meals_review_pending_since")
   @@index([expressQuoteId], map: "ix_meals_express_quote_id")
+  @@index([importedFromId], map: "ix_meals_imported_from_id")
   @@map("meals")
 }
 
@@ -683,6 +685,7 @@ model BookingMeal {
 
   @@id([bookingId, mealId])
   @@index([mealId], map: "ix_booking_meals_meal_id")
+  @@index([mealId, recipeVersion], map: "ix_booking_meals_meal_id_recipe_version")
   @@map("booking_meals")
 }
 
@@ -1013,6 +1016,7 @@ model ChefApplication {
 
   @@index([status, submittedAt], map: "ix_chef_applications_status_submitted_at")
   @@index([email], map: "ix_chef_applications_email")
+  @@index([decidedByUserId], map: "ix_chef_applications_decided_by_user_id")
   @@map("chef_applications")
 }
 
@@ -1057,6 +1061,7 @@ model ChefDocument {
 
   @@unique([chefProfileId, type, version], map: "uq_chef_documents_chef_profile_type_version")
   @@index([status, expiresOn], map: "ix_chef_documents_status_expires_on")
+  @@index([decidedByUserId], map: "ix_chef_documents_decided_by_user_id")
   @@map("chef_documents")
 }
 
@@ -1086,6 +1091,7 @@ model AuditLog {
 
   @@index([subjectId, createdAt], map: "ix_audit_log_subject")
   @@index([action, createdAt], map: "ix_audit_log_action")
+  @@index([actorUserId], map: "ix_audit_log_actor_user_id")
   @@map("audit_log")
 }
 
@@ -1305,6 +1311,9 @@ model CatalogIngredient {
   // live in the migration: Prisma cannot express them.
   @@index([chefProfileId], map: "ix_catalog_ingredients_chef_profile_id")
   @@index([status], map: "ix_catalog_ingredients_status")
+  @@index([createdByUserId], map: "ix_catalog_ingredients_created_by_user_id")
+  @@index([reviewedByUserId], map: "ix_catalog_ingredients_reviewed_by_user_id")
+  @@index([mergedIntoId], map: "ix_catalog_ingredients_merged_into_id")
   @@map("catalog_ingredients")
 }
 
@@ -1436,6 +1445,7 @@ model Message {
 
   @@unique([conversationId, senderUserId, clientMessageId], map: "uq_messages_client_message_id")
   @@index([conversationId, createdAt], map: "ix_messages_conversation_created_at")
+  @@index([senderUserId], map: "ix_messages_sender_user_id")
   @@map("messages")
 }
 
@@ -1458,6 +1468,7 @@ model MessageAttachment {
 
   @@index([messageId], map: "ix_message_attachments_message_id")
   @@index([conversationId], map: "ix_message_attachments_conversation_id")
+  @@index([uploaderUserId], map: "ix_message_attachments_uploader_user_id")
   @@map("message_attachments")
 }
 
@@ -1505,6 +1516,7 @@ model ContactMessageReply {
   sentBy         User?          @relation("ContactReplySender", fields: [sentByUserId], references: [id], onDelete: SetNull, onUpdate: NoAction, map: "fk_contact_message_replies_sent_by_user_id")
 
   @@index([contactMessageId], map: "ix_contact_message_replies_contact_message_id")
+  @@index([sentByUserId], map: "ix_contact_message_replies_sent_by_user_id")
   @@map("contact_message_replies")
 }
 
@@ -1556,6 +1568,7 @@ model Payment {
   /// "reconcile" the schema by dropping it.
   @@index([bookingId], map: "ix_payments_booking_id")
   @@index([status], map: "ix_payments_status")
+  @@index([giftCardId], map: "ix_payments_gift_card_id")
   @@map("payments")
 }
 
@@ -1736,6 +1749,7 @@ model CesuSettlement {
   confirmedBy           User?                @relation("CesuSettlementConfirmedBy", fields: [confirmedByUserId], references: [id], map: "fk_cesu_settlements_confirmed_by_user_id")
 
   @@index([status], map: "ix_cesu_settlements_status")
+  @@index([confirmedByUserId], map: "ix_cesu_settlements_confirmed_by_user_id")
   @@map("cesu_settlements")
 }
 
@@ -2188,6 +2202,7 @@ model BookingReschedule {
 
   @@index([bookingId, createdAt], map: "ix_booking_reschedules_booking_created_at")
   @@index([status, expiresAt], map: "ix_booking_reschedules_status_expires_at")
+  @@index([proposedByUserId], map: "ix_booking_reschedules_proposed_by_user_id")
   @@map("booking_reschedules")
 }
 
@@ -2781,6 +2796,7 @@ model Review {
   @@index([chefProfileId, status, createdAt], map: "ix_reviews_chef_status_created_at")
   @@index([reportedAt], map: "ix_reviews_reported_at")
   @@index([authorId], map: "ix_reviews_author_id")
+  @@index([moderatedByUserId], map: "ix_reviews_moderated_by_user_id")
   @@map("reviews")
 }
 
@@ -2992,6 +3008,7 @@ model MealPlan {
 
   @@index([clientId], map: "ix_meal_plans_client_id")
   @@index([chefProfileId], map: "ix_meal_plans_chef_profile_id")
+  @@index([serviceOfferId], map: "ix_meal_plans_service_offer_id")
   @@map("meal_plans")
 }
 

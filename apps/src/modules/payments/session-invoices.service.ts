@@ -281,7 +281,6 @@ export class SessionInvoicesService {
         },
       },
       orderBy: { startsAt: 'asc' },
-      take: 200,
     });
     return bookings.map((b) => ({
       bookingId: b.id,

@@ -16,7 +16,8 @@ import {
   type UrssafRequestState,
 } from './domain/urssaf-tracking.rules';
 import { invoicesUploaded } from './legacy-invoicing';
-import { htOf, SERVICE_VAT_RATE_BPS } from './payouts/net-price';
+import { htOf } from './payouts/net-price';
+import { serviceVatRateBps } from './payouts/service-vat';
 import { UrssafGateway } from './urssaf.gateway';
 import { UrssafRegistrationService } from './urssaf-registration.service';
 
@@ -500,7 +501,7 @@ export class UrssafTrackingService {
         deferred: !!tracking.lastDeferredAt,
       }),
       gateway,
-      amount: this.amount(p.amountTtc),
+      amount: this.amount(p.amountTtc, p.createdAt),
       urssafReference: reference,
       invoiceNumber:
         p.invoice?.invoiceNumber ?? p.booking.sessionInvoice?.invoiceNumber ?? null,
@@ -523,11 +524,12 @@ export class UrssafTrackingService {
   }
 
   /** HT, VAT rate and TTC: the rate the request is sent to URSSAF under. */
-  private amount(ttcCents: number) {
+  private amount(ttcCents: number, at?: Date) {
+    const vatRateBps = serviceVatRateBps(at);
     return {
       ttcCents,
-      htCents: htOf(ttcCents, SERVICE_VAT_RATE_BPS),
-      vatRateBps: SERVICE_VAT_RATE_BPS,
+      htCents: htOf(ttcCents, vatRateBps),
+      vatRateBps,
     };
   }
 }

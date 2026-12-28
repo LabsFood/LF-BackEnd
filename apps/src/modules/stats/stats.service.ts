@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { BookingStatus } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SERVICE_VAT_RATE_BPS } from '../payments/payouts/net-price';
+import { serviceVatPeriods } from '../payments/payouts/service-vat';
 import { CUSTOM_OFFER_NAME } from '../quotes/quote-offers.service';
 import { UsersService } from '../users/users.service';
 
@@ -141,8 +141,14 @@ export class StatsService {
         SUM(ROUND(kept * 10000.0 / (10000 + "vatRateBps")))::float8 AS ht
       FROM (
         SELECT p.amount_ttc - COALESCE(p.refunded_amount, 0) AS kept,
-          COALESCE(c.vat_rate_bps, o.vat_rate_bps, ${SERVICE_VAT_RATE_BPS})::int
-            AS "vatRateBps"
+          COALESCE(c.vat_rate_bps, o.vat_rate_bps, (
+            SELECT v."rateBps"
+            FROM jsonb_to_recordset(${JSON.stringify(serviceVatPeriods())}::jsonb)
+              AS v("from" date, "rateBps" int)
+            WHERE v."from" <= (COALESCE(p.paid_at, p.created_at) AT TIME ZONE 'Europe/Paris')
+            ORDER BY v."from" DESC
+            LIMIT 1
+          ))::int AS "vatRateBps"
         FROM payments p
         LEFT JOIN chef_payouts o ON o.payment_id = p.id
         LEFT JOIN booking_cancellation_charges c ON c.payment_id = p.id

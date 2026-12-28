@@ -49,3 +49,35 @@ describe('MessagingAdminService.markUnread', () => {
     expect(prisma.conversation.update).not.toHaveBeenCalled();
   });
 });
+
+describe('MessagingAdminService.list', () => {
+  it('searches every thread, by person or by prestation, each word on its own', async () => {
+    const findMany = jest.fn().mockResolvedValue([]);
+    const pair = { clientId: 'c1', chefProfileId: 'p1' };
+    const service = new MessagingAdminService(
+      {
+        conversation: { findMany, count: jest.fn().mockResolvedValue(0) },
+        booking: {
+          findMany: jest.fn(({ where }: { where: { reference: { contains: string } } }) =>
+            Promise.resolve(where.reference.contains === 'LF-26' ? [pair] : []),
+          ),
+        },
+      } as never,
+      {} as UsersService,
+      { pairBookings: jest.fn().mockResolvedValue(new Map()) } as never,
+      {} as MessagingStorageService,
+      {} as MessagingEventsService,
+      {} as AuditService,
+    );
+    await service.list({ type: 'chef_client', q: 'sophie LF-26' });
+    const [{ where }] = findMany.mock.calls[0] as [
+      { where: { AND: { OR: Record<string, unknown>[] }[] } },
+    ];
+    const text = { contains: 'sophie', mode: 'insensitive' };
+    expect(where.AND).toHaveLength(2);
+    expect(where.AND[0].OR).toContainEqual({
+      client: { OR: [{ fullName: text }, { email: text }] },
+    });
+    expect(where.AND[1].OR).toContainEqual(pair);
+  });
+});

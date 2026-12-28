@@ -1,6 +1,6 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { stackOf } from '../../common/logging/app-logger';
@@ -25,7 +25,7 @@ export class AccountRetentionCron {
   ) {}
 
   @Cron(CronExpression.EVERY_DAY_AT_4AM, { name: 'account-retention-daily' })
-  @SentryCron('account-retention-daily', { checkinMargin: 30, maxRuntime: 30 })
+  @MonitoredCron('account-retention-daily', { checkinMargin: 30, maxRuntime: 30 })
   async runDaily(now = new Date()): Promise<number> {
     const due = await this.prisma.user.findMany({
       where: {
@@ -49,6 +49,7 @@ export class AccountRetentionCron {
           metadata: { reason: 'retention-ended' },
         });
       } catch (error) {
+        jobFailed(error);
         this.logger.error({ event: 'user.anonymise_failed', userId: id }, stackOf(error));
       }
     }
@@ -56,6 +57,7 @@ export class AccountRetentionCron {
       const erased = await this.erasure.eraseWithoutAccount(now);
       this.logger.log({ event: 'job.people_without_account_erased', ...erased });
     } catch (error) {
+      jobFailed(error);
       this.logger.error({ event: 'job.people_without_account_failed' }, stackOf(error));
     }
     if (done > 0) this.logger.log(`Anonymised ${done} archived account(s)`);

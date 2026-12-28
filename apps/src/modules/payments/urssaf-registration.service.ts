@@ -1,3 +1,4 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import {
   Injectable,
   Logger,
@@ -5,7 +6,6 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { withJobLease } from '../../common/jobs/job-lease';
@@ -158,7 +158,7 @@ export class UrssafRegistrationService {
 
   /** Every 30 min: registers and checks the clients whose links wait on URSSAF. */
   @Cron(CronExpression.EVERY_30_MINUTES, { name: 'urssaf-links-refresh' })
-  @SentryCron('urssaf-links-refresh', {
+  @MonitoredCron('urssaf-links-refresh', {
     checkinMargin: 10,
     maxRuntime: 10,
     failureIssueThreshold: 2,
@@ -220,6 +220,7 @@ export class UrssafRegistrationService {
       });
       return counts;
     } catch (error) {
+      jobFailed(error);
       this.logger.error({ event: 'job.urssaf_links_refresh_failed' }, stackOf(error));
       return counts;
     }

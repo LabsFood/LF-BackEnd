@@ -23,6 +23,12 @@ import { BookingReschedulesService } from './booking-reschedules.service';
 import { BookingWithdrawalsService } from './booking-withdrawals.service';
 import { BookingsMailer } from './bookings.mailer';
 import { BookingsService } from './bookings.service';
+import { BookingAccessService } from './booking-access.service';
+import { BookingCreationService } from './booking-creation.service';
+import { BookingChangesService } from './booking-changes.service';
+import { BookingMenuService } from './booking-menu.service';
+import { BookingProposalsService } from './booking-proposals.service';
+import { BookingHoldsService } from './booking-holds.service';
 import { ChefBookingsController } from './chef-bookings.controller';
 import { MeBookingsController } from './me-bookings.controller';
 import { BookingSeriesService } from './series/booking-series.service';
@@ -60,6 +66,12 @@ import {
   ],
   providers: [
     BookingsService,
+    BookingAccessService,
+    BookingCreationService,
+    BookingChangesService,
+    BookingMenuService,
+    BookingProposalsService,
+    BookingHoldsService,
     BookingDocumentsService,
     BookingPhotosService,
     BookingReschedulesService,

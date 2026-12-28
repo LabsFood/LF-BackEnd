@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { parisToday } from '../../common/paris-time';
+import { parisMonthOf, parisToday } from '../../common/paris-time';
 import type { User } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { afterTaxCredit } from '../quotes/domain/quote.rules';
@@ -207,8 +207,7 @@ export class MyCodesService {
     const user = await this.users.ensurePersistedFromClerk(clerkUserId);
     await this.assertApproved(user);
     const today = parisToday(now);
-    const month = (offset: number) =>
-      new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + offset, 1));
+    const month = (offset: number) => parisMonthOf(now, offset);
     const earned = { userId: user.id, side: 'chef', source: 'referral_sponsor' } as const;
     const [code, rates, people, rewards, waiting, usedThisMonth] = await Promise.all([
       this.codes.referralCodeOf(user),

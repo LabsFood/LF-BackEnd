@@ -16,7 +16,11 @@ import { BookingAlertsService } from './booking-alerts.service';
 import { BookingCancellationsService } from './booking-cancellations.service';
 import { BookingsMailer } from './bookings.mailer';
 import { DEFAULT_CHEF_TIER_GRID } from '../platform-settings/chef-tier-grid';
-import { BookingsService, HOLD_MS, REMIND_AFTER_MS } from './bookings.service';
+import type { BookingHoldsService } from './booking-holds.service';
+import type { BookingProposalsService } from './booking-proposals.service';
+import { BookingsService } from './bookings.service';
+import { HOLD_MS, REMIND_AFTER_MS } from './bookings.shared';
+import { bookingsServices } from './testing/bookings-services';
 
 const START = new Date('2030-03-12T08:00:00.000Z'); // 09:00 in Paris
 
@@ -146,6 +150,8 @@ describe('BookingsService', () => {
     bestStreetScore: jest.fn(async (line: string) => (/azerty/i.test(line) ? null : 0.9)),
   });
   let service: BookingsService;
+  let holds: BookingHoldsService;
+  let proposals: BookingProposalsService;
 
   beforeEach(() => {
     prisma = {
@@ -220,7 +226,11 @@ describe('BookingsService', () => {
 
     alerts = { alert: jest.fn().mockResolvedValue(undefined) };
     fees = { chargeSavedCard: jest.fn().mockResolvedValue('charged') };
-    service = new BookingsService(
+    ({
+      bookings: service,
+      holds,
+      proposals,
+    } = bookingsServices(
       prisma as unknown as PrismaService,
       users as unknown as UsersService,
       lists as unknown as ShoppingListsService,
@@ -240,7 +250,7 @@ describe('BookingsService', () => {
         { send: jest.fn() } as never,
       ),
       NO_CODES,
-    );
+    ));
   });
 
   describe('listFor', () => {
@@ -1620,7 +1630,7 @@ describe('BookingsService', () => {
         ])
         .mockResolvedValueOnce([]);
 
-      const result = await service.expireUnpaid(NOW);
+      const result = await holds.expireUnpaid(NOW);
 
       expect(result).toEqual({ reminded: 1, expired: 0 });
       expect(mailer.holdReminder).toHaveBeenCalledWith(
@@ -1634,7 +1644,7 @@ describe('BookingsService', () => {
       prisma.booking.findMany.mockResolvedValueOnce([row()]).mockResolvedValueOnce([]);
       prisma.booking.updateMany.mockResolvedValue({ count: 0 });
 
-      await service.expireUnpaid(NOW);
+      await holds.expireUnpaid(NOW);
 
       expect(mailer.holdReminder).not.toHaveBeenCalled();
     });
@@ -1648,7 +1658,7 @@ describe('BookingsService', () => {
         .mockResolvedValueOnce({ count: 1 })
         .mockResolvedValueOnce({ count: 0 });
 
-      const result = await service.expireUnpaid(NOW);
+      const result = await holds.expireUnpaid(NOW);
 
       expect(result).toEqual({ reminded: 0, expired: 1 });
       expect(prisma.booking.updateMany.mock.calls[0][0].where).toMatchObject({
@@ -1711,6 +1721,7 @@ describe('BookingsService', () => {
         'chef-user',
         'booking.proposal_accepted',
         { type: 'booking', id: 'booking-1' },
+        expect.anything(),
       );
     });
 
@@ -1743,7 +1754,7 @@ describe('BookingsService', () => {
 
       await service.declineProposal('clerk_1', 'booking-1').catch(() => undefined);
 
-      expect(prisma.booking.update).toHaveBeenCalledWith({
+      expect(prisma.booking.updateMany).toHaveBeenCalledWith({
         where: { id: 'booking-1', status: 'pending', proposalAcceptedAt: null },
         data: { status: 'cancelled' },
       });
@@ -1754,7 +1765,7 @@ describe('BookingsService', () => {
         { id: 'booking-1', chefProfile: { userId: 'chef-user' } },
       ]);
 
-      expect(await service.expireProposals(NOW)).toBe(1);
+      expect(await proposals.expireProposals(NOW)).toBe(1);
       expect(prisma.booking.updateMany).toHaveBeenCalledWith({
         where: { id: 'booking-1', status: 'pending', proposalAcceptedAt: null },
         data: { status: 'cancelled' },
@@ -2115,7 +2126,7 @@ describe('BookingsService', () => {
           },
         ])
         .mockResolvedValueOnce([{ id: 'booking-2' }]);
-      await service.expireUnpaid(new Date('2030-03-10T12:00:00.000Z'));
+      await holds.expireUnpaid(new Date('2030-03-10T12:00:00.000Z'));
 
       const events = calls.map(([first]) => (first as { event?: string }).event);
       expect(events).toEqual(

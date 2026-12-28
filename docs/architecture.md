@@ -156,7 +156,7 @@ A `confirmed` booking moves when one side proposes a new start with a reason (`P
   when proposed and when confirmed. Bells: `booking.reschedule_proposed[_late]`, `_accepted`, `_declined`, `_expired`.
 - Accepted: the time fields change, the price and the payments stay; the list and groceries reminders run again; the
   « à manger avant » dates set by hand go; a menu already frozen stays frozen (`bookings.menu_frozen_at`); a groceries
-  hold not yet spent is released and placed again at the new lock (`GroceriesService.realignMoved`, via
+  hold not yet spent is released and placed again at the new lock (`GroceryHoldsService.realignMoved`, via
   `grocery_runs.hold_starts_at`), bought groceries are captured as planned.
 - **The team moves it as often as needed** (MajorD 17/12): `PATCH /admin/bookings/:id` with a new `startsAt`
   (and `rescheduleReason`, `rescheduleReasonNote`) on a pending or confirmed booking applies at once, with the same

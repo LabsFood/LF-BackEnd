@@ -2,6 +2,7 @@ import { ConflictException, Injectable, Logger, NotFoundException } from '@nestj
 import { Cron, CronExpression } from '@nestjs/schedule';
 
 import { AuditService } from '../../common/audit/audit.service';
+import { jobFailed } from '../../common/jobs/monitored-cron';
 import { stackOf } from '../../common/logging/app-logger';
 import type {
   BookingStatus,
@@ -12,7 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TeamAlertsService } from '../notifications/team-alerts.service';
 import { CancellationFeesService } from '../payments/cancellation-fees.service';
-import { SERVICE_VAT_RATE_BPS } from '../payments/payouts/net-price';
+import { serviceVatRateBps } from '../payments/payouts/service-vat';
 import { UsersService } from '../users/users.service';
 import {
   CancellingSide,
@@ -173,7 +174,7 @@ export class BookingCancellationsService {
         status: booking.status,
         startsAt: booking.startsAt,
         priceTtcCents: booking.amountTtc ?? booking.priceCents,
-        vatRateBps: SERVICE_VAT_RATE_BPS,
+        vatRateBps: serviceVatRateBps(),
         withdrawalOpen: withdrawal.refusal === null,
       },
       by,
@@ -360,6 +361,7 @@ export class BookingCancellationsService {
         ms: Date.now() - started,
       });
     } catch (error) {
+      jobFailed(error);
       this.logger.error({ event: 'job.cancellation_fees_failed' }, stackOf(error));
     }
     return charged;
@@ -415,7 +417,6 @@ export class BookingCancellationsService {
     const rows = await this.prisma.bookingCancellationCharge.findMany({
       where: { status: filter.status },
       orderBy: [{ status: 'asc' }, { cancelledAt: 'asc' }],
-      take: 200,
       select: {
         ...CANCELLATION_CHARGE_VIEW,
         booking: {

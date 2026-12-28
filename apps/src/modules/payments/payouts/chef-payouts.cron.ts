@@ -1,6 +1,6 @@
+import { jobFailed, MonitoredCron } from '../../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { withJobLease } from '../../../common/jobs/job-lease';
 import { stackOf } from '../../../common/logging/app-logger';
@@ -21,7 +21,7 @@ export class ChefPayoutsCron {
   ) {}
 
   @Cron(CronExpression.EVERY_HOUR, { name: 'card-payouts-retry' })
-  @SentryCron('card-payouts-retry', {
+  @MonitoredCron('card-payouts-retry', {
     checkinMargin: 10,
     maxRuntime: 30,
     failureIssueThreshold: 2,
@@ -41,6 +41,7 @@ export class ChefPayoutsCron {
       });
       return paid;
     } catch (error) {
+      jobFailed(error);
       this.logger.error({ event: 'job.card_payouts_retry_failed' }, stackOf(error));
       return 0;
     }

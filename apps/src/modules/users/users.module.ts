@@ -15,6 +15,9 @@ import { DataExportService } from './data-export.service';
 import { PublicUsersController } from './public-users.controller';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
+import { OwnProfileService } from './own-profile.service';
+import { ChefBusinessService } from './chef-business.service';
+import { AdminUsersService } from './admin-users.service';
 
 @Module({
   controllers: [
@@ -27,6 +30,9 @@ import { UsersService } from './users.service';
   ],
   providers: [
     UsersService,
+    OwnProfileService,
+    ChefBusinessService,
+    AdminUsersService,
     AvatarService,
     AdminChefsService,
     ClientInvitationsService,

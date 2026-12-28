@@ -64,8 +64,6 @@ export class ChefTransactionsService {
         },
       },
       orderBy: { createdAt: 'desc' },
-      // ponytail: newest 200, like the other admin queues; paginate when a chef has more.
-      take: 200,
     });
 
     const rows = payments.map((payment) => {

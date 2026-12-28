@@ -77,7 +77,11 @@ describe('BookingRequestsService', () => {
     sessions = { expire: jest.fn().mockResolvedValue({}), retrieve: jest.fn() };
     notify = jest.fn().mockResolvedValue(undefined);
     service = new BookingRequestsService(
-      { ...prisma, $queryRaw: queryRaw } as never,
+      {
+        ...prisma,
+        $queryRaw: queryRaw,
+        $transaction: (work: (tx: unknown) => unknown) => work(prisma),
+      } as never,
       { chefIdentity: jest.fn().mockResolvedValue({ chefProfileId: 'chef-1' }) } as never,
       { configured: true, getClient: () => ({ checkout: { sessions } }) } as never,
       {} as never,
@@ -102,6 +106,13 @@ describe('BookingRequestsService', () => {
       where: { id: 'b1', status: 'pending', acceptedAt: null, refusedAt: null },
       data: { status: 'confirmed', acceptedAt: NOW, concludedAt: NOW },
     });
+    // In the transaction that accepts: the client is told, or nothing is accepted.
+    expect(notify).toHaveBeenCalledWith(
+      row().clientId,
+      'booking.accepted',
+      { type: 'booking', id: 'b1' },
+      prisma,
+    );
     expect(payments.chargeSavedCard).not.toHaveBeenCalled();
   });
 
@@ -170,10 +181,12 @@ describe('BookingRequestsService', () => {
         retried: 1,
         abandoned: 0,
       });
-      expect(notify).toHaveBeenCalledWith('client-1', 'booking.card_failed', {
-        type: 'booking',
-        id: 'b1',
-      });
+      expect(notify).toHaveBeenCalledWith(
+        'client-1',
+        'booking.card_failed',
+        { type: 'booking', id: 'b1' },
+        prisma,
+      );
       expect(mailer.cardNotSaved).toHaveBeenCalledWith(
         expect.objectContaining({
           reason: 'authentication',

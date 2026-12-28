@@ -255,7 +255,7 @@ Five jobs run in-process via `@nestjs/schedule`. There is no queue.
 | `ChefDossierCron` | daily, 06:00 UTC (the container's clock) | Document expiry warnings, automatic suspension, retention purge |
 | `MessagingNotifierCron` | every 5 minutes | Emails a participant whose messages stayed unread 10 minutes |
 | `quote-offers-expiry` | every 10 minutes | Expires offers past `validUntil` |
-| `bookings-unpaid-hold` | hourly | Reminds both sides of an unpaid `pending` booking at 48 h, cancels it at 72 h (older model, no `paymentMethod`) |
+| `bookings-unpaid-hold` | hourly | Reminds both sides of an unpaid `pending` booking at 48 h, cancels it at 72 h and tells both (older model, no `paymentMethod`) |
 | `bookings-requests` | every 10 min | CGV V1 requests: emails the client once when their bank refused the card, drops a request whose card is not saved after 1 h and tells the client, reminds the batch cooker at 24 h, expires it at `acceptBy` |
 | `bookings-charge-after` | every 30 min | CGV V1: charges the saved card, sends the advance to URSSAF or reminds a CESU client once the price falls due |
 | `urssaf-links-refresh` | every 30 min | `sandbox`/`live` only: registers with URSSAF (method 010) the clients whose links wait, then opens or refuses those links from method 020. Retries what URSSAF could not answer |
@@ -266,7 +266,12 @@ Five jobs run in-process via `@nestjs/schedule`. There is no queue.
 Each job checks in to a Sentry cron monitor of the same slug (`chef-dossier-daily`
 for `ChefDossierCron`, `messaging-unread-emails` for `MessagingNotifierCron`). A
 missed or failed run opens an issue: after 1 run for the daily job, 2 for the
-hourly ones, 3 for the 5- and 10-minute ones, so a container restart stays quiet.
+hourly ones, 3 for the 5- and 10-minute ones, so a container restart stays quiet. A run
+where a step failed counts as failed, even if the job went on with the rest (`jobFailed`).
+
+**Stopping cleanly.** On `SIGTERM` the API finishes what it is sending (e-mails, bells)
+before it stops. Railway leaves it no time by default: set
+`RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30` on the API service.
 
 **With several replicas, every replica fires every job.** Most jobs claim their rows
 with an `UPDATE`, or only move rows still in the state they expect, so a double run is

@@ -1,13 +1,17 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 
+import { drainBackground } from '../common/background';
 import { PrismaClient } from '../generated/prisma/client';
 import { postgresPoolConfig } from '../supabase/db-connection';
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService
+  extends PrismaClient
+  implements OnModuleInit, OnApplicationShutdown
+{
   private readonly logger = new Logger(PrismaService.name);
   private readonly pool: Pool;
 
@@ -31,7 +35,12 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     this.logger.log('Prisma connected to PostgreSQL.');
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /**
+   * After the HTTP server has closed, and once the emails and jobs under way are done:
+   * closing the connections earlier would cut them between a change and its notice.
+   */
+  async onApplicationShutdown(): Promise<void> {
+    await drainBackground();
     await this.$disconnect();
     await this.pool.end();
   }

@@ -10,6 +10,8 @@ export interface HoldFailure {
   paymentIntentId: string | null;
   /** 3-D Secure asked for: the client authenticates on the site, then retries. */
   needsAuthentication: boolean;
+  /** Stripe did not answer: the hold may be on the card. Asked again, never refused. */
+  unanswered?: true;
 }
 
 export interface HoldPlaced {
@@ -17,6 +19,16 @@ export interface HoldPlaced {
   intent: Stripe.PaymentIntent;
   /** Stripe's `capture_before`, in seconds, when it gives one. */
   captureBefore: number | null;
+}
+
+/** Stripe's errors that say nothing of what became of the call. */
+const NO_ANSWER = new Set(['StripeConnectionError', 'StripeAPIError']);
+
+function placed(intent: Stripe.PaymentIntent): HoldPlaced {
+  const charge = intent.latest_charge as Stripe.Charge | null;
+  const card = charge?.payment_method_details?.card as
+    (Stripe.Charge.PaymentMethodDetails.Card & { capture_before?: number }) | undefined;
+  return { ok: true, intent, captureBefore: card?.capture_before ?? null };
 }
 
 const idOf = (value: string | { id: string } | null | undefined) =>
@@ -145,11 +157,7 @@ export class GroceriesStripe {
           needsAuthentication: intent.status === 'requires_action',
         };
       }
-      const charge = intent.latest_charge as Stripe.Charge | null;
-      const card = charge?.payment_method_details?.card as
-        | (Stripe.Charge.PaymentMethodDetails.Card & { capture_before?: number })
-        | undefined;
-      return { ok: true, intent, captureBefore: card?.capture_before ?? null };
+      return placed(intent);
     } catch (error) {
       const failure = error as {
         code?: string;
@@ -158,6 +166,15 @@ export class GroceriesStripe {
         payment_intent?: { id?: string };
       };
       const code = failure.decline_code ?? failure.code ?? 'card_error';
+      if (NO_ANSWER.has((error as { type?: string }).type ?? '')) {
+        return {
+          ok: false,
+          code: 'no_answer',
+          paymentIntentId: null,
+          needsAuthentication: false,
+          unanswered: true,
+        };
+      }
       return {
         ok: false,
         code,
@@ -166,6 +183,29 @@ export class GroceriesStripe {
         needsAuthentication: code === 'authentication_required',
       };
     }
+  }
+
+  /**
+   * The hold an earlier attempt left on the card without the API knowing (it stopped, or
+   * Stripe's answer was lost). Null when there is none.
+   */
+  async findHold(input: {
+    runId: string;
+    customerId: string;
+    amountCents: number;
+  }): Promise<HoldPlaced | null> {
+    const { data } = await this.client().paymentIntents.list({
+      customer: input.customerId,
+      limit: 100,
+      expand: ['data.latest_charge'],
+    });
+    const intent = data.find(
+      (one) =>
+        one.metadata.groceryRunId === input.runId &&
+        one.status === 'requires_capture' &&
+        one.amount === input.amountCents,
+    );
+    return intent ? placed(intent) : null;
   }
 
   /** One capture, of the exact total; the rest of the hold is released by Stripe. */

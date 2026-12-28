@@ -24,6 +24,8 @@ export type AlertActor = 'client' | 'chef' | 'admin' | 'system';
 export interface AlertContext {
   /** Who did it, for the wording: « votre client », « Lab's Food »… */
   by?: AlertActor;
+  /** `booking.cancelled`: nobody cancelled it, it was not paid within the 72 h. */
+  unpaid?: boolean;
   /** `booking.meal_replaced`: the dish taken off and the one put in its place. */
   mealFrom?: string;
   mealTo?: string;
@@ -108,8 +110,11 @@ export function alertCopy(
             ? 'Une prestation est annulée'
             : 'Votre session est annulée',
         title: recipient === 'chef' ? 'Prestation annulée' : 'Session annulée',
-        message:
-          recipient === 'chef'
+        message: input.unpaid
+          ? recipient === 'chef'
+            ? `La prestation du ${input.when} n’a pas été réglée par le client dans les 72 h : elle est annulée. Le créneau est de nouveau libre dans votre agenda.`
+            : `Votre session du ${input.when} n’a pas été réglée dans les 72 h : elle est annulée et le créneau est libéré. Rien ne vous est débité. Vous pouvez réserver de nouveau quand vous le souhaitez.`
+          : recipient === 'chef'
             ? `${who} a annulé la prestation du ${input.when}. Le créneau est de nouveau libre dans votre agenda.`
             : `${who} a annulé votre session du ${input.when}.`,
         note:

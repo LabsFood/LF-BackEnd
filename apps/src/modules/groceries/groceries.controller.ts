@@ -41,7 +41,12 @@ import {
   StatementQueryDto,
   SubmitReceiptsDto,
 } from './dto/groceries.dto';
-import { GroceriesService } from './groceries.service';
+import { GroceriesAccessService } from './groceries-access.service';
+import { GroceryCardService } from './grocery-card.service';
+import { GroceryHoldsService } from './grocery-holds.service';
+import { GroceryNoticeService } from './grocery-notice.service';
+import { GroceryReceiptsService } from './grocery-receipts.service';
+import { GroceryDisputesService } from './grocery-disputes.service';
 
 const VIEW =
   ' Answers the groceries as `GET …/groceries` does: status, Budget, hold, message, ' +
@@ -57,7 +62,14 @@ const VIEW =
 @Controller()
 @UseGuards(ClerkAuthGuard)
 export class GroceriesController {
-  constructor(private readonly groceries: GroceriesService) {}
+  constructor(
+    private readonly groceries: GroceriesAccessService,
+    private readonly cards: GroceryCardService,
+    private readonly holds: GroceryHoldsService,
+    private readonly notices: GroceryNoticeService,
+    private readonly receiptLines: GroceryReceiptsService,
+    private readonly bankDisputes: GroceryDisputesService,
+  ) {}
 
   @Get([
     'me/bookings/:id/groceries',
@@ -98,7 +110,7 @@ export class GroceriesController {
     @Req() req: FastifyRequest,
     @Body() body: StartCardDto,
   ) {
-    return this.groceries.startCard(
+    return this.cards.startCard(
       user.userId,
       id,
       { ip: req.ip, userAgent: req.headers['user-agent'] ?? null },
@@ -124,7 +136,7 @@ export class GroceriesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: ConfirmCardDto,
   ) {
-    return this.groceries.confirmCard(user.userId, id, body.sessionId);
+    return this.cards.confirmCard(user.userId, id, body.sessionId);
   }
 
   @Post('me/bookings/:id/groceries/hold/retry')
@@ -138,7 +150,7 @@ export class GroceriesController {
   })
   @ApiClerkAuthResponses()
   retryHold(@CurrentClerkUser() user: ClerkUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.groceries.retryHold(user.userId, id);
+    return this.holds.retryHold(user.userId, id);
   }
 
   @Post('me/bookings/:id/groceries/confirm')
@@ -150,7 +162,7 @@ export class GroceriesController {
   @ApiConflictResponse({ description: '`GROCERY_NOTHING_TO_CONFIRM`.' })
   @ApiClerkAuthResponses()
   confirm(@CurrentClerkUser() user: ClerkUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.groceries.confirm(user.userId, id);
+    return this.notices.confirm(user.userId, id);
   }
 
   @Post('me/bookings/:id/groceries/cancel')
@@ -170,7 +182,7 @@ export class GroceriesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: CancelGroceriesDto,
   ) {
-    return this.groceries.cancel(user.userId, id, body.reason);
+    return this.notices.cancel(user.userId, id, body.reason);
   }
 
   @Post('me/bookings/:id/groceries/lines/:lineId/approve')
@@ -185,7 +197,7 @@ export class GroceriesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Param('lineId', ParseUUIDPipe) lineId: string,
   ) {
-    return this.groceries.approveLine(user.userId, id, lineId);
+    return this.receiptLines.approveLine(user.userId, id, lineId);
   }
 
   @Post('me/bookings/:id/groceries/lines/:lineId/contest')
@@ -210,7 +222,7 @@ export class GroceriesController {
     @Param('lineId', ParseUUIDPipe) lineId: string,
     @Body() body: ContestLineDto,
   ) {
-    return this.groceries.contestLine(
+    return this.receiptLines.contestLine(
       user.userId,
       id,
       lineId,
@@ -231,7 +243,7 @@ export class GroceriesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Param('receiptId', ParseUUIDPipe) receiptId: string,
   ) {
-    return this.groceries.receiptUrl(user.userId, id, receiptId);
+    return this.receiptLines.receiptUrl(user.userId, id, receiptId);
   }
 
   @Post('chef-missions/:id/groceries/notice')
@@ -257,7 +269,7 @@ export class GroceriesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: GroceriesNoticeDto,
   ) {
-    return this.groceries.sendNotice(user.userId, id, body);
+    return this.notices.sendNotice(user.userId, id, body);
   }
 
   @Post('chef-missions/:id/groceries/receipts/upload-url')
@@ -268,7 +280,7 @@ export class GroceriesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: ReceiptUploadDto,
   ) {
-    return this.groceries.receiptUploadUrl(user.userId, id, body);
+    return this.receiptLines.receiptUploadUrl(user.userId, id, body);
   }
 
   @Post('chef-missions/:id/groceries/receipts')
@@ -295,7 +307,7 @@ export class GroceriesController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: SubmitReceiptsDto,
   ) {
-    return this.groceries.submitReceipts(user.userId, id, {
+    return this.receiptLines.submitReceipts(user.userId, id, {
       receipts: body.receipts,
       lines: body.lines.map((line) => ({ ...line, receipt: line.receipt ?? null })),
       instantPayout: body.instantPayout,
@@ -310,7 +322,7 @@ export class GroceriesController {
   @ApiOkResponse({ description: 'The month, a row per prestation, and the totals.' })
   @ApiClerkAuthResponses()
   statement(@CurrentClerkUser() user: ClerkUser, @Query() query: StatementQueryDto) {
-    return this.groceries.chefStatement(user.userId, query.month);
+    return this.bankDisputes.chefStatement(user.userId, query.month);
   }
 }
 
@@ -319,7 +331,10 @@ export class GroceriesController {
 @Controller()
 @UseGuards(ClerkAuthGuard, AdminGuard)
 export class AdminGroceriesController {
-  constructor(private readonly groceries: GroceriesService) {}
+  constructor(
+    private readonly receiptLines: GroceryReceiptsService,
+    private readonly bankDisputes: GroceryDisputesService,
+  ) {}
 
   @Post('admin/bookings/:id/groceries/lines/:lineId/decision')
   @HttpCode(HttpStatus.OK)
@@ -338,7 +353,7 @@ export class AdminGroceriesController {
     @Param('lineId', ParseUUIDPipe) lineId: string,
     @Body() body: DecideLineDto,
   ) {
-    return this.groceries.decideLine(user.userId, id, lineId, body);
+    return this.receiptLines.decideLine(user.userId, id, lineId, body);
   }
 
   @Get('admin/groceries')
@@ -363,14 +378,16 @@ export class AdminGroceriesController {
       'captured',
       'settled',
     ];
-    return this.groceries.listRuns(allowed.includes(status ?? '') ? status : undefined);
+    return this.bankDisputes.listRuns(
+      allowed.includes(status ?? '') ? status : undefined,
+    );
   }
 
   @Get('admin/groceries/disputes')
   @ApiOperation({ summary: 'Chargebacks on groceries, newest first' })
   @ApiClerkAuthResponses()
   disputes() {
-    return this.groceries.listDisputes();
+    return this.bankDisputes.listDisputes();
   }
 
   @Post('admin/groceries/disputes/:disputeId/fault')
@@ -390,7 +407,7 @@ export class AdminGroceriesController {
     @Param('disputeId', ParseUUIDPipe) disputeId: string,
     @Body() body: DisputeFaultDto,
   ) {
-    return this.groceries.declareFault(user.userId, disputeId, body);
+    return this.bankDisputes.declareFault(user.userId, disputeId, body);
   }
 
   @Post('admin/groceries/disputes/:disputeId/recovered')
@@ -402,7 +419,7 @@ export class AdminGroceriesController {
     @Param('disputeId', ParseUUIDPipe) disputeId: string,
     @Body() body: DisputeRecoveredDto,
   ) {
-    return this.groceries.markRecovered(user.userId, disputeId, body.reference);
+    return this.bankDisputes.markRecovered(user.userId, disputeId, body.reference);
   }
 }
 
@@ -414,7 +431,7 @@ export class AdminGroceriesController {
 @Controller()
 export class BrevoWebhookController {
   constructor(
-    private readonly groceries: GroceriesService,
+    private readonly notices: GroceryNoticeService,
     private readonly config: ConfigService,
   ) {}
 
@@ -435,7 +452,7 @@ export class BrevoWebhookController {
     let matched = 0;
     for (const event of events) {
       if (event && typeof event === 'object') {
-        const { matched: hit } = await this.groceries.handleBrevoEvent(event as never);
+        const { matched: hit } = await this.notices.handleBrevoEvent(event as never);
         if (hit) matched += 1;
       }
     }

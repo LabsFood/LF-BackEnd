@@ -70,6 +70,7 @@ describe('CommissionDebitsService', () => {
     sepaMandate: { updateMany: jest.Mock };
     $transaction: jest.Mock;
     $queryRaw: jest.Mock;
+    $executeRaw: jest.Mock;
   };
   let tx: typeof prisma;
   let stripeClient: { paymentIntents: { create: jest.Mock } };
@@ -114,6 +115,7 @@ describe('CommissionDebitsService', () => {
         callback(tx),
       ),
       $queryRaw: jest.fn().mockResolvedValue([{ locked: true }]),
+      $executeRaw: jest.fn(),
     };
     tx = prisma;
     stripeClient = {
@@ -703,6 +705,7 @@ describe('CommissionDebitsService', () => {
           create: jest.fn(),
           count: jest.fn().mockResolvedValue(3),
         },
+        $executeRaw: jest.fn(),
       };
       prisma.$transaction.mockImplementation((callback: (client: unknown) => unknown) =>
         callback(tx2),

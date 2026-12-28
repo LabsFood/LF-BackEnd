@@ -1,7 +1,7 @@
+import { jobFailed, MonitoredCron } from '../../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { BrevoService } from '../../../integrations/brevo.service';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -46,7 +46,7 @@ export class MessagingNotifierCron {
   }
 
   @Cron(CronExpression.EVERY_5_MINUTES, { name: 'messaging-unread-emails' })
-  @SentryCron('messaging-unread-emails', {
+  @MonitoredCron('messaging-unread-emails', {
     checkinMargin: 5,
     maxRuntime: 5,
     failureIssueThreshold: 3,
@@ -73,6 +73,7 @@ export class MessagingNotifierCron {
         this.logger.log(`Unread-message emails: ${claimed.length} recipient(s).`);
       }
     } catch (error) {
+      jobFailed(error);
       this.logger.error(
         'Unread-message email job failed',
         error instanceof Error ? error.stack : String(error),

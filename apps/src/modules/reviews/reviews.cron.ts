@@ -1,6 +1,6 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { stackOf } from '../../common/logging/app-logger';
 import { DAY_MS, parisToday } from '../../common/paris-time';
@@ -44,7 +44,7 @@ export class ReviewsCron {
   ) {}
 
   @Cron(CronExpression.EVERY_HOUR, { name: 'review-requests' })
-  @SentryCron('review-requests', {
+  @MonitoredCron('review-requests', {
     checkinMargin: 10,
     maxRuntime: 10,
     failureIssueThreshold: 2,
@@ -112,6 +112,7 @@ export class ReviewsCron {
           sent[kind] += 1;
           this.logger.log({ event: 'review.requested', kind, bookingId: booking.id });
         } catch (error) {
+          jobFailed(error);
           this.logger.error(
             { event: 'review.request_failed', kind, bookingId: booking.id },
             stackOf(error),

@@ -1,3 +1,4 @@
+import { parisMonthOf } from '../../common/paris-time';
 import {
   Body,
   ConflictException,
@@ -229,10 +230,8 @@ function resolvePeriod(payload: RunDueInvoicesDto): { start: Date; end: Date } {
   const now = new Date();
   const start = payload.periodStart
     ? new Date(payload.periodStart)
-    : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-  const end = payload.periodEnd
-    ? new Date(payload.periodEnd)
-    : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    : parisMonthOf(now, -1);
+  const end = payload.periodEnd ? new Date(payload.periodEnd) : parisMonthOf(now);
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start >= end) {
     throw new ConflictException('`periodStart` must be a valid date before `periodEnd`.');
   }

@@ -1,3 +1,4 @@
+import { trackWork } from '../common/background';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -103,6 +104,18 @@ export type ChefOnboardingEmail =
   | 'giftCardBuyer'
   | 'giftCardExpiring';
 
+export interface TemplateEmail {
+  templateId?: number;
+  to: { email: string; name?: string };
+  params?: Record<string, unknown>;
+  /** Where "Reply" goes, when it must not be the sender address. */
+  replyTo?: { email: string; name?: string };
+  /** Surfaces in the log line and in the audit row. */
+  label: string;
+  /** Files sent with it, base64. The contract documents (CGV art. 2.4). */
+  attachment?: { name: string; content: string }[];
+}
+
 @Injectable()
 export class BrevoService implements OnModuleInit {
   private readonly logger = new Logger(BrevoService.name);
@@ -203,17 +216,13 @@ export class BrevoService implements OnModuleInit {
    * throw — a missing email must never fail the business operation that triggered
    * it, and local development has no Brevo account.
    */
-  async sendTemplate(input: {
-    templateId?: number;
-    to: { email: string; name?: string };
-    params?: Record<string, unknown>;
-    /** Where "Reply" goes, when it must not be the sender address. */
-    replyTo?: { email: string; name?: string };
-    /** Surfaces in the log line and in the audit row. */
-    label: string;
-    /** Files sent with it, base64. The contract documents (CGV art. 2.4). */
-    attachment?: { name: string; content: string }[];
-  }): Promise<{ sent: boolean; messageId?: string }> {
+  sendTemplate(input: TemplateEmail): Promise<{ sent: boolean; messageId?: string }> {
+    return trackWork(this.send(input));
+  }
+
+  private async send(
+    input: TemplateEmail,
+  ): Promise<{ sent: boolean; messageId?: string }> {
     if (!this.configured || !input.templateId) {
       this.logger.warn(
         `Email "${input.label}" not sent: ` +

@@ -15,6 +15,9 @@ import { ClerkService } from '../../integrations/clerk.service';
 import { GeoService } from '../../integrations/geo.service';
 import { CommunesCatalogService } from '../../integrations/communes-catalog.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AdminUsersService } from './admin-users.service';
+import { ChefBusinessService } from './chef-business.service';
+import { OwnProfileService } from './own-profile.service';
 import { UsersService } from './users.service';
 
 describe('UsersService', () => {
@@ -67,6 +70,9 @@ describe('UsersService', () => {
   let config: { get: jest.Mock };
   let geo: GeoService & { communesByPostcode: jest.Mock; communesByRegion: jest.Mock };
   let service: UsersService;
+  let profile: OwnProfileService;
+  let business: ChefBusinessService;
+  let adminUsers: AdminUsersService;
 
   beforeEach(() => {
     prisma = {
@@ -129,13 +135,23 @@ describe('UsersService', () => {
         code === '84' ? [{ nom: 'Lyon', code: '69123', codeDepartement: '69' }] : [],
       ),
     });
+    const db = prisma as unknown as PrismaService;
+    const journal = audit as unknown as AuditService;
     service = new UsersService(
-      prisma as unknown as PrismaService,
+      db,
       clerk as unknown as ClerkService,
       config as unknown as ConfigService,
-      audit as unknown as AuditService,
-      geo,
     );
+    profile = new OwnProfileService(
+      db,
+      clerk as unknown as ClerkService,
+      config as unknown as ConfigService,
+      journal,
+      geo,
+      service,
+    );
+    business = new ChefBusinessService(db, journal, service);
+    adminUsers = new AdminUsersService(db, journal);
   });
 
   describe('currentUser', () => {
@@ -574,7 +590,7 @@ describe('UsersService', () => {
       prisma.user.update.mockResolvedValue(currentUser);
       prisma.clientProfile.upsert.mockResolvedValue({ id: 'profile-1' });
 
-      await service.updateProfileByClerkUserId('user_1', {
+      await profile.updateProfileByClerkUserId('user_1', {
         firstName: 'Marie',
         lastName: 'Dupont',
         phone: '+33612345678',
@@ -611,18 +627,18 @@ describe('UsersService', () => {
       const first = new Date('2026-12-01T10:00:00Z');
 
       prisma.clientProfile.findUnique.mockResolvedValue(null);
-      await service.updateProfileByClerkUserId('user_1', { frenchTaxResident: true });
+      await profile.updateProfileByClerkUserId('user_1', { frenchTaxResident: true });
       const stamped = prisma.clientProfile.upsert.mock.calls.at(-1)[0];
       expect(stamped.update.frenchTaxResidentAt).toBeInstanceOf(Date);
       expect(stamped.update).not.toHaveProperty('frenchTaxResident');
 
       prisma.clientProfile.findUnique.mockResolvedValue({ frenchTaxResidentAt: first });
-      await service.updateProfileByClerkUserId('user_1', { frenchTaxResident: true });
+      await profile.updateProfileByClerkUserId('user_1', { frenchTaxResident: true });
       expect(prisma.clientProfile.upsert.mock.calls.at(-1)[0].update).toMatchObject({
         frenchTaxResidentAt: first,
       });
 
-      await service.updateProfileByClerkUserId('user_1', { frenchTaxResident: false });
+      await profile.updateProfileByClerkUserId('user_1', { frenchTaxResident: false });
       expect(prisma.clientProfile.upsert.mock.calls.at(-1)[0].update).toMatchObject({
         frenchTaxResidentAt: null,
       });
@@ -636,7 +652,7 @@ describe('UsersService', () => {
       prisma.user.update.mockResolvedValue(currentUser);
       prisma.clientProfile.upsert.mockResolvedValue({ id: 'profile-1' });
 
-      await service.updateProfileByClerkUserId('user_1', {
+      await profile.updateProfileByClerkUserId('user_1', {
         firstName: 'Marie',
         dislikes: ['coriandre'],
       });
@@ -656,7 +672,7 @@ describe('UsersService', () => {
       prisma.user.update.mockResolvedValue(currentUser);
       prisma.clientProfile.upsert.mockResolvedValue({ id: 'profile-1' });
 
-      await service.updateProfileByClerkUserId('user_1', { firstName: 'Marie' });
+      await profile.updateProfileByClerkUserId('user_1', { firstName: 'Marie' });
 
       // Demoting here would strip the admin of back-office access, potentially
       // locking out the only admin on the instance.
@@ -670,7 +686,7 @@ describe('UsersService', () => {
       prisma.chefProfile.findUnique.mockResolvedValue(null);
       prisma.clientProfile.upsert.mockResolvedValue({ id: 'profile-1' });
 
-      await service.updateProfileByClerkUserId('user_1', { dislikes: ['coriandre'] });
+      await profile.updateProfileByClerkUserId('user_1', { dislikes: ['coriandre'] });
 
       expect(prisma.user.update).not.toHaveBeenCalled();
     });
@@ -686,7 +702,7 @@ describe('UsersService', () => {
 
       it('refuses a town the postcode does not serve, writing nothing', async () => {
         await expect(
-          service.updateProfileByClerkUserId('user_1', {
+          profile.updateProfileByClerkUserId('user_1', {
             firstName: 'Marie',
             addressPostalCode: '93100',
             addressCity: 'Marseille',
@@ -705,12 +721,12 @@ describe('UsersService', () => {
           addressCity: 'Montreuil',
         });
         await expect(
-          service.updateProfileByClerkUserId('user_1', { addressCity: 'Marseille' }),
+          profile.updateProfileByClerkUserId('user_1', { addressCity: 'Marseille' }),
         ).rejects.toMatchObject({ response: { code: 'ADDRESS_CITY_MISMATCH' } });
       });
 
       it('looks nothing up when the address is not sent', async () => {
-        await service.updateProfileByClerkUserId('user_1', { dislikes: ['cilantro'] });
+        await profile.updateProfileByClerkUserId('user_1', { dislikes: ['cilantro'] });
         expect(geo.communesByPostcode).not.toHaveBeenCalled();
       });
     });
@@ -722,7 +738,7 @@ describe('UsersService', () => {
       prisma.chefProfile.findUnique.mockResolvedValue({ id: 'chef-1' });
 
       await expect(
-        service.updateProfileByClerkUserId('user_1', { firstName: 'Marie' }),
+        profile.updateProfileByClerkUserId('user_1', { firstName: 'Marie' }),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(prisma.clientProfile.upsert).not.toHaveBeenCalled();
     });
@@ -743,7 +759,7 @@ describe('UsersService', () => {
       prisma.chefProfile.findUnique.mockResolvedValue({ id: 'chef-1', isVerified: true });
       prisma.chefProfile.update.mockResolvedValue({ id: 'chef-1', bio: 'Nouvelle bio' });
 
-      await service.updateOwnChefProfile('user_1', {
+      await profile.updateOwnChefProfile('user_1', {
         bio: 'Nouvelle bio',
         serviceRadiusKm: 25,
       });
@@ -758,7 +774,7 @@ describe('UsersService', () => {
       prisma.user.findUnique.mockResolvedValue(chefUser);
       prisma.chefProfile.findUnique.mockResolvedValue({ id: 'chef-1', isVerified: true });
 
-      await service.updateOwnChefProfile('user_1', {
+      await profile.updateOwnChefProfile('user_1', {
         firstName: 'Marie',
         lastName: 'Martin',
       });
@@ -776,7 +792,7 @@ describe('UsersService', () => {
       prisma.chefProfile.findUnique.mockResolvedValue(null);
 
       await expect(
-        service.updateOwnChefProfile('user_1', { displayName: 'Chef Marie' }),
+        profile.updateOwnChefProfile('user_1', { displayName: 'Chef Marie' }),
       ).rejects.toBeInstanceOf(NotFoundException);
       expect(prisma.user.update).not.toHaveBeenCalled();
     });
@@ -786,7 +802,7 @@ describe('UsersService', () => {
       prisma.chefProfile.findUnique.mockResolvedValue(null);
 
       await expect(
-        service.updateOwnChefProfile('user_1', { displayName: 'Chef Marie' }),
+        profile.updateOwnChefProfile('user_1', { displayName: 'Chef Marie' }),
       ).rejects.toThrow();
       expect(prisma.chefProfile.upsert).not.toHaveBeenCalled();
       expect(prisma.chefProfile.update).not.toHaveBeenCalled();
@@ -796,7 +812,7 @@ describe('UsersService', () => {
       prisma.user.findUnique.mockResolvedValue(null);
 
       await expect(
-        service.updateOwnChefProfile('user_unknown', { bio: 'x' }),
+        profile.updateOwnChefProfile('user_unknown', { bio: 'x' }),
       ).rejects.toBeInstanceOf(NotFoundException);
       expect(prisma.user.create).not.toHaveBeenCalled();
     });
@@ -809,7 +825,7 @@ describe('UsersService', () => {
       });
 
       await expect(
-        service.updateOwnChefProfile('user_1', { firstName: 'Marie', bio: 'x' }),
+        profile.updateOwnChefProfile('user_1', { firstName: 'Marie', bio: 'x' }),
       ).rejects.toMatchObject({ status: 403, response: { code: 'CHEF_NOT_VERIFIED' } });
       expect(prisma.user.update).not.toHaveBeenCalled();
       expect(prisma.chefProfile.update).not.toHaveBeenCalled();
@@ -829,7 +845,7 @@ describe('UsersService', () => {
       prisma.chefProfile.findUnique.mockResolvedValue(profile());
       prisma.chefProfile.update.mockResolvedValue({ id: 'chef-1', isActive: true });
 
-      await service.setChefVerification('chef-1', { isVerified: true, isActive: true });
+      await business.setChefVerification('chef-1', { isVerified: true, isActive: true });
 
       expect(prisma.chefProfile.update).toHaveBeenCalledWith({
         where: { id: 'chef-1' },
@@ -845,7 +861,7 @@ describe('UsersService', () => {
           profile({ application: { status } }),
         );
         await expect(
-          service.setChefVerification('chef-1', { isVerified: true }),
+          business.setChefVerification('chef-1', { isVerified: true }),
         ).rejects.toMatchObject({
           status: 409,
           response: { code: 'APPLICATION_NOT_APPROVED' },
@@ -858,7 +874,7 @@ describe('UsersService', () => {
       prisma.chefProfile.findUnique.mockResolvedValue(
         profile({ application: { status: ChefApplicationStatus.approved } }),
       );
-      await service.setChefVerification('chef-1', { isVerified: true });
+      await business.setChefVerification('chef-1', { isVerified: true });
       expect(prisma.chefProfile.update).toHaveBeenCalled();
     });
 
@@ -867,7 +883,7 @@ describe('UsersService', () => {
         profile({ application: { status: ChefApplicationStatus.submitted } }),
       );
       await expect(
-        service.setChefVerification('chef-1', { isActive: true }),
+        business.setChefVerification('chef-1', { isActive: true }),
       ).rejects.toMatchObject({ status: 409, response: { code: 'CHEF_NOT_VERIFIED' } });
       expect(prisma.chefProfile.update).not.toHaveBeenCalled();
     });
@@ -877,7 +893,7 @@ describe('UsersService', () => {
         profile({ isVerified: true, isActive: true }),
       );
       await expect(
-        service.setChefVerification('chef-1', { isVerified: false }),
+        business.setChefVerification('chef-1', { isVerified: false }),
       ).rejects.toMatchObject({ response: { code: 'CHEF_NOT_VERIFIED' } });
     });
 
@@ -889,14 +905,17 @@ describe('UsersService', () => {
           application: { status: ChefApplicationStatus.approved },
         }),
       );
-      await service.setChefVerification('chef-1', { isActive: false, isVerified: false });
+      await business.setChefVerification('chef-1', {
+        isActive: false,
+        isVerified: false,
+      });
       expect(prisma.chefProfile.update).toHaveBeenCalled();
     });
 
     it('throws when the chef profile is missing', async () => {
       prisma.chefProfile.findUnique.mockResolvedValue(null);
       await expect(
-        service.setChefVerification('missing', { isActive: true }),
+        business.setChefVerification('missing', { isActive: true }),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
@@ -933,7 +952,7 @@ describe('UsersService', () => {
     });
 
     it('replaces the zones, and journals before and after under the batch cooker', async () => {
-      await service.updateOwnChefZones('user_1', LYON);
+      await profile.updateOwnChefZones('user_1', LYON);
 
       expect(prisma.chefProfile.update).toHaveBeenCalledWith({
         where: { id: 'chef-1' },
@@ -963,7 +982,7 @@ describe('UsersService', () => {
         },
         { ...LYON[0], cities: [{ ...city('Lyon') }] },
       ];
-      await service.updateOwnChefZones('user_1', unsorted);
+      await profile.updateOwnChefZones('user_1', unsorted);
 
       const [{ data }] = prisma.chefProfile.update.mock.calls[0] as [
         { data: { interventionZones: { regionLabel: string }[] } },
@@ -979,7 +998,7 @@ describe('UsersService', () => {
       ['a cities zone with no city', [{ ...LYON[0], cities: [] }]],
       ['no zone at all', []],
     ])('refuses %s, writing nothing', async (_label, zones) => {
-      await expect(service.updateOwnChefZones('user_1', zones)).rejects.toMatchObject({
+      await expect(profile.updateOwnChefZones('user_1', zones)).rejects.toMatchObject({
         status: 422,
         response: { code: 'VALIDATION_FAILED' },
       });
@@ -990,7 +1009,7 @@ describe('UsersService', () => {
       const marseille = [
         { ...LYON[0], cities: [{ name: 'Marseille', dept: '13', insee: '13055' }] },
       ];
-      await expect(service.updateOwnChefZones('user_1', marseille)).rejects.toMatchObject(
+      await expect(profile.updateOwnChefZones('user_1', marseille)).rejects.toMatchObject(
         { status: 422, response: { code: 'ZONE_CITY_UNKNOWN' } },
       );
       expect(prisma.chefProfile.update).not.toHaveBeenCalled();
@@ -1002,7 +1021,7 @@ describe('UsersService', () => {
         isVerified: false,
         interventionZones: IDF,
       });
-      await expect(service.updateOwnChefZones('user_1', LYON)).rejects.toMatchObject({
+      await expect(profile.updateOwnChefZones('user_1', LYON)).rejects.toMatchObject({
         status: 403,
         response: { code: 'CHEF_NOT_VERIFIED' },
       });
@@ -1011,7 +1030,7 @@ describe('UsersService', () => {
 
     it('answers 404 for an account that is not a batch cooker', async () => {
       prisma.chefProfile.findUnique.mockResolvedValue(null);
-      await expect(service.updateOwnChefZones('user_1', LYON)).rejects.toBeInstanceOf(
+      await expect(profile.updateOwnChefZones('user_1', LYON)).rejects.toBeInstanceOf(
         NotFoundException,
       );
     });
@@ -1070,7 +1089,7 @@ describe('UsersService', () => {
     it('answers 404 CLIENT_NOT_FOUND for an unknown id, not an empty 200', async () => {
       prisma.clientProfile.findFirst.mockResolvedValue(null);
 
-      await expect(service.getClientById('nope')).rejects.toMatchObject({
+      await expect(adminUsers.getClientById('nope')).rejects.toMatchObject({
         response: { code: 'CLIENT_NOT_FOUND' },
       });
     });
@@ -1088,7 +1107,7 @@ describe('UsersService', () => {
         },
       });
 
-      await expect(service.getClientById('cp-1')).resolves.toEqual({
+      await expect(adminUsers.getClientById('cp-1')).resolves.toEqual({
         id: 'cp-1',
         user: { id: 'u-1', email: 'marie@example.com', deletedAt: null },
         activity: { sessionsCount: 12, lastSessionAt: startsAt },
@@ -1112,7 +1131,7 @@ describe('UsersService', () => {
       });
       prisma.user.findUnique.mockResolvedValue({ id: 'admin-1' });
 
-      await service.getClientById('cp-1', 'admin_clerk');
+      await adminUsers.getClientById('cp-1', 'admin_clerk');
 
       expect(audit.record).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1130,7 +1149,7 @@ describe('UsersService', () => {
       );
 
       await expect(
-        service.updateClientById('cp-1', { status: 'vip' }, 'admin_clerk'),
+        adminUsers.updateClientById('cp-1', { status: 'vip' }, 'admin_clerk'),
       ).rejects.toMatchObject({ response: { code: 'ACCOUNT_ARCHIVED' } });
       expect(prisma.clientProfile.update).not.toHaveBeenCalled();
     });
@@ -1139,7 +1158,7 @@ describe('UsersService', () => {
       prisma.clientProfile.findUnique.mockResolvedValue(null);
 
       await expect(
-        service.updateClientById('nope', { status: 'vip' }, 'admin_clerk'),
+        adminUsers.updateClientById('nope', { status: 'vip' }, 'admin_clerk'),
       ).rejects.toMatchObject({ response: { code: 'CLIENT_NOT_FOUND' } });
       expect(prisma.clientProfile.update).not.toHaveBeenCalled();
     });
@@ -1154,7 +1173,7 @@ describe('UsersService', () => {
       );
 
       await expect(
-        service.updateClientById('cp-1', { dislikes: ['Coriandre'] }, 'admin_clerk'),
+        adminUsers.updateClientById('cp-1', { dislikes: ['Coriandre'] }, 'admin_clerk'),
       ).rejects.toMatchObject({ response: { code: 'CLIENT_NOT_FOUND' } });
     });
 
@@ -1174,7 +1193,7 @@ describe('UsersService', () => {
         user: { id: 'user-1' },
       });
 
-      await service.updateClientById(
+      await adminUsers.updateClientById(
         'cp-1',
         { dislikes: ['Coriandre', 'Céleri'] },
         'admin_clerk',
@@ -1258,7 +1277,7 @@ describe('UsersService', () => {
     });
 
     it('applies default page and limit when the query is empty', async () => {
-      const result = await service.listClients();
+      const result = await adminUsers.listClients();
 
       expect(prisma.user.findMany).toHaveBeenCalledWith({
         where: { role: UserRole.client, deletedAt: null },
@@ -1299,7 +1318,7 @@ describe('UsersService', () => {
         }),
       ]);
 
-      const result = await service.listClients();
+      const result = await adminUsers.listClients();
 
       expect(result.data).toEqual([
         {
@@ -1311,7 +1330,7 @@ describe('UsersService', () => {
     });
 
     it('translates page/limit into skip/take and reports the last page', async () => {
-      const result = await service.listClients({ page: 3, limit: 20 });
+      const result = await adminUsers.listClients({ page: 3, limit: 20 });
 
       expect(prisma.user.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ skip: 40, take: 20 }),
@@ -1326,7 +1345,7 @@ describe('UsersService', () => {
     it('counts with the same status filter it queries with', async () => {
       prisma.user.count.mockResolvedValue(1);
 
-      const result = await service.listClients({
+      const result = await adminUsers.listClients({
         status: ClientProfileStatus.vip,
         limit: 5,
       });
@@ -1344,7 +1363,7 @@ describe('UsersService', () => {
     });
 
     it('looks for the search in names and emails, case ignored', async () => {
-      await service.listClients({ search: '  Dupont ' });
+      await adminUsers.listClients({ search: '  Dupont ' });
 
       const base = {
         role: UserRole.client,
@@ -1367,7 +1386,7 @@ describe('UsersService', () => {
     });
 
     it('keeps the search when an activity is chosen too', async () => {
-      await service.listClients({ search: 'dupont marie', activity: 'booked' });
+      await adminUsers.listClients({ search: 'dupont marie', activity: 'booked' });
 
       const { where } = prisma.user.findMany.mock.calls[0][0];
       expect(where.AND).toHaveLength(3);
@@ -1378,7 +1397,7 @@ describe('UsersService', () => {
     });
 
     it('keeps clients with a session, or without any', async () => {
-      await service.listClients({ activity: 'booked' });
+      await adminUsers.listClients({ activity: 'booked' });
       expect(prisma.user.findMany).toHaveBeenLastCalledWith(
         expect.objectContaining({
           where: {
@@ -1389,7 +1408,7 @@ describe('UsersService', () => {
         }),
       );
 
-      await service.listClients({ activity: 'never' });
+      await adminUsers.listClients({ activity: 'never' });
       expect(prisma.user.findMany).toHaveBeenLastCalledWith(
         expect.objectContaining({
           where: {
@@ -1402,7 +1421,7 @@ describe('UsersService', () => {
     });
 
     it('shows archived accounts under their own filter only', async () => {
-      await service.listClients({ activity: 'archived' });
+      await adminUsers.listClients({ activity: 'archived' });
       expect(prisma.user.findMany).toHaveBeenLastCalledWith(
         expect.objectContaining({
           where: { role: UserRole.client, deletedAt: { not: null } },
@@ -1413,7 +1432,7 @@ describe('UsersService', () => {
     it('calls dormant a client with sessions but none in the last 90 days', async () => {
       jest.useFakeTimers().setSystemTime(new Date('2026-12-05T12:00:00.000Z'));
       try {
-        await service.listClients({ activity: 'dormant' });
+        await adminUsers.listClients({ activity: 'dormant' });
       } finally {
         jest.useRealTimers();
       }
@@ -1447,7 +1466,7 @@ describe('UsersService', () => {
         .mockResolvedValueOnce(17) // dormant
         .mockResolvedValueOnce(2); // archived
 
-      const result = await service.listClients({ activity: 'dormant', page: 2 });
+      const result = await adminUsers.listClients({ activity: 'dormant', page: 2 });
 
       expect(result.counts).toEqual({
         all: 134,
@@ -1460,7 +1479,7 @@ describe('UsersService', () => {
     });
 
     it('reads rows and total in one transaction so the count matches the page', async () => {
-      await service.listClients();
+      await adminUsers.listClients();
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
       // Rows, their total, then the four counts the tabs show.
@@ -1468,7 +1487,7 @@ describe('UsersService', () => {
     });
 
     it('clamps an oversized limit from a direct (non-HTTP) caller', async () => {
-      await service.listClients({ page: 0, limit: 5_000 });
+      await adminUsers.listClients({ page: 0, limit: 5_000 });
 
       expect(prisma.user.findMany).toHaveBeenCalledWith(
         expect.objectContaining({ skip: 0, take: 100 }),
@@ -1479,7 +1498,7 @@ describe('UsersService', () => {
       prisma.user.findMany.mockResolvedValue([]);
       prisma.user.count.mockResolvedValue(0);
 
-      const result = await service.listClients();
+      const result = await adminUsers.listClients();
 
       expect(result.meta).toMatchObject({
         total: 0,
@@ -1510,7 +1529,7 @@ describe('UsersService', () => {
     });
 
     it('lists every role, newest first, without deleted accounts', async () => {
-      await service.listUsers();
+      await adminUsers.listUsers();
 
       // Admins have no client or chef profile, so only `users` lists them all.
       const where = { deletedAt: null };
@@ -1527,7 +1546,7 @@ describe('UsersService', () => {
     });
 
     it('searches, filters and sorts every account, not the page', async () => {
-      await service.listUsers({
+      await adminUsers.listUsers({
         search: ' dupont  marie ',
         role: UserRole.chef,
         sort: 'name',
@@ -1564,7 +1583,7 @@ describe('UsersService', () => {
         { ...account, id: 'uuid-2', clientProfile: null, chefProfile: { id: 'chef-1' } },
       ]);
 
-      const result = await service.listUsers({ page: 1, limit: 2 });
+      const result = await adminUsers.listUsers({ page: 1, limit: 2 });
 
       expect(result.data).toEqual([
         { ...account, clientProfileId: 'client-1', chefProfileId: null },
@@ -1574,7 +1593,7 @@ describe('UsersService', () => {
     });
 
     it('selects only the public account fields', async () => {
-      await service.listUsers();
+      await adminUsers.listUsers();
 
       const { select } = prisma.user.findMany.mock.calls[0][0];
       expect(Object.keys(select).sort()).toEqual([
@@ -1609,7 +1628,7 @@ describe('UsersService', () => {
     });
 
     it('upserts a type A declaration and clears the cooperative fields', async () => {
-      await service.updateSapProfileByClerkUserId('clerk_1', {
+      await business.updateSapProfileByClerkUserId('clerk_1', {
         declarationType: 'type_a_nova',
         novaCode: 'SAP123456789',
       });
@@ -1634,7 +1653,7 @@ describe('UsersService', () => {
         cooperativeName: 'Unico',
         cooperativeMembershipProof: null,
       });
-      await service.updateSapProfileByClerkUserId('clerk_1', {
+      await business.updateSapProfileByClerkUserId('clerk_1', {
         declarationType: 'type_b_cooperative',
         acceptsCesu: true,
       });
@@ -1657,7 +1676,7 @@ describe('UsersService', () => {
         declarationType: 'type_a_nova',
       });
       await expect(
-        service.updateSapProfileByClerkUserId('clerk_1', {
+        business.updateSapProfileByClerkUserId('clerk_1', {
           declarationType: 'type_b_cooperative',
           cooperativeName: 'Unico',
         }),
@@ -1666,7 +1685,7 @@ describe('UsersService', () => {
     });
 
     it('never accepts the URSSAF status nor a CRCESU number from the caller', async () => {
-      await service.updateSapProfileByClerkUserId('clerk_1', {
+      await business.updateSapProfileByClerkUserId('clerk_1', {
         declarationType: 'type_a_nova',
         novaCode: 'SAP123456789',
       });
@@ -1682,7 +1701,7 @@ describe('UsersService', () => {
     });
 
     it('records the CESU opt-in the chef sent', async () => {
-      await service.updateSapProfileByClerkUserId('clerk_1', {
+      await business.updateSapProfileByClerkUserId('clerk_1', {
         declarationType: 'type_a_nova',
         novaCode: 'SAP123456789',
         acceptsCesu: true,
@@ -1699,7 +1718,7 @@ describe('UsersService', () => {
       prisma.chefProfile.findUnique.mockResolvedValue(null);
 
       await expect(
-        service.updateSapProfileByClerkUserId('clerk_1', {
+        business.updateSapProfileByClerkUserId('clerk_1', {
           declarationType: 'type_a_nova',
           novaCode: 'SAP123456789',
         }),
@@ -1714,7 +1733,7 @@ describe('UsersService', () => {
         prisma.sapProfile.findUnique.mockResolvedValue(BEFORE);
         prisma.sapProfile.update.mockResolvedValue({ id: 'sap-1' });
 
-        await service.setSapExternalStatus(
+        await business.setSapExternalStatus(
           'chef-1',
           { urssafTiersPrestationStatus: 'active' },
           'clerk_admin',
@@ -1735,7 +1754,7 @@ describe('UsersService', () => {
           urssafTiersPrestationStatus: 'active',
         });
 
-        await service.setSapExternalStatus(
+        await business.setSapExternalStatus(
           'chef-1',
           { urssafTiersPrestationStatus: 'active' },
           'clerk_admin',
@@ -1758,7 +1777,7 @@ describe('UsersService', () => {
         prisma.sapProfile.findUnique.mockResolvedValue(BEFORE);
         prisma.sapProfile.update.mockResolvedValue({ id: 'sap-1' });
 
-        await service.setSapExternalStatus('chef-1', {}, 'clerk_admin');
+        await business.setSapExternalStatus('chef-1', {}, 'clerk_admin');
 
         const [{ data }] = prisma.sapProfile.update.mock.calls[0] as [
           { data: Record<string, unknown> },
@@ -1770,7 +1789,7 @@ describe('UsersService', () => {
         prisma.sapProfile.findUnique.mockResolvedValue(null);
 
         await expect(
-          service.setSapExternalStatus(
+          business.setSapExternalStatus(
             'chef-1',
             { urssafTiersPrestationStatus: 'active' },
             'clerk_admin',
@@ -1791,13 +1810,13 @@ describe('UsersService', () => {
         value: { defaultBps: 1000, byTier: { tier_2: 800 } },
       });
 
-      await expect(service.getOwnCesuFee('clerk_1')).resolves.toEqual({ feeBps: 800 });
+      await expect(business.getOwnCesuFee('clerk_1')).resolves.toEqual({ feeBps: 800 });
     });
 
     it('reads the declaration of the authenticated chef', async () => {
       prisma.sapProfile.findUnique.mockResolvedValue({ id: 'sap-1' });
 
-      await expect(service.getSapProfileByClerkUserId('clerk_1')).resolves.toEqual({
+      await expect(business.getSapProfileByClerkUserId('clerk_1')).resolves.toEqual({
         id: 'sap-1',
       });
       expect(prisma.sapProfile.findUnique).toHaveBeenCalledWith({
@@ -1808,7 +1827,7 @@ describe('UsersService', () => {
     it('refuses to read before the chef profile exists', async () => {
       prisma.chefProfile.findUnique.mockResolvedValue(null);
 
-      await expect(service.getSapProfileByClerkUserId('clerk_1')).rejects.toBeInstanceOf(
+      await expect(business.getSapProfileByClerkUserId('clerk_1')).rejects.toBeInstanceOf(
         ConflictException,
       );
     });

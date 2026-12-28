@@ -1,4 +1,6 @@
-// First: Sentry has to patch modules before they load (src/instrument.ts).
+// Before the files it covers are loaded.
+import './source-maps';
+// Then Sentry, which has to patch modules before they load (src/instrument.ts).
 import './instrument';
 import 'reflect-metadata';
 

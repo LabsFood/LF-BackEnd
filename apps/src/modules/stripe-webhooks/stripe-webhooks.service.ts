@@ -10,7 +10,9 @@ import { StripeService } from '../../integrations/stripe.service';
 import { BookingRequestsService } from '../bookings/booking-requests.service';
 import { SubscriptionBillingService } from '../chef-subscriptions/subscription-billing.service';
 import { GiftCardSalesService } from '../codes/gift-card-sales.service';
-import { GroceriesService } from '../groceries/groceries.service';
+import { GroceryHoldsService } from '../groceries/grocery-holds.service';
+import { GroceryDisputesService } from '../groceries/grocery-disputes.service';
+import { GroceryCardService } from '../groceries/grocery-card.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CommissionDebitsService } from '../payments/commission-debits.service';
 import { PaymentIncidentsService } from '../payments/payment-incidents.service';
@@ -47,7 +49,9 @@ export class StripeWebhooksService {
     private readonly sepaMandates: SepaMandatesService,
     private readonly commissionDebits: CommissionDebitsService,
     private readonly prisma: PrismaService,
-    private readonly groceries: GroceriesService,
+    private readonly holds: GroceryHoldsService,
+    private readonly disputes: GroceryDisputesService,
+    private readonly cards: GroceryCardService,
     private readonly bookingRequests: BookingRequestsService,
     private readonly subscriptions: SubscriptionBillingService,
     private readonly giftCards: GiftCardSalesService,
@@ -69,11 +73,9 @@ export class StripeWebhooksService {
     // grocery flow, told apart by its payment row — never by metadata.
     if (
       event.type.startsWith('payment_intent.') &&
-      (await this.groceries.isCoursesIntent(
-        (event.data.object as Stripe.PaymentIntent).id,
-      ))
+      (await this.holds.isCoursesIntent((event.data.object as Stripe.PaymentIntent).id))
     ) {
-      await this.groceries.handleCoursesIntent(
+      await this.holds.handleCoursesIntent(
         event.type,
         event.data.object as Stripe.PaymentIntent,
       );
@@ -112,7 +114,7 @@ export class StripeWebhooksService {
         return;
       }
       case 'charge.dispute.created': {
-        if (await this.groceries.handleDispute('created', event.data.object)) return;
+        if (await this.disputes.handleDispute('created', event.data.object)) return;
         if (await this.giftCards.handleDispute(event.data.object)) return;
         if (await this.incidents.handleDispute('created', event.data.object)) return;
         const debit = await this.debitForDispute(event.data.object);
@@ -122,7 +124,7 @@ export class StripeWebhooksService {
         return;
       }
       case 'charge.dispute.closed': {
-        if (await this.groceries.handleDispute('closed', event.data.object)) return;
+        if (await this.disputes.handleDispute('closed', event.data.object)) return;
         if (await this.incidents.handleDispute('closed', event.data.object)) return;
         const debit = await this.debitForDispute(event.data.object);
         if (debit) {
@@ -140,7 +142,7 @@ export class StripeWebhooksService {
         // A booking's card (CGV 7.2), a client's grocery card (lot 6), else a SEPA mandate.
         if (await this.bookingRequests.handleSetupIntentSucceeded(event.data.object))
           return;
-        if (await this.groceries.handleSetupIntentSucceeded(event.data.object)) return;
+        if (await this.cards.handleSetupIntentSucceeded(event.data.object)) return;
         await this.sepaMandates.handleSetupIntentSucceeded(event.data.object);
         return;
       case 'mandate.updated':

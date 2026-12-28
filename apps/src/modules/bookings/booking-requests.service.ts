@@ -1,3 +1,5 @@
+import { moveAndTell } from './move-and-tell';
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import {
   ConflictException,
   Injectable,
@@ -7,7 +9,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 import type Stripe from 'stripe';
 
 import { AuditService } from '../../common/audit/audit.service';
@@ -310,11 +311,12 @@ export class BookingRequestsService {
         message: 'The 48 hours to answer this request are over.',
       });
     }
-    const done = await this.prisma.booking.updateMany({
+    const done = await moveAndTell(this.prisma, this.notifications, {
       where: { id: bookingId, status: 'pending', acceptedAt: null, refusedAt: null },
       data: { status: 'confirmed', acceptedAt: now, concludedAt: now },
+      tell: [{ userId: booking.clientId, type: 'booking.accepted' }],
     });
-    if (done.count !== 1) throw notARequest();
+    if (!done) throw notARequest();
     this.logger.log({ event: 'booking.accepted', bookingId, chefProfileId });
     await this.audit.record({
       actorType: 'chef',
@@ -323,7 +325,6 @@ export class BookingRequestsService {
       subjectType: 'booking',
       subjectId: bookingId,
     });
-    await this.notify(booking.clientId, 'booking.accepted', bookingId);
 
     const due = chargeDueAt(
       booking.paymentMethod!,
@@ -340,15 +341,16 @@ export class BookingRequestsService {
     const { chefProfileId } = await this.users.chefIdentity(clerkUserId);
     const booking = await this.chefRequest(chefProfileId, bookingId);
     const now = new Date();
-    const done = await this.prisma.booking.updateMany({
+    const done = await moveAndTell(this.prisma, this.notifications, {
       where: { id: bookingId, status: 'pending', acceptedAt: null, refusedAt: null },
       data: {
         status: 'cancelled',
         refusedAt: now,
         refusalReason: reason?.trim() || null,
       },
+      tell: [{ userId: booking.clientId, type: 'booking.refused' }],
     });
-    if (done.count !== 1) throw notARequest();
+    if (!done) throw notARequest();
     this.logger.log({ event: 'booking.refused', bookingId, chefProfileId });
     await this.audit.record({
       actorType: 'chef',
@@ -357,7 +359,6 @@ export class BookingRequestsService {
       subjectType: 'booking',
       subjectId: bookingId,
     });
-    await this.notify(booking.clientId, 'booking.refused', bookingId);
     await this.mailer.requestDeclined({
       reference: booking.reference,
       startsAt: booking.startsAt,
@@ -378,7 +379,7 @@ export class BookingRequestsService {
    * the client is told nothing was charged.
    */
   @Cron(CronExpression.EVERY_10_MINUTES, { name: 'bookings-requests' })
-  @SentryCron('bookings-requests', {
+  @MonitoredCron('bookings-requests', {
     checkinMargin: 5,
     maxRuntime: 10,
     failureIssueThreshold: 2,
@@ -422,11 +423,12 @@ export class BookingRequestsService {
       });
       let expired = 0;
       for (const booking of lapsed) {
-        const done = await this.prisma.booking.updateMany({
+        const done = await moveAndTell(this.prisma, this.notifications, {
           where: { id: booking.id, status: 'pending', acceptedAt: null },
           data: { status: 'cancelled' },
+          tell: [{ userId: booking.clientId, type: 'booking.expired' }],
         });
-        if (done.count !== 1) continue;
+        if (!done) continue;
         expired += 1;
         await this.audit.record({
           actorType: 'system',
@@ -435,7 +437,6 @@ export class BookingRequestsService {
           subjectId: booking.id,
           metadata: { reason: 'not answered within 48 h (CGV 5.2)' },
         });
-        await this.notify(booking.clientId, 'booking.expired', booking.id);
         await this.mailer.requestDeclined({
           reference: booking.reference,
           startsAt: booking.startsAt,
@@ -455,6 +456,7 @@ export class BookingRequestsService {
       });
       return { retried, abandoned, reminded, expired };
     } catch (error) {
+      jobFailed(error);
       this.logger.error({ event: 'job.booking_requests_failed' }, stackOf(error));
       return { retried: 0, abandoned: 0, reminded: 0, expired: 0 };
     }
@@ -467,7 +469,7 @@ export class BookingRequestsService {
    * screen, within 48 h (7.5).
    */
   @Cron(CronExpression.EVERY_30_MINUTES, { name: 'bookings-charge-after' })
-  @SentryCron('bookings-charge-after', {
+  @MonitoredCron('bookings-charge-after', {
     checkinMargin: 10,
     maxRuntime: 15,
     failureIssueThreshold: 2,
@@ -485,6 +487,7 @@ export class BookingRequestsService {
       this.logger.log({ event: 'job.charge_after', ...counts, ms: Date.now() - started });
       return counts;
     } catch (error) {
+      jobFailed(error);
       this.logger.error({ event: 'job.charge_after_failed' }, stackOf(error));
       return {};
     }
@@ -662,6 +665,7 @@ export class BookingRequestsService {
         return step;
       } catch (error) {
         // URSSAF unreachable or the booking refused there: the saved card pays.
+        jobFailed(error);
         this.logger.error(
           { event: 'booking.urssaf_after_failed', bookingId },
           stackOf(error),
@@ -699,13 +703,13 @@ export class BookingRequestsService {
     for (const booking of rows) {
       const deadline = cardDeadline(booking);
       if (deadline.getTime() <= now.getTime()) continue;
-      const claimed = await this.prisma.booking.updateMany({
+      const claimed = await moveAndTell(this.prisma, this.notifications, {
         where: { id: booking.id, ...AWAITING_CARD, cardRetrySentAt: null },
         data: { cardRetrySentAt: now },
+        tell: [{ userId: booking.clientId, type: 'booking.card_failed' }],
       });
-      if (claimed.count !== 1) continue;
+      if (!claimed) continue;
       sent += 1;
-      await this.notify(booking.clientId, 'booking.card_failed', booking.id);
       await this.tellCardNotSaved(booking, deadline);
     }
     return sent;
@@ -725,11 +729,12 @@ export class BookingRequestsService {
     let dropped = 0;
     for (const booking of rows) {
       if (await this.savedAtTheLastMinute(booking)) continue;
-      const done = await this.prisma.booking.updateMany({
+      const done = await moveAndTell(this.prisma, this.notifications, {
         where: { id: booking.id, ...AWAITING_CARD },
         data: { status: 'cancelled' },
+        tell: [{ userId: booking.clientId, type: 'booking.card_abandoned' }],
       });
-      if (done.count !== 1) continue;
+      if (!done) continue;
       dropped += 1;
       this.logger.log({ event: 'booking.card_abandoned', bookingId: booking.id });
       await this.audit.record({
@@ -739,7 +744,6 @@ export class BookingRequestsService {
         subjectId: booking.id,
         metadata: { cardFailureCode: booking.cardFailureCode },
       });
-      await this.notify(booking.clientId, 'booking.card_abandoned', booking.id);
       await this.tellCardNotSaved(booking, null);
     }
     return dropped;

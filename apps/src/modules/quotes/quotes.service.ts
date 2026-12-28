@@ -1,3 +1,6 @@
+import { trackWork } from '../../common/background';
+import { parisYear } from '../../common/paris-time';
+import { lockNumbering } from '../../common/numbering';
 import {
   ConflictException,
   HttpException,
@@ -13,7 +16,8 @@ import { Prisma, User } from '../../generated/prisma/client';
 import { GeoService } from '../../integrations/geo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AvailabilityService } from '../calendar/availability.service';
-import { type ChefIdentity, UsersService } from '../users/users.service';
+import { UsersService } from '../users/users.service';
+import type { ChefIdentity } from '../users/users.types';
 import {
   ACTIVE_OFFER,
   AWAITING_CHEF,
@@ -40,7 +44,7 @@ import { QuotesMailer } from './quotes.mailer';
 const notFound = () =>
   new NotFoundException({ code: 'QUOTE_NOT_FOUND', message: 'Request not found.' });
 
-export type { ChefIdentity } from '../users/users.service';
+export type { ChefIdentity } from '../users/users.types';
 
 /**
  * Custom requests: what a client asks for, who has it, and where it stands.
@@ -132,9 +136,9 @@ export class QuotesService {
     // A day the batch cooker closed is never offered: no request for it either.
     if (chef) await this.availability.assertOpenOn(chef.id, desiredDate);
 
-    const quote = await this.prisma.quote.create({
+    const quote = await this.createNumbered((reference) => ({
       data: {
-        reference: await this.nextReference(),
+        reference,
         clientId: user.id,
         title: dto.title,
         occasion: dto.occasion || null,
@@ -153,19 +157,21 @@ export class QuotesService {
         assignedChefUserId: chef?.userId ?? null,
       },
       include: QUOTE_INCLUDE,
-    });
+    }));
 
     // Someone must know there is a request to answer: the batch cooker if one
     // was chosen, the team otherwise.
-    if (chef) void this.notifyChef(quote, chef.userId);
+    if (chef) void trackWork(this.notifyChef(quote, chef.userId));
     else {
-      void this.mailer.needsChef({
-        reference: quote.reference,
-        title: quote.title,
-        clientName: quote.client.fullName ?? quote.client.email,
-        why: 'unassigned',
-        quoteId: quote.id,
-      });
+      void trackWork(
+        this.mailer.needsChef({
+          reference: quote.reference,
+          title: quote.title,
+          clientName: quote.client.fullName ?? quote.client.email,
+          why: 'unassigned',
+          quoteId: quote.id,
+        }),
+      );
     }
     return this.view(quote, 'client');
   }
@@ -228,9 +234,9 @@ export class QuotesService {
       select: { addressStreet: true, addressCity: true, addressPostalCode: true },
     });
 
-    return this.prisma.quote.create({
+    return this.createNumbered((reference) => ({
       data: {
-        reference: await this.nextReference(),
+        reference,
         clientId: dto.clientId,
         title: dto.title,
         persons: dto.persons,
@@ -246,7 +252,7 @@ export class QuotesService {
         proposedByChef: true,
       },
       include: QUOTE_INCLUDE,
-    });
+    }));
   }
 
   /** The offer was refused: the request it was written for goes with it. */
@@ -391,14 +397,16 @@ export class QuotesService {
       subjectType: 'quote',
       subjectId: id,
     });
-    void this.mailer.needsChef({
-      reference: quote.reference,
-      title: quote.title,
-      clientName: quote.client.fullName ?? quote.client.email,
-      why: 'declined',
-      declineReason: reason,
-      quoteId: id,
-    });
+    void trackWork(
+      this.mailer.needsChef({
+        reference: quote.reference,
+        title: quote.title,
+        clientName: quote.client.fullName ?? quote.client.email,
+        why: 'declined',
+        declineReason: reason,
+        quoteId: id,
+      }),
+    );
     // The request is no longer theirs to read: answer with what they just did.
     return {
       ...(await this.view(quote, 'chef')),
@@ -506,7 +514,7 @@ export class QuotesService {
         requestId,
       });
       this.logger.log({ event: 'quote.closed', quoteId: id, from: quote.status });
-      void this.notifyClosed(quote);
+      void trackWork(this.notifyClosed(quote));
     }
     if (reassigning) {
       const admin = await this.me(clerkUserId);
@@ -519,7 +527,7 @@ export class QuotesService {
         metadata: { from: quote.assignedChefUserId, to: assignedChefUserId },
         requestId,
       });
-      if (assignedChefUserId) void this.notifyChef(quote, assignedChefUserId);
+      if (assignedChefUserId) void trackWork(this.notifyChef(quote, assignedChefUserId));
     }
     return this.view(await this.load(id), 'admin');
   }
@@ -735,13 +743,23 @@ export class QuotesService {
     }
   }
 
-  private async nextReference(): Promise<string> {
-    const year = new Date().getUTCFullYear();
-    const prefix = `DEM-${year}-`;
-    const count = await this.prisma.quote.count({
-      where: { reference: { startsWith: prefix } },
+  /**
+   * Creates a request under `DEM-<year>-NNNN`, the highest of the year plus one: a refused
+   * free offer deletes its request, so counting them would draw a number already taken.
+   */
+  private createNumbered(
+    args: (reference: string) => {
+      data: Prisma.QuoteUncheckedCreateInput;
+      include: typeof QUOTE_INCLUDE;
+    },
+  ): Promise<LoadedQuote> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockNumbering(tx, 'quote');
+      const prefix = `DEM-${parisYear()}-`;
+      const [{ last }] = await tx.$queryRaw<{ last: number }[]>`
+        SELECT COALESCE(MAX(SUBSTRING(reference FROM '[0-9]+$')::int), 0)::int AS last
+        FROM quotes WHERE reference LIKE ${`${prefix}%`}`;
+      return tx.quote.create(args(`${prefix}${String(last + 1).padStart(4, '0')}`));
     });
-    const sequence = String(count + 1).padStart(4, '0');
-    return `${prefix}${sequence}`;
   }
 }

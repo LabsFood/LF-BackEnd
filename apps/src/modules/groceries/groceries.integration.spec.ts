@@ -6,7 +6,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { BookingCodesService } from '../codes/booking-codes.service';
 import { CodesService } from '../codes/codes.service';
 import { GiftCardLedgerService } from '../codes/gift-card-ledger.service';
-import { GroceriesService } from './groceries.service';
+import { GroceriesAccessService } from './groceries-access.service';
+import { GroceryCardService } from './grocery-card.service';
+import { GroceryHoldsService } from './grocery-holds.service';
+import { GroceryNoticeService } from './grocery-notice.service';
+import { GroceryReceiptsService } from './grocery-receipts.service';
+import { GrocerySettlementService } from './grocery-settlement.service';
 import { GroceriesStripe } from './groceries-stripe';
 
 /**
@@ -23,7 +28,12 @@ const H = 60 * 60 * 1000;
 
 suite('groceries on a real database (lot 6)', () => {
   let prisma: PrismaService;
-  let service: GroceriesService;
+  let groceries: GroceriesAccessService;
+  let cards: GroceryCardService;
+  let holds: GroceryHoldsService;
+  let notices: GroceryNoticeService;
+  let receiptLines: GroceryReceiptsService;
+  let settlement: GrocerySettlementService;
   const stripe = {
     configured: true,
     createCustomer: jest.fn().mockResolvedValue('cus_test'),
@@ -33,6 +43,7 @@ suite('groceries on a real database (lot 6)', () => {
     setupIntentOfSession: jest.fn(),
     retrieveSetupIntent: jest.fn(),
     placeHold: jest.fn(),
+    findHold: jest.fn().mockResolvedValue(null),
     capture: jest.fn().mockResolvedValue({}),
     cancelHold: jest.fn().mockResolvedValue({}),
     refund: jest.fn().mockResolvedValue({ id: 're_test' }),
@@ -79,13 +90,24 @@ suite('groceries on a real database (lot 6)', () => {
     const config = new ConfigService({ supabase: { dbUrl: DB } });
     prisma = new PrismaService(config);
     await prisma.$connect();
-    service = new GroceriesService(
+    const stripeDoor = stripe as unknown as GroceriesStripe;
+    groceries = new GroceriesAccessService(
       prisma,
       users as never,
-      stripe as unknown as GroceriesStripe,
       notifications as never,
+    );
+    holds = new GroceryHoldsService(prisma, stripeDoor, groceries);
+    cards = new GroceryCardService(
+      prisma,
+      stripeDoor,
       documents as never,
-      storage as never,
+      audit as never,
+      new ConfigService({}),
+      groceries,
+      holds,
+    );
+    notices = new GroceryNoticeService(
+      prisma,
       brevo as never,
       audit as never,
       new ConfigService({}),
@@ -95,6 +117,21 @@ suite('groceries on a real database (lot 6)', () => {
         new CodesService(prisma, config, null as never),
         new GiftCardLedgerService(prisma, config, null as never),
       ),
+      groceries,
+      holds,
+    );
+    receiptLines = new GroceryReceiptsService(
+      prisma,
+      stripeDoor,
+      storage as never,
+      audit as never,
+      groceries,
+    );
+    settlement = new GrocerySettlementService(
+      prisma,
+      stripeDoor,
+      audit as never,
+      groceries,
     );
     const client = await prisma.user.create({
       data: {
@@ -177,7 +214,7 @@ suite('groceries on a real database (lot 6)', () => {
   }
 
   async function savedCard(bookingId: string) {
-    await service.startCard(
+    await cards.startCard(
       `cl_${tag}`,
       bookingId,
       { ip: '203.0.113.7', userAgent: 'jest' },
@@ -199,7 +236,7 @@ suite('groceries on a real database (lot 6)', () => {
   it('records the mandate proof with the ceiling as Budget, and holds it once at the lock', async () => {
     const b = await booking(60);
     await savedCard(b.id);
-    await service.confirmCard(`cl_${tag}`, b.id, 'cs_test');
+    await cards.confirmCard(`cl_${tag}`, b.id, 'cs_test');
     let run = await prisma.groceryRun.findUniqueOrThrow({ where: { bookingId: b.id } });
     expect(run).toMatchObject({
       status: 'card_saved',
@@ -211,7 +248,7 @@ suite('groceries on a real database (lot 6)', () => {
     expect(run.mandateDocumentSha256).toMatch(/^[a-f0-9]{64}$/);
 
     // Before the lock (T-48h), nothing.
-    expect(await service.placeDueHolds(new Date())).toBe(0);
+    expect(await holds.placeDueHolds(new Date())).toBe(0);
 
     stripe.placeHold.mockResolvedValue({
       ok: true,
@@ -221,8 +258,8 @@ suite('groceries on a real database (lot 6)', () => {
     const atLock = new Date(b.startsAt.getTime() - 47 * H);
     // Two runs of the clock at once: one hold.
     const [first, second] = await Promise.all([
-      service.placeDueHolds(atLock),
-      service.placeDueHolds(atLock),
+      holds.placeDueHolds(atLock),
+      holds.placeDueHolds(atLock),
     ]);
     expect(first + second).toBe(1);
     expect(stripe.placeHold).toHaveBeenCalledTimes(1);
@@ -230,7 +267,7 @@ suite('groceries on a real database (lot 6)', () => {
       expect.objectContaining({ amountCents: 10_000 }),
     );
     // And again after a « restart »: still one.
-    expect(await service.placeDueHolds(atLock)).toBe(0);
+    expect(await holds.placeDueHolds(atLock)).toBe(0);
     run = await prisma.groceryRun.findUniqueOrThrow({ where: { bookingId: b.id } });
     expect(run.status).toBe('hold_placed');
     const hold = await prisma.payment.findUniqueOrThrow({
@@ -243,6 +280,39 @@ suite('groceries on a real database (lot 6)', () => {
     });
     // Never a commission on a courses payment.
     expect(await prisma.commission.count({ where: { paymentId: hold.id } })).toBe(0);
+  });
+
+  it('takes over the hold of an attempt left without an answer, never a second one', async () => {
+    const b = await booking(400);
+    await savedCard(b.id);
+    await cards.confirmCard(`cl_${tag}`, b.id, 'cs_test');
+    stripe.placeHold.mockClear();
+    stripe.placeHold.mockResolvedValue({
+      ok: false,
+      code: 'no_answer',
+      paymentIntentId: null,
+      needsAuthentication: false,
+      unanswered: true,
+    });
+    const atLock = new Date(b.startsAt.getTime() - 47 * H);
+    expect(await holds.placeDueHolds(atLock)).toBe(0);
+    let run = await prisma.groceryRun.findUniqueOrThrow({ where: { bookingId: b.id } });
+    expect(run.status).toBe('card_saved');
+
+    // Stripe had placed it: the next attempt finds it.
+    stripe.findHold.mockResolvedValueOnce({
+      ok: true,
+      intent: { id: `pi_${tag}_found` },
+      captureBefore: null,
+    });
+    const retry = new Date(atLock.getTime() + 11 * 60_000);
+    expect(await holds.placeDueHolds(retry)).toBe(1);
+    expect(stripe.placeHold).toHaveBeenCalledTimes(1);
+    run = await prisma.groceryRun.findUniqueOrThrow({ where: { bookingId: b.id } });
+    expect(run.status).toBe('hold_placed');
+    const payments = await prisma.payment.findMany({ where: { bookingId: b.id } });
+    expect(payments).toHaveLength(1);
+    expect(payments[0].stripePaymentIntentId).toBe(`pi_${tag}_found`);
   });
 
   it('opens the groceries of an accepted prestation with the booking card and the box proof', async () => {
@@ -262,11 +332,11 @@ suite('groceries on a real database (lot 6)', () => {
     const withoutCard = await booking(104);
 
     // Before the clock: the client already sees the booking card.
-    const before = await service.view(`cl_${tag}`, withCard.id);
+    const before = await groceries.view(`cl_${tag}`, withCard.id);
     expect(before).toMatchObject({ status: 'card_saved', card: { last4: '1111' } });
 
     notifications.notify.mockClear();
-    expect(await service.openDueRuns(new Date())).toBeGreaterThanOrEqual(2);
+    expect(await cards.openDueRuns(new Date())).toBeGreaterThanOrEqual(2);
     const opened = await prisma.groceryRun.findUniqueOrThrow({
       where: { bookingId: withCard.id },
     });
@@ -287,7 +357,7 @@ suite('groceries on a real database (lot 6)', () => {
     expect(asked.map(([, , subject]) => subject.id)).toEqual([withoutCard.id]);
 
     // The next clock opens nothing more for them.
-    await service.openDueRuns(new Date());
+    await cards.openDueRuns(new Date());
     expect(await prisma.groceryRun.count({ where: { bookingId: withCard.id } })).toBe(1);
     expect(
       notifications.notify.mock.calls.filter(
@@ -299,7 +369,7 @@ suite('groceries on a real database (lot 6)', () => {
   it('waits for the batch cooker’s account without telling the client the card failed', async () => {
     const b = await booking(64);
     await savedCard(b.id);
-    await service.confirmCard(`cl_${tag}`, b.id, 'cs_test');
+    await cards.confirmCard(`cl_${tag}`, b.id, 'cs_test');
     await prisma.chefProfile.update({
       where: { id: ids.chefProfile },
       data: { stripeChargesEnabled: false },
@@ -308,8 +378,8 @@ suite('groceries on a real database (lot 6)', () => {
     notifications.notify.mockClear();
     const atLock = new Date(b.startsAt.getTime() - 47 * H);
     try {
-      await service.placeDueHolds(atLock);
-      await service.placeDueHolds(atLock);
+      await holds.placeDueHolds(atLock);
+      await holds.placeDueHolds(atLock);
       expect(stripe.placeHold).not.toHaveBeenCalled();
       const run = await prisma.groceryRun.findUniqueOrThrow({
         where: { bookingId: b.id },
@@ -321,7 +391,7 @@ suite('groceries on a real database (lot 6)', () => {
       });
       const types = notifications.notify.mock.calls.map(([, type]) => type);
       expect(types).toEqual(['groceries.chef_account_needed']);
-      expect(await service.view(`cl_${tag}`, b.id)).toMatchObject({
+      expect(await groceries.view(`cl_${tag}`, b.id)).toMatchObject({
         status: 'card_saved',
         waitingChefAccount: true,
       });
@@ -337,7 +407,7 @@ suite('groceries on a real database (lot 6)', () => {
       intent: { id: `pi_${tag}_wait` },
       captureBefore: null,
     });
-    await service.placeDueHolds(atLock);
+    await holds.placeDueHolds(atLock);
     const run = await prisma.groceryRun.findUniqueOrThrow({ where: { bookingId: b.id } });
     expect(run).toMatchObject({ status: 'hold_placed', holdFailureCode: null });
   });
@@ -350,30 +420,30 @@ suite('groceries on a real database (lot 6)', () => {
       intent: { id: `pi_${tag}_2` },
       captureBefore: null,
     });
-    await service.confirmCard(`cl_${tag}`, b.id, 'cs_test');
+    await cards.confirmCard(`cl_${tag}`, b.id, 'cs_test');
     expect(
       (await prisma.groceryRun.findUniqueOrThrow({ where: { bookingId: b.id } })).status,
     ).toBe('hold_placed');
 
     const now = Date.now();
-    await service.sendNotice(`ch_${tag}`, b.id, {
+    await notices.sendNotice(`ch_${tag}`, b.id, {
       shoppingAt: new Date(now + 10 * H),
       cancelDeadline: new Date(now + 3 * H),
     });
     expect(brevo.sendTemplate).toHaveBeenCalled();
     // Brevo says the e-mail was delivered; the silence is off: the client must click.
-    await service.handleBrevoEvent({ event: 'delivered', 'message-id': '<msg-1@brevo>' });
-    expect(await service.handleDeadlines(new Date(now + 4 * H))).toBe(1);
+    await notices.handleBrevoEvent({ event: 'delivered', 'message-id': '<msg-1@brevo>' });
+    expect(await notices.handleDeadlines(new Date(now + 4 * H))).toBe(1);
     let run = await prisma.groceryRun.findUniqueOrThrow({
       where: { bookingId: b.id },
       include: { lines: true },
     });
     expect(run.status).toBe('awaiting_client');
-    await service.confirm(`cl_${tag}`, b.id);
+    await notices.confirm(`cl_${tag}`, b.id);
 
     // Above the Budget: refused.
     await expect(
-      service.submitReceipts(`ch_${tag}`, b.id, {
+      receiptLines.submitReceipts(`ch_${tag}`, b.id, {
         receipts: [{ uploadId: 'up_a', purchasedAt: new Date(now - H) }],
         lines: [{ label: 'Tout', amountCents: 10_001, receipt: 0 }],
       }),
@@ -381,7 +451,7 @@ suite('groceries on a real database (lot 6)', () => {
       response: expect.objectContaining({ code: 'GROCERIES_ABOVE_MANDATE' }),
     });
 
-    await service.submitReceipts(`ch_${tag}`, b.id, {
+    await receiptLines.submitReceipts(`ch_${tag}`, b.id, {
       receipts: [{ uploadId: 'up_b', purchasedAt: new Date(now - H) }],
       lines: [
         { label: 'Poulet', amountCents: 2_400, receipt: 0 },
@@ -394,15 +464,21 @@ suite('groceries on a real database (lot 6)', () => {
       include: { lines: true },
     });
     const epices = run.lines.find((l) => l.label === 'Épices')!;
-    await service.contestLine(`cl_${tag}`, b.id, epices.id, 'Pas sur ma liste');
+    await receiptLines.contestLine(`cl_${tag}`, b.id, epices.id, 'Pas sur ma liste');
     // One article of the Poulet ticket only (4 €), not the whole line.
     const poulet = run.lines.find((l) => l.label === 'Poulet')!;
-    await service.contestLine(`cl_${tag}`, b.id, poulet.id, 'Les cuisses en trop', 400);
+    await receiptLines.contestLine(
+      `cl_${tag}`,
+      b.id,
+      poulet.id,
+      'Les cuisses en trop',
+      400,
+    );
 
     // 24 h after the deposit: one capture of the lines with a receipt (contested included).
-    expect(await service.captureDue(new Date(now + 25 * H))).toBe(1);
+    expect(await settlement.captureDue(new Date(now + 25 * H))).toBe(1);
     expect(stripe.capture).toHaveBeenCalledWith(`pi_${tag}_2`, 3_000, 0, run.id);
-    expect(await service.captureDue(new Date(now + 26 * H))).toBe(0);
+    expect(await settlement.captureDue(new Date(now + 26 * H))).toBe(0);
     run = await prisma.groceryRun.findUniqueOrThrow({
       where: { bookingId: b.id },
       include: { lines: true },
@@ -414,12 +490,12 @@ suite('groceries on a real database (lot 6)', () => {
     });
 
     // The contest upheld: refunded, taken back from the chef's transfer.
-    await service.decideLine(`ad_${tag}`, b.id, epices.id, { decision: 'upheld' });
+    await receiptLines.decideLine(`ad_${tag}`, b.id, epices.id, { decision: 'upheld' });
     expect(stripe.refund).toHaveBeenCalledWith(
       expect.objectContaining({ amountCents: 600 }),
     );
     // The partial contest upheld: only the article is refunded, the rest stays paid.
-    const view = await service.decideLine(`ad_${tag}`, b.id, poulet.id, {
+    const view = await receiptLines.decideLine(`ad_${tag}`, b.id, poulet.id, {
       decision: 'upheld',
     });
     expect(stripe.refund).toHaveBeenCalledWith(
@@ -444,7 +520,12 @@ suite('groceries on a real database (lot 6)', () => {
           doNotFake: ['nextTick', 'setImmediate'],
         });
         try {
-          return await service.contestLine(`cl_${tag}`, b.id, herbes.id, 'trop tard');
+          return await receiptLines.contestLine(
+            `cl_${tag}`,
+            b.id,
+            herbes.id,
+            'trop tard',
+          );
         } finally {
           jest.useRealTimers();
         }
@@ -452,7 +533,7 @@ suite('groceries on a real database (lot 6)', () => {
     ).rejects.toMatchObject({
       response: expect.objectContaining({ code: 'GROCERY_CONTEST_CLOSED' }),
     });
-    expect(await service.settleDue(later)).toBeGreaterThanOrEqual(1);
+    expect(await settlement.settleDue(later)).toBeGreaterThanOrEqual(1);
     const payment = await prisma.payment.findUniqueOrThrow({
       where: { id: run.holdPaymentId! },
     });
@@ -486,8 +567,8 @@ suite('groceries on a real database (lot 6)', () => {
       intent: { id: `pi_${tag}_3` },
       captureBefore: null,
     });
-    await service.confirmCard(`cl_${tag}`, b.id, 'cs_test');
-    await service.cancel(`cl_${tag}`, b.id, 'Je ferai les courses');
+    await cards.confirmCard(`cl_${tag}`, b.id, 'cs_test');
+    await notices.cancel(`cl_${tag}`, b.id, 'Je ferai les courses');
     expect(stripe.cancelHold).toHaveBeenCalledWith(`pi_${tag}_3`, expect.any(String));
     const after = await prisma.booking.findUniqueOrThrow({ where: { id: b.id } });
     expect(after).toMatchObject({

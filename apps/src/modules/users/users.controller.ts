@@ -58,6 +58,9 @@ import {
 } from './dto/user-response.dto';
 import { DataExportService } from './data-export.service';
 import { UsersService } from './users.service';
+import { OwnProfileService } from './own-profile.service';
+import { ChefBusinessService } from './chef-business.service';
+import { AdminUsersService } from './admin-users.service';
 
 @ApiBearerAuth()
 @Controller()
@@ -65,6 +68,9 @@ import { UsersService } from './users.service';
 export class UsersController {
   constructor(
     private readonly users: UsersService,
+    private readonly profile: OwnProfileService,
+    private readonly business: ChefBusinessService,
+    private readonly adminUsers: AdminUsersService,
     private readonly dataExport: DataExportService,
   ) {}
 
@@ -165,7 +171,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   onboarding(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.clientOnboarding(user.userId);
+    return this.profile.clientOnboarding(user.userId);
   }
 
   @Get('me/chef-onboarding')
@@ -206,7 +212,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   chefOnboarding(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.chefOnboarding(user.userId);
+    return this.profile.chefOnboarding(user.userId);
   }
 
   @Get('me/profile')
@@ -257,7 +263,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() payload: UpdateMeProfileDto,
   ) {
-    return this.users.updateProfileByClerkUserId(user.userId, payload);
+    return this.profile.updateProfileByClerkUserId(user.userId, payload);
   }
 
   @Get('me/export')
@@ -341,7 +347,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() payload: UpdateMeChefProfileDto,
   ) {
-    return this.users.updateOwnChefProfile(user.userId, payload);
+    return this.profile.updateOwnChefProfile(user.userId, payload);
   }
 
   @Patch('me/chef-profile/zones')
@@ -371,7 +377,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() body: UpdateChefZonesDto,
   ) {
-    return this.users.updateOwnChefZones(user.userId, body.interventionZones);
+    return this.profile.updateOwnChefZones(user.userId, body.interventionZones);
   }
 
   @Get('me/chef-profile/cesu-fee')
@@ -389,7 +395,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   getMeCesuFee(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.getOwnCesuFee(user.userId);
+    return this.business.getOwnCesuFee(user.userId);
   }
 
   @Get('me/chef-profile/payment-methods')
@@ -406,7 +412,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   getMePaymentMethods(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.getOwnPaymentMethods(user.userId);
+    return this.business.getOwnPaymentMethods(user.userId);
   }
 
   @Patch('me/chef-profile/payment-methods')
@@ -426,7 +432,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() payload: UpdateChefPaymentMethodsDto,
   ) {
-    return this.users.updateOwnPaymentMethods(user.userId, payload);
+    return this.business.updateOwnPaymentMethods(user.userId, payload);
   }
 
   @Get('me/chef-profile/sap')
@@ -445,7 +451,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   getMeSapProfile(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.getSapProfileByClerkUserId(user.userId);
+    return this.business.getSapProfileByClerkUserId(user.userId);
   }
 
   @Patch('me/chef-profile/sap')
@@ -468,7 +474,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() payload: UpdateMeSapProfileDto,
   ) {
-    return this.users.updateSapProfileByClerkUserId(user.userId, payload);
+    return this.business.updateSapProfileByClerkUserId(user.userId, payload);
   }
 
   @Get('me/chef-profile/legal')
@@ -484,7 +490,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   getMeChefLegal(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.getChefLegal(user.userId);
+    return this.business.getChefLegal(user.userId);
   }
 
   @Patch('me/chef-profile/legal')
@@ -507,7 +513,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() payload: UpdateChefLegalDto,
   ) {
-    return this.users.updateChefLegal(user.userId, payload);
+    return this.business.updateChefLegal(user.userId, payload);
   }
 
   @Get('admin/users')
@@ -525,7 +531,7 @@ export class UsersController {
   @ApiOkResponse({ type: PaginatedAdminUsersDto, description: 'One page of accounts.' })
   @ApiAdminAuthResponses()
   listUsers(@Query() query: ListAdminUsersQueryDto) {
-    return this.users.listUsers(query);
+    return this.adminUsers.listUsers(query);
   }
 
   @Patch('admin/chefs/:id/verification')
@@ -563,7 +569,7 @@ export class UsersController {
     @Param('id') id: string,
     @Body() payload: UpdateChefVerificationDto,
   ) {
-    return this.users.setChefVerification(id, payload);
+    return this.business.setChefVerification(id, payload);
   }
 
   @Patch('admin/chefs/:id/sap-external-status')
@@ -597,7 +603,7 @@ export class UsersController {
     @Body() payload: UpdateSapExternalStatusDto,
     @CurrentClerkUser() user: ClerkUser,
   ) {
-    return this.users.setSapExternalStatus(id, payload, user.userId);
+    return this.business.setSapExternalStatus(id, payload, user.userId);
   }
 
   @Get('admin/clients')
@@ -620,7 +626,7 @@ export class UsersController {
   })
   @ApiAdminAuthResponses()
   listClients(@Query() query: ListAdminClientsQueryDto) {
-    return this.users.listClients(query);
+    return this.adminUsers.listClients(query);
   }
 
   @Get('admin/clients/:id')
@@ -644,7 +650,7 @@ export class UsersController {
   })
   @ApiAdminAuthResponses()
   getClient(@Param('id', ParseUUIDPipe) id: string, @CurrentClerkUser() user: ClerkUser) {
-    return this.users.getClientById(id, user.userId);
+    return this.adminUsers.getClientById(id, user.userId);
   }
 
   @Patch('admin/clients/:id')
@@ -679,6 +685,6 @@ export class UsersController {
     @Body() payload: UpdateAdminClientDto,
     @CurrentClerkUser() user: ClerkUser,
   ) {
-    return this.users.updateClientById(id, payload, user.userId);
+    return this.adminUsers.updateClientById(id, payload, user.userId);
   }
 }

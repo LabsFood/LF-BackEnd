@@ -107,6 +107,8 @@ describe('StripeWebhooksService', () => {
       commissionDebits as unknown as CommissionDebitsService,
       prisma as unknown as PrismaService,
       groceries as never,
+      groceries as never,
+      groceries as never,
       {
         handleSetupIntentSucceeded: jest.fn().mockResolvedValue(false),
         handleSetupIntentFailed: bookingCardFailed,

@@ -21,7 +21,8 @@ import {
   type SupplementRules,
 } from '../bookings/domain/pricing';
 import { NotificationsService } from '../notifications/notifications.service';
-import { htOf, SERVICE_VAT_RATE_BPS } from '../payments/payouts/net-price';
+import { htOf } from '../payments/payouts/net-price';
+import { serviceVatRateBps } from '../payments/payouts/service-vat';
 import { CUSTOM_OFFER_NAME } from '../quotes/quote-offers.service';
 import { UsersService } from '../users/users.service';
 import {
@@ -116,7 +117,7 @@ export class ServiceOffersService {
     const revenueOf = new Map(
       revenue.map((r) => [r.serviceOfferId, r._sum.amountTtc ?? 0]),
     );
-    const vatRateBps = SERVICE_VAT_RATE_BPS;
+    const vatRateBps = serviceVatRateBps();
     return rows.map(({ chefProfile, _count, ...row }) => {
       const ttcCents = revenueOf.get(row.id) ?? 0;
       const htCents = htOf(ttcCents, vatRateBps);

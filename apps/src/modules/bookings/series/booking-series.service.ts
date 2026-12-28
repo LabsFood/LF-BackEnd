@@ -13,7 +13,8 @@ import {
 } from '../../platform-settings/booking-series';
 import { UsersService } from '../../users/users.service';
 import { BookingRequestsService } from '../booking-requests.service';
-import { BookingsService, type CreatedBooking } from '../bookings.service';
+import { BookingsService } from '../bookings.service';
+import type { CreatedBooking } from '../bookings.shared';
 import type { Audience } from '../bookings.views';
 import { overlapAs } from '../domain/booking-overlap';
 import {

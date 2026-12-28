@@ -13,7 +13,8 @@ import { readMandateRules } from '../groceries/domain/groceries.rules';
 import { shortName } from '../messaging/domain/messaging.rules';
 import { AWAITING_CHEF } from '../quotes/domain/quote.rules';
 import { shoppingDeadline } from '../shopping-lists/domain/shopping-list.rules';
-import { type ChefIdentity, UsersService } from '../users/users.service';
+import { UsersService } from '../users/users.service';
+import type { ChefIdentity } from '../users/users.types';
 import {
   documentsToRenew,
   LIST_NOTICE_DAYS,

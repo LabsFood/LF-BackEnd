@@ -17,13 +17,8 @@ import { bankFeedConfig } from '../cesu-reconciliation/bank-feed';
 import { keptCents } from '../payment-settlement';
 import { PaymentInvoicesService } from '../payment-invoices.service';
 import { PayoutStatementsService } from './payout-statements.service';
-import {
-  isLate,
-  netPrice,
-  payoutDueBy,
-  SERVICE_VAT_RATE_BPS,
-  type NetPrice,
-} from './net-price';
+import { isLate, netPrice, payoutDueBy, type NetPrice } from './net-price';
+import { serviceVatRateBps } from './service-vat';
 
 /** Money the SAS collects itself and pays out at the net price. */
 /** Paid into the SAS's bank account: awaited until the bank shows the credit. */
@@ -165,7 +160,6 @@ export class ChefPayoutsService {
       },
       select: { id: true, paidAt: true, updatedAt: true },
       orderBy: { paidAt: 'asc' },
-      take: 100,
     });
     for (const p of missing) {
       try {
@@ -328,7 +322,6 @@ export class ChefPayoutsService {
       this.prisma.chefProfile.findMany({
         where,
         select: { id: true, displayName: true, city: true, tier: true },
-        take: 100,
       }),
       chefTierLabels(this.prisma),
     ]);
@@ -867,7 +860,6 @@ export class ChefPayoutsService {
     const rows = await this.prisma.chefPayout.findMany({
       where: { status: 'payable' },
       orderBy: [{ chefProfileId: 'asc' }, { receivedAt: 'asc' }],
-      take: 2000,
       include: {
         chefProfile: { select: { displayName: true } },
         payment: { select: { booking: { select: { reference: true } } } },
@@ -921,7 +913,6 @@ export class ChefPayoutsService {
     const rows = await this.prisma.chefPayout.findMany({
       where,
       orderBy: { receivedAt: 'asc' },
-      take: 200,
       include: { payment: { select: { booking: { select: { reference: true } } } } },
     });
     return rows.map((r) => ({
@@ -958,7 +949,6 @@ export class ChefPayoutsService {
         where,
         select: AWAITED_SELECT,
         orderBy: { createdAt: 'asc' },
-        take: 200,
       }),
       cesuFeeRulesInForce(this.prisma),
     ]);
@@ -994,7 +984,7 @@ export class ChefPayoutsService {
   ): NetPrice {
     return netPrice({
       amountTtcCents,
-      vatRateBps: SERVICE_VAT_RATE_BPS,
+      vatRateBps: serviceVatRateBps(),
       commissionRateBps,
       cesuFeeBps: method === 'cesu' ? cesuFeeBpsFor(feeRules, tier) : 0,
       discountTtcCents,

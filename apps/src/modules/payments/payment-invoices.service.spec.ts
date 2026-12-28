@@ -46,6 +46,7 @@ describe('PaymentInvoicesService', () => {
   let tx: {
     paymentInvoice: { findUnique: jest.Mock; count: jest.Mock; create: jest.Mock };
     payment: { findUniqueOrThrow: jest.Mock };
+    $executeRaw: jest.Mock;
   };
   let prisma: {
     paymentInvoice: {
@@ -76,6 +77,7 @@ describe('PaymentInvoicesService', () => {
         ),
       },
       payment: { findUniqueOrThrow: jest.fn().mockResolvedValue(PAYMENT) },
+      $executeRaw: jest.fn(),
     };
     prisma = {
       paymentInvoice: {

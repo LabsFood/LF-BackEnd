@@ -1,3 +1,5 @@
+import { lockNumbering } from '../../../common/numbering';
+import { parisYear } from '../../../common/paris-time';
 import {
   Injectable,
   Logger,
@@ -108,7 +110,8 @@ export class PayoutStatementsService {
       select: CHEF_LEGAL_SELECT,
     });
     const identity = chefLegalIdentity(row);
-    const year = input.paidAt.getUTCFullYear();
+    const year = parisYear(input.paidAt);
+    await lockNumbering(tx, 'payout-statement');
     const issuedThisYear = await tx.payoutStatement.count({
       where: { number: { startsWith: STATEMENT_PREFIX(year) } },
     });

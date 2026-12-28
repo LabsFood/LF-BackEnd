@@ -1,6 +1,6 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { eachDue } from '../../common/jobs/each-due';
@@ -150,7 +150,7 @@ export class BookingDocumentsService {
    * acknowledgements that did not go at the time.
    */
   @Cron(CronExpression.EVERY_5_MINUTES, { name: 'bookings-contract-mail' })
-  @SentryCron('bookings-contract-mail', {
+  @MonitoredCron('bookings-contract-mail', {
     checkinMargin: 5,
     maxRuntime: 5,
     failureIssueThreshold: 3,
@@ -219,6 +219,7 @@ export class BookingDocumentsService {
       });
       return { sent, acknowledged };
     } catch (error) {
+      jobFailed(error);
       this.logger.error({ event: 'job.contract_mail_failed' }, stackOf(error));
       return { sent: 0, acknowledged: 0 };
     }

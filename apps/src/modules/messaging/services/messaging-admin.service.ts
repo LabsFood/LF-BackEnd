@@ -6,6 +6,7 @@ import {
   buildPaginationMeta,
   resolvePageBounds,
 } from '../../../common/dto/pagination.dto';
+import { containsWord, searchWords } from '../../../common/search-words';
 import { Prisma, User, UserRole } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { UsersService } from '../../users/users.service';
@@ -62,6 +63,7 @@ export class MessagingAdminService {
       ...(query.type ? { type: query.type } : {}),
       ...(query.filter === 'unread' ? { adminUnreadCount: { gt: 0 } } : {}),
       ...(query.filter === 'flagged' ? { contactFlaggedAt: { not: null } } : {}),
+      AND: await Promise.all(searchWords(query.q).map((word) => this.matching(word))),
     };
     const [rows, total] = await Promise.all([
       this.prisma.conversation.findMany({
@@ -78,6 +80,27 @@ export class MessagingAdminService {
     return {
       data: rows.map((c) => toAdminView(c, bookings.get(c.id) ?? [], now)),
       meta: buildPaginationMeta(bounds, total),
+    };
+  }
+
+  /** The threads one word of a search names: a person in them, or their prestation. */
+  private async matching(word: string): Promise<Prisma.ConversationWhereInput> {
+    const text = containsWord(word);
+    const person = { OR: [{ fullName: text }, { email: text }] };
+    const booked = await this.prisma.booking.findMany({
+      where: { reference: text },
+      distinct: ['clientId', 'chefProfileId'],
+      select: { clientId: true, chefProfileId: true },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+    return {
+      OR: [
+        { supportUser: person },
+        { client: person },
+        { chefProfile: { OR: [{ displayName: text }, { user: person }] } },
+        ...booked,
+      ],
     };
   }
 

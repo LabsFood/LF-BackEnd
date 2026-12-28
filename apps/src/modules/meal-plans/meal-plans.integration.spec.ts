@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { AllergiesService } from '../allergies/allergies.service';
 import { HEALTH_CONSENT } from '../allergies/domain/allergies.rules';
 import { BookingsService } from '../bookings/bookings.service';
+import { bookingsServices } from '../bookings/testing/bookings-services';
 import { CONTRACT_TERMS } from '../bookings/domain/contract.rules';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import { AssistantReader } from './assistant/assistant-reader.service';
@@ -61,7 +62,7 @@ suite('from the menu to the shopping list, on a real database', () => {
       reader as unknown as AssistantReader,
       new AllergiesService(prisma, users as never, notifications as never),
     );
-    bookings = new BookingsService(
+    ({ bookings } = bookingsServices(
       prisma,
       users as never,
       lists,
@@ -74,7 +75,7 @@ suite('from the menu to the shopping list, on a real database', () => {
       {} as never,
       {} as never,
       NO_CODES,
-    );
+    ));
     const client = await prisma.user.create({
       data: {
         clerkUserId: clerk,

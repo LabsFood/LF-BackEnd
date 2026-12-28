@@ -1,3 +1,4 @@
+import { parisYear } from '../../common/paris-time';
 import {
   ConflictException,
   Injectable,
@@ -156,6 +157,13 @@ export class SubscriptionBillingService {
     const charge = await this.prisma.chefSubscriptionCharge.findUniqueOrThrow({
       where: { id: chargeId },
     });
+    // A second click while the page is open: the same page, never two to pay.
+    if (charge.status === 'pending' && charge.checkoutSessionId) {
+      const open = await this.stripe
+        .getClient()
+        .checkout.sessions.retrieve(charge.checkoutSessionId);
+      if (open.status === 'open' && open.url) return { url: open.url };
+    }
     const [customer, labels] = await Promise.all([
       this.customerFor(charge.chefProfileId),
       chefTierLabels(this.prisma),
@@ -190,7 +198,12 @@ export class SubscriptionBillingService {
       cancel_url: back('annule'),
     });
     const moved = await this.prisma.chefSubscriptionCharge.updateMany({
-      where: { id: charge.id, status: { in: ['pending', 'failed'] } },
+      where: {
+        id: charge.id,
+        status: { in: ['pending', 'failed'] },
+        // Two clicks at once: the page saved first is the one that stays.
+        checkoutSessionId: charge.checkoutSessionId,
+      },
       data: { status: 'pending', checkoutSessionId: session.id, nextAttemptAt: null },
     });
     if (moved.count !== 1) {
@@ -241,11 +254,21 @@ export class SubscriptionBillingService {
       // Submitted, its answer not known yet.
       else if (session.status === 'complete') throw paymentInProgress();
     }
-    await this.prisma.chefSubscriptionCharge.updateMany({
-      where: { id: charge.id, status: 'pending' },
+    const closed = await this.prisma.chefSubscriptionCharge.updateMany({
+      where: {
+        id: charge.id,
+        status: 'pending',
+        checkoutSessionId: charge.checkoutSessionId,
+      },
       data: { status: charge.kind === 'renewal' ? 'failed' : 'cancelled' },
     });
-    return false;
+    if (closed.count === 1) return false;
+    // A page was opened since the charge was read (two clicks at once): that one is closed
+    // too, or it would stay payable for a change given up.
+    const fresh = await this.prisma.chefSubscriptionCharge.findUniqueOrThrow({
+      where: { id: charge.id },
+    });
+    return fresh.status === 'pending' ? this.closeCheckout(fresh) : false;
   }
 
   /** `payment_intent.*` of a subscription. A refusal is handled where it was charged. */
@@ -505,7 +528,7 @@ export class SubscriptionBillingService {
     tierLabel: string,
   ): Promise<SubscriptionInvoiceSnapshot> {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${INVOICE_LOCK})`;
-    const prefix = INVOICE_PREFIX(charge.paidAt.getUTCFullYear());
+    const prefix = INVOICE_PREFIX(parisYear(charge.paidAt));
     const [issued, chef] = await Promise.all([
       tx.chefSubscriptionCharge.count({
         where: { invoiceNumber: { startsWith: prefix } },

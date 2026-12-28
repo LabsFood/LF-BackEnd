@@ -1,3 +1,5 @@
+import { trackWork } from '../../common/background';
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import {
   ConflictException,
   Injectable,
@@ -7,7 +9,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { Prisma } from '../../generated/prisma/client';
@@ -364,14 +365,16 @@ export class QuoteOffersService {
         metadata: consentsAuditMetadata(consents),
       });
     }
-    void this.afterAcceptance(quote, offer, {
-      bookingId,
-      day,
-      slot,
-      address,
-      // The contract email (bookings-contract-mail) is then the client's confirmation.
-      contract: consents.contractVersion !== null,
-    });
+    void trackWork(
+      this.afterAcceptance(quote, offer, {
+        bookingId,
+        day,
+        slot,
+        address,
+        // The contract email (bookings-contract-mail) is then the client's confirmation.
+        contract: consents.contractVersion !== null,
+      }),
+    );
     return this.quotes.view(await this.quotes.load(quoteId), 'client');
   }
 
@@ -394,7 +397,7 @@ export class QuoteOffersService {
       where: { id: quoteId, status: 'quoted' },
       data: { status: 'declined' },
     });
-    void this.notifyDeclined(quote, offer.chefProfileId, reason ?? null);
+    void trackWork(this.notifyDeclined(quote, offer.chefProfileId, reason ?? null));
     return this.quotes.view(await this.quotes.load(quoteId), 'client');
   }
 
@@ -405,7 +408,7 @@ export class QuoteOffersService {
    * each update only touches rows still in the state it expects.
    */
   @Cron(CronExpression.EVERY_10_MINUTES, { name: 'quote-offers-expiry' })
-  @SentryCron('quote-offers-expiry', {
+  @MonitoredCron('quote-offers-expiry', {
     checkinMargin: 5,
     maxRuntime: 5,
     failureIssueThreshold: 3,
@@ -421,6 +424,7 @@ export class QuoteOffersService {
       if (expired > 0) this.logger.log(`Expired ${expired} offer(s).`);
       return expired;
     } catch (error) {
+      jobFailed(error);
       this.logger.error(
         'Offer expiry job failed',
         error instanceof Error ? error.stack : String(error),
@@ -571,7 +575,7 @@ export class QuoteOffersService {
       },
       requestId: actor.requestId,
     });
-    void this.notifyOffer(quote, chef.chefProfileId, price, validUntil);
+    void trackWork(this.notifyOffer(quote, chef.chefProfileId, price, validUntil));
   }
 
   /** From the price the client pays (MajorD, 22/12), or from the net. */

@@ -1,6 +1,6 @@
+import { jobFailed, MonitoredCron } from '../../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { withJobLease } from '../../../common/jobs/job-lease';
 import { stackOf } from '../../../common/logging/app-logger';
@@ -45,7 +45,7 @@ export class SeriesCron {
   ) {}
 
   @Cron('5 8-20 * * *', { name: 'booking-series', timeZone: 'Europe/Paris' })
-  @SentryCron('booking-series', {
+  @MonitoredCron('booking-series', {
     checkinMargin: 10,
     maxRuntime: 45,
     failureIssueThreshold: 2,
@@ -73,6 +73,7 @@ export class SeriesCron {
           await this.tick(row, rules, now);
         } catch (error) {
           counts.failed += 1;
+          jobFailed(error);
           this.logger.error(
             { event: 'series.tick_failed', seriesId: row.id },
             stackOf(error),

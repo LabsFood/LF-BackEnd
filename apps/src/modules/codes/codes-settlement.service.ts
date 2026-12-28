@@ -1,3 +1,4 @@
+import { jobFailed } from '../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -54,11 +55,13 @@ export class CodesSettlementService {
         await this.payouts.payCardNow(id);
         return true;
       },
-      (error, { id }) =>
+      (error, { id }) => {
+        jobFailed(error);
         this.logger.error(
           { event: 'gift_card.settle_failed', paymentId: id },
           stackOf(error),
-        ),
+        );
+      },
     );
   }
 
@@ -172,11 +175,13 @@ export class CodesSettlementService {
           return true;
         });
       },
-      (error, { id }) =>
+      (error, { id }) => {
+        jobFailed(error);
         this.logger.error(
           { event: 'referral.settle_failed', referralId: id },
           stackOf(error),
-        ),
+        );
+      },
     );
   }
 }

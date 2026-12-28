@@ -1,3 +1,4 @@
+import { jobFailed } from '../../common/jobs/monitored-cron';
 import { Injectable, Logger, UnprocessableEntityException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -16,7 +17,8 @@ import {
 } from './domain/urssaf-api.rules';
 import { invoicesUploaded } from './legacy-invoicing';
 import { PaymentInvoicesService } from './payment-invoices.service';
-import { htOf, SERVICE_VAT_RATE_BPS } from './payouts/net-price';
+import { htOf } from './payouts/net-price';
+import { serviceVatRateBps } from './payouts/service-vat';
 import { sasIdentity } from './sas-identity';
 import {
   UrssafApiClient,
@@ -126,7 +128,7 @@ export class UrssafPaymentRequestsService {
       serviceEndsAt: request.serviceEndsAt?.toISOString(),
       chefNovaCode: sasIdentity().sapDeclarationNumber ?? '',
       totalTtcCents: request.amountTtcCents,
-      totalHtCents: htOf(request.amountTtcCents, SERVICE_VAT_RATE_BPS),
+      totalHtCents: htOf(request.amountTtcCents, serviceVatRateBps()),
       today: ymd(parisToday(now)),
     };
     const problems = paymentRequestProblems(input);
@@ -222,6 +224,7 @@ export class UrssafPaymentRequestsService {
       });
       return counts;
     } catch (error) {
+      jobFailed(error);
       this.logger.error({ event: 'job.urssaf_payments_refresh_failed' }, stackOf(error));
       return counts;
     }
@@ -353,6 +356,7 @@ export class UrssafPaymentRequestsService {
           }
         } catch (error) {
           count('failed');
+          jobFailed(error);
           this.logger.error(
             { event: 'urssaf.payment_settle_failed', paymentId },
             stackOf(error),

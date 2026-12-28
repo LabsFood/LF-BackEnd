@@ -1,3 +1,4 @@
+import { trackWork } from '../../common/background';
 import {
   HttpException,
   HttpStatus,
@@ -95,7 +96,7 @@ export class ContactService {
     });
 
     // Not awaited: the visitor's confirmation does not wait on the email provider.
-    void this.notifyTeam(message);
+    void trackWork(this.notifyTeam(message));
     return { received: true };
   }
 

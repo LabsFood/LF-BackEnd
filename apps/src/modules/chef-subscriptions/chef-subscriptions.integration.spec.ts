@@ -217,6 +217,31 @@ suite('chef subscriptions (database)', () => {
     expect(charged[0].amount).toBeLessThan(5200);
   });
 
+  it('settles once when the same request is sent twice at once', async () => {
+    const ask = () =>
+      service.change(clerkId, { tier: 'tier_2', plan: 'monthly', returnUrl: RETURN });
+    const before = sessions.size;
+    await Promise.allSettled([ask(), ask()]);
+    // Whatever the order, one page at most can still be paid.
+    const open = [...sessions.values()]
+      .slice(before)
+      .filter((session) => session.status === 'open');
+    expect(open).toHaveLength(1);
+  });
+
+  it('closes a page opened after the charge was read', async () => {
+    const asked = await service.change(clerkId, {
+      tier: 'tier_2',
+      plan: 'monthly',
+      returnUrl: RETURN,
+    });
+    const [charge] = (await chef()).subscriptionCharges;
+    // As read by another click, a moment before the page was saved on it.
+    await billing.closeCheckout({ ...charge, checkoutSessionId: null });
+    expect(sessions.get(asked.checkoutUrl!.split('/').pop()!)!.status).toBe('expired');
+    expect((await chef()).subscriptionCharges[0].status).toBe('cancelled');
+  });
+
   it('gives up an unpaid page before opening another', async () => {
     const first = await service.change(clerkId, {
       tier: 'tier_2',

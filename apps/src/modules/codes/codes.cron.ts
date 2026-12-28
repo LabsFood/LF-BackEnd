@@ -1,6 +1,6 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { withJobLease } from '../../common/jobs/job-lease';
 import { stackOf } from '../../common/logging/app-logger';
@@ -26,7 +26,7 @@ export class CodesCron {
   ) {}
 
   @Cron(CronExpression.EVERY_10_MINUTES, { name: 'codes' })
-  @SentryCron('codes', { checkinMargin: 5, maxRuntime: 9, failureIssueThreshold: 3 })
+  @MonitoredCron('codes', { checkinMargin: 5, maxRuntime: 9, failureIssueThreshold: 3 })
   run(now: Date = new Date()) {
     return withJobLease(this.prisma, 'codes', 9 * 60_000, () => this.steps(now));
   }
@@ -49,6 +49,7 @@ export class CodesCron {
       try {
         done[name] = await step();
       } catch (error) {
+        jobFailed(error);
         this.logger.error({ event: 'codes.job_failed', step: name }, stackOf(error));
       }
     }

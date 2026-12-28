@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-import { parisToday } from '../../common/paris-time';
+import { parisMonthOf, parisToday } from '../../common/paris-time';
 import type {
   DiscountSource,
   Prisma,
@@ -345,17 +345,15 @@ export class CodesService {
   }
 
   private async sponsorReliefThatMonth(tx: CodesDb, userId: string, startsAt: Date) {
-    const day = parisToday(startsAt);
-    const month = (offset: number) =>
-      new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth() + offset, 1));
     const used = await tx.bookingDiscount.count({
       where: {
         userId,
         side: 'chef',
         source: 'referral_sponsor',
         ...LIVE,
-        // Calendar months, near enough: a session never starts at midnight.
-        booking: { startsAt: { gte: month(0), lt: month(1) } },
+        booking: {
+          startsAt: { gte: parisMonthOf(startsAt), lt: parisMonthOf(startsAt, 1) },
+        },
       },
     });
     return used > 0;

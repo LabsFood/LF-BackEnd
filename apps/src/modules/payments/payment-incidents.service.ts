@@ -7,7 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { TeamAlertsService } from '../notifications/team-alerts.service';
 import { UsersService } from '../users/users.service';
-import { SERVICE_VAT_RATE_BPS } from './payouts/net-price';
+import { serviceVatRateBps } from './payouts/service-vat';
 import { ChefPayoutsService } from './payouts/chef-payouts.service';
 
 const EUR = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
@@ -44,6 +44,7 @@ const SELECT = {
       id: true,
       method: true,
       purpose: true,
+      paidAt: true,
       invoice: { select: { invoiceNumber: true } },
       booking: {
         select: {
@@ -315,7 +316,6 @@ export class PaymentIncidentsService {
         where,
         select: SELECT,
         orderBy: { createdAt: 'desc' },
-        take: 200,
       }),
       this.prisma.paymentIncident.count({ where: OPEN }),
     ]);
@@ -513,7 +513,7 @@ function toView(row: Incident) {
   const vatRateBps = payment
     ? (payment.cancellationCharge?.vatRateBps ??
       payment.chefPayout?.vatRateBps ??
-      SERVICE_VAT_RATE_BPS)
+      serviceVatRateBps(payment.paidAt ?? row.createdAt))
     : null;
   const amountHtCents =
     vatRateBps === null

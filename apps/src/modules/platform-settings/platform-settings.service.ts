@@ -83,8 +83,13 @@ export class PlatformSettingsService {
           select: { id: true },
         })
       : null;
-    const own = chef ? await this.chefCommission(chef.id) : null;
-    const platformBps = own ? null : await this.commissionBps();
+    // Together: Prisma reads these settings in one query.
+    const [own, platformBps, groceries, supplements] = await Promise.all([
+      chef ? this.chefCommission(chef.id) : null,
+      chef ? null : this.commissionBps(),
+      groceriesInForce(this.prisma),
+      supplementRulesInForce(this.prisma),
+    ]);
     return {
       commissionBps: own?.showcaseBps ?? platformBps!,
       /** On a client the batch cooker brought. */
@@ -93,9 +98,9 @@ export class PlatformSettingsService {
       // The seller's VAT on what the household pays: an offer's client price adds it.
       saleVatRateBps: saleVatRateBps(this.config),
       // Recettes lot 6: the offer form advises this forfait courses, the client form caps the budget.
-      groceries: await groceriesInForce(this.prisma),
+      groceries,
       // What an offer follows until its batch cooker sets its own people and portions.
-      supplements: await supplementRulesInForce(this.prisma),
+      supplements,
     };
   }
 

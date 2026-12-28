@@ -163,6 +163,5 @@ jobs:
         working-directory: apps
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      # Reads the lockfile only, no install. Lists every advisory, blocks on critical.
-      # ponytail: raise to --audit-level=high once `npm audit fix` clears the current highs.
-      - run: npm audit --omit=dev --audit-level=critical
+      # Reads the lockfile only, no install. Blocks on high and critical.
+      - run: npm audit --omit=dev --audit-level=high

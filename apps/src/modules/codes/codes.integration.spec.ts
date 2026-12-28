@@ -53,6 +53,8 @@ suite('codes and gift cards, on a real database', () => {
   const record = jest.fn();
   const refunds = jest.fn().mockResolvedValue({ id: 're_1' });
   const sessions = jest.fn();
+  const page = jest.fn();
+  const closePage = jest.fn();
   const suffix = () => randomBytes(4).toString('hex').toUpperCase();
 
   beforeAll(async () => {
@@ -69,7 +71,7 @@ suite('codes and gift cards, on a real database', () => {
     const stripe = {
       configured: true,
       getClient: () => ({
-        checkout: { sessions: { create: sessions } },
+        checkout: { sessions: { create: sessions, retrieve: page, expire: closePage } },
         refunds: { create: refunds },
       }),
     };
@@ -552,6 +554,41 @@ suite('codes and gift cards, on a real database', () => {
     await expect(sales.refund(adminId, metadata.giftCardId)).rejects.toMatchObject({
       response: { code: 'GIFT_CARD_NOT_REFUNDABLE' },
     });
+  });
+
+  it('opens one page when the form is sent twice, and a new one for another purchase', async () => {
+    const buyerEmail = `twice-${suffix().toLowerCase()}@exemple.fr`;
+    const form = {
+      amountCents: 5_000,
+      recipientName: 'Inès Bernard',
+      recipientEmail: 'ines@exemple.fr',
+      buyerName: 'Hugo Bernard',
+      buyerEmail,
+      returnUrl: 'https://batchcooking.labsfood.fr/carte-cadeau',
+    };
+    const open = new Map<string, string>();
+    sessions.mockImplementation(async () => {
+      const id = `cs_${suffix()}`;
+      open.set(id, 'open');
+      return { id, url: `https://pay/${id}` };
+    });
+    page.mockImplementation(async (id: string) => ({
+      status: open.get(id),
+      url: `https://pay/${id}`,
+    }));
+    closePage.mockImplementation(async (id: string) => open.set(id, 'expired'));
+
+    const [first, second] = await Promise.all([sales.buy(form), sales.buy(form)]);
+    expect(second.url).toBe(first.url);
+    expect((await sales.buy(form)).url).toBe(first.url);
+    expect([...open.values()].filter((state) => state === 'open')).toHaveLength(1);
+    expect(await prisma.giftCard.count({ where: { buyerEmail } })).toBe(1);
+
+    // Paid: the same gift again is a second purchase.
+    open.set(first.url.split('/').pop()!, 'complete');
+    expect((await sales.buy(form)).url).not.toBe(first.url);
+    expect(await prisma.giftCard.count({ where: { buyerEmail } })).toBe(2);
+    await prisma.giftCard.deleteMany({ where: { buyerEmail } });
   });
 
   it('gives new codes when the secret changes, but not to cards on an account', async () => {

@@ -531,13 +531,16 @@ const savedMeanwhile =
  */
 export function changedMeanwhile(error: unknown): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
-    throw new ConflictException({
-      code: 'CHANGED_MEANWHILE',
-      message: 'This changed meanwhile, possibly by an admin. Reload it and try again.',
-    });
+    throw movedMeanwhile();
   }
   throw error;
 }
+
+export const movedMeanwhile = () =>
+  new ConflictException({
+    code: 'CHANGED_MEANWHILE',
+    message: 'This changed meanwhile, possibly by an admin. Reload it and try again.',
+  });
 
 /**
  * R6: a change to what a version keeps (portions, ingredients, steps, storage).

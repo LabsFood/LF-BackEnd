@@ -1,3 +1,4 @@
+import { parisYear } from '../../../common/paris-time';
 import {
   ConflictException,
   Injectable,
@@ -762,7 +763,7 @@ export class ChefApplicationsService {
    * unique index fails the second, which `createWithReference` runs again.
    */
   private async nextReference(tx: Prisma.TransactionClient): Promise<string> {
-    const year = new Date().getUTCFullYear();
+    const year = parisYear();
     const rows = await tx.chefApplication.findMany({
       where: { reference: { startsWith: `APP-${year}-` } },
       select: { reference: true },

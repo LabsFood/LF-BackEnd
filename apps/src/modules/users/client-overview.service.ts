@@ -266,7 +266,7 @@ export class ClientOverviewService {
       const snapshot = p.invoice.snapshot as unknown as PaymentInvoiceSnapshot;
       return snapshot.vat?.rateBps ?? 0;
     }
-    return saleVatRateBps(this.config);
+    return saleVatRateBps(this.config, p.paidAt ?? p.createdAt);
   }
 
   private async urssaf(

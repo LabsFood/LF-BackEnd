@@ -31,6 +31,8 @@ import { GiftCardLedgerService } from './gift-card-ledger.service';
 
 export const GIFT_CARD_PURPOSE = 'gift_card';
 const CHECKOUT_MINUTES = 31;
+/** The same form within this delay is the same purchase, while its page is open. */
+const SAME_SALE_MS = CHECKOUT_MINUTES * 60_000;
 const BATCH = 50;
 
 const idOf = (value: string | { id: string } | null | undefined) =>
@@ -77,7 +79,7 @@ export class GiftCardSalesService {
       'returnUrl must point at a Lab’s Food site.',
     );
     const sendOn = this.sendDay(dto.sendOn, now);
-    const card = await this.create({
+    const { card, page } = await this.openSale(now, {
       ...this.recipient(dto),
       amountCents: dto.amountCents,
       buyerName: dto.buyerName.trim(),
@@ -85,6 +87,7 @@ export class GiftCardSalesService {
       vatRateBps: saleVatRateBps(this.config),
       sendOn,
     });
+    if (page) return { url: page };
     const back = (outcome: string) => {
       const url = new URL(dto.returnUrl);
       url.searchParams.set('carte', outcome);
@@ -113,11 +116,57 @@ export class GiftCardSalesService {
       success_url: `${back('payee')}&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: back('annulee'),
     });
-    await this.prisma.giftCard.update({
-      where: { id: card.id },
+    const kept = await this.prisma.giftCard.updateMany({
+      where: { id: card.id, checkoutSessionId: null },
       data: { checkoutSessionId: session.id },
     });
-    return { url: session.url ?? '' };
+    if (kept.count === 1) return { url: session.url ?? '' };
+    // A second click opened its page first: that one stays, this one is closed.
+    await this.stripe.getClient().checkout.sessions.expire(session.id);
+    const { checkoutSessionId } = await this.prisma.giftCard.findUniqueOrThrow({
+      where: { id: card.id },
+    });
+    return { url: (await this.openPage(checkoutSessionId!)) ?? '' };
+  }
+
+  /**
+   * The card of this sale. The same form sent twice (a double click, a page reloaded, a
+   * buyer back from Stripe) gives the card already waiting to be paid and its page, so
+   * two pages are never open for one gift.
+   */
+  private async openSale(
+    now: Date,
+    data: Parameters<GiftCardSalesService['create']>[0],
+  ): Promise<{ card: GiftCard; page: string | null }> {
+    const card = await this.prisma.$transaction(async (tx) => {
+      const buyer = `gift-card:${data.buyerEmail}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${buyer}))`;
+      const same = await tx.giftCard.findFirst({
+        where: {
+          status: 'pending',
+          buyerEmail: data.buyerEmail,
+          buyerName: data.buyerName,
+          recipientEmail: data.recipientEmail,
+          recipientName: data.recipientName,
+          message: data.message,
+          amountCents: data.amountCents,
+          sendOn: data.sendOn,
+          createdAt: { gt: new Date(now.getTime() - SAME_SALE_MS) },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      return same ?? this.create(data, tx);
+    });
+    if (!card.checkoutSessionId) return { card, page: null };
+    const page = await this.openPage(card.checkoutSessionId);
+    // Paid, or its page closed since: this is another purchase.
+    return page ? { card, page } : { card: await this.create(data), page: null };
+  }
+
+  /** Stripe's page, while it can still be paid. */
+  private async openPage(sessionId: string): Promise<string | null> {
+    const session = await this.stripe.getClient().checkout.sessions.retrieve(sessionId);
+    return session.status === 'open' ? session.url : null;
   }
 
   /** The buyer back from Stripe's page: the card is active without waiting. */
@@ -510,9 +559,10 @@ export class GiftCardSalesService {
 
   private create(
     data: Omit<Prisma.GiftCardUncheckedCreateInput, 'id' | 'codeHash' | 'codeLast4'>,
+    db: Pick<Prisma.TransactionClient, 'giftCard'> = this.prisma,
   ): Promise<GiftCard> {
     const id = randomUUID();
-    return this.prisma.giftCard.create({ data: { ...data, id, ...this.codeFields(id) } });
+    return db.giftCard.create({ data: { ...data, id, ...this.codeFields(id) } });
   }
 
   private codeFields(id: string) {

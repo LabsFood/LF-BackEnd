@@ -1,6 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
-import { SERVICE_VAT_RATE_BPS } from './payouts/net-price';
+import { serviceVatRateBps } from './payouts/service-vat';
 
 /**
  * The invoicing in place before the « prix net » flow: facture A (the client's invoice
@@ -20,8 +20,8 @@ export const legacyInvoicingEnabled = (config: Pick<ConfigService, 'get'>): bool
  * SAS sells and charges the service VAT; under the former invoicing the batch cooker
  * sold, in VAT franchise, and nothing was added.
  */
-export const saleVatRateBps = (config: Pick<ConfigService, 'get'>): number =>
-  legacyInvoicingEnabled(config) ? 0 : SERVICE_VAT_RATE_BPS;
+export const saleVatRateBps = (config: Pick<ConfigService, 'get'>, at?: Date): number =>
+  legacyInvoicingEnabled(config) ? 0 : serviceVatRateBps(at);
 
 export function legacyInvoicingOff(): ConflictException {
   return new ConflictException({

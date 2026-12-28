@@ -12,7 +12,7 @@ import {
   resolvePageBounds,
   type PaginationQueryDto,
 } from '../../common/dto/pagination.dto';
-import { parisToday, ymd } from '../../common/paris-time';
+import { parisMonthOf, parisToday, ymd } from '../../common/paris-time';
 import type { Prisma, PromoCode } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { saleVatRateBps } from '../payments/legacy-invoicing';
@@ -180,8 +180,7 @@ export class PromoCodesService {
 
   /** The figures over the list: this month, cancelled bookings left out. */
   async stats(now = new Date()) {
-    const today = parisToday(now);
-    const since = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
+    const since = parisMonthOf(now);
     const recent = { createdAt: { gte: since } };
     const live = { ...recent, releasedAt: null };
     const [codes, newClients, newChefs, sums] = await Promise.all([

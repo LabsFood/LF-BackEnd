@@ -1,6 +1,7 @@
+import { stackOf } from '../../../common/logging/app-logger';
+import { jobFailed, MonitoredCron } from '../../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import {
   ChefApplicationStatus,
@@ -47,11 +48,10 @@ export class ChefDossierCron {
 
   /**
    * The Sentry monitor (schedule taken from `@Cron`, container clock: UTC) raises an
-   * alert when a day passes without a run. A failed run still checks in `ok`, since
-   * the catch below keeps the error: its `logger.error` is what reports it.
+   * alert when a day passes without a run, or when a dossier or a step failed.
    */
   @Cron(CronExpression.EVERY_DAY_AT_6AM, { name: 'chef-dossier-daily' })
-  @SentryCron('chef-dossier-daily', { checkinMargin: 30, maxRuntime: 30 })
+  @MonitoredCron('chef-dossier-daily', { checkinMargin: 30, maxRuntime: 30 })
   async runDaily(): Promise<void> {
     const startedAt = Date.now();
     try {
@@ -65,6 +65,7 @@ export class ChefDossierCron {
         );
       });
     } catch (error) {
+      jobFailed(error);
       this.logger.error(
         'Dossier job failed',
         error instanceof Error ? error.stack : String(error),
@@ -95,12 +96,12 @@ export class ChefDossierCron {
       include: { chefProfile: { include: { user: true } } },
     });
 
-    let sent = 0;
-    for (const doc of candidates) {
+    return this.each('warn', candidates, async (doc) => {
       const daysLeft = Math.ceil((doc.expiresOn!.getTime() - Date.now()) / DAY_MS);
       const threshold = expiryNoticeThreshold(daysLeft);
-      if (!threshold) continue;
-      if (doc.expiryNoticeDays !== null && doc.expiryNoticeDays <= threshold) continue;
+      if (!threshold) return false;
+      if (doc.expiryNoticeDays !== null && doc.expiryNoticeDays <= threshold)
+        return false;
 
       await this.prisma.chefDocument.update({
         where: { id: doc.id },
@@ -123,9 +124,29 @@ export class ChefDossierCron {
         subjectId: doc.id,
         metadata: { type: doc.type, daysLeft: threshold },
       });
-      sent += 1;
+      return true;
+    });
+  }
+
+  /** One dossier in error is told and tried again the next day; the others go on. */
+  private async each<T extends { id: string }>(
+    step: string,
+    rows: T[],
+    work: (row: T) => Promise<boolean>,
+  ): Promise<number> {
+    let done = 0;
+    for (const row of rows) {
+      try {
+        if (await work(row)) done += 1;
+      } catch (error) {
+        jobFailed(error);
+        this.logger.error(
+          { event: 'dossier.step_failed', step, id: row.id },
+          stackOf(error),
+        );
+      }
     }
-    return sent;
+    return done;
   }
 
   /**
@@ -145,10 +166,24 @@ export class ChefDossierCron {
       include: { chefProfile: { include: { user: true } } },
     });
 
-    for (const doc of lapsed) {
-      await this.prisma.chefDocument.update({
-        where: { id: doc.id },
-        data: { status: ChefDocumentStatus.expired },
+    return this.each('expire', lapsed, async (doc) => {
+      const profile = doc.chefProfile;
+      // An inactive profile has no storefront to take down — a candidate awaiting
+      // approval, or a chef already offline.
+      const suspends = DOCUMENT_FAMILY[doc.type] === 'blocking' && profile.isActive;
+      // Together: an expired document is not read again tomorrow, so a storefront left
+      // online here would stay so.
+      await this.prisma.$transaction(async (tx) => {
+        await tx.chefDocument.update({
+          where: { id: doc.id },
+          data: { status: ChefDocumentStatus.expired },
+        });
+        if (suspends) {
+          await tx.chefProfile.updateMany({
+            where: { id: profile.id, isActive: true },
+            data: { isActive: false, autoSuspendedAt: new Date() },
+          });
+        }
       });
 
       await this.audit.record({
@@ -159,15 +194,7 @@ export class ChefDossierCron {
         metadata: { type: doc.type, family: DOCUMENT_FAMILY[doc.type] },
       });
 
-      const profile = doc.chefProfile;
-      // An inactive profile has no storefront to take down — a candidate awaiting
-      // approval, or a chef already offline.
-      if (DOCUMENT_FAMILY[doc.type] !== 'blocking' || !profile.isActive) continue;
-
-      await this.prisma.chefProfile.update({
-        where: { id: profile.id },
-        data: { isActive: false, autoSuspendedAt: new Date() },
-      });
+      if (!suspends) return true;
 
       await this.audit.record({
         actorType: 'system',
@@ -182,8 +209,8 @@ export class ChefDossierCron {
         firstName: profile.user.fullName?.split(' ')[0] ?? '',
         documentLabel: DOCUMENT_LABEL[doc.type],
       });
-    }
-    return lapsed.length;
+      return true;
+    });
   }
 
   /**
@@ -225,9 +252,9 @@ export class ChefDossierCron {
       },
     });
 
-    for (const application of stale) {
+    return this.each('purge', stale, async (application) => {
       const documents = application.chefProfile?.documents ?? [];
-      if (documents.length === 0) continue;
+      if (documents.length === 0) return false;
 
       await this.storage.removeObjects(documents.map((doc) => doc.storagePath));
       await this.prisma.chefDocument.deleteMany({
@@ -245,8 +272,8 @@ export class ChefDossierCron {
           consentRowRetained: true,
         },
       });
-    }
-    return stale.length;
+      return true;
+    });
   }
 
   /**

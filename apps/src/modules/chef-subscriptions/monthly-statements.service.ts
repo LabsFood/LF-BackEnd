@@ -1,7 +1,7 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { stackOf } from '../../common/logging/app-logger';
 import type { Prisma } from '../../generated/prisma/client';
@@ -59,7 +59,7 @@ export class MonthlyStatementsService {
    * leave, is caught up on the next one.
    */
   @Cron('0 8 * * *', { name: 'chef-monthly-statements', timeZone: 'Europe/Paris' })
-  @SentryCron('chef-monthly-statements', { checkinMargin: 30, maxRuntime: 30 })
+  @MonitoredCron('chef-monthly-statements', { checkinMargin: 30, maxRuntime: 30 })
   async run(now: Date = new Date()) {
     const month = addToMonth(monthOf(now), -1);
     const done = {
@@ -216,6 +216,7 @@ export class MonthlyStatementsService {
         written += 1;
       } catch (error) {
         if ((error as { code?: string }).code === 'P2002') continue;
+        jobFailed(error);
         this.logger.error(
           { event: 'chef_statement.failed', chefProfileId: chef.id, month },
           stackOf(error),

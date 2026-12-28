@@ -1,3 +1,4 @@
+import { parisYearRange } from '../../common/paris-time';
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { POSTCODES_OUTSIDE_FRANCE } from '../../common/commune.rules';
@@ -211,10 +212,7 @@ export class FiscalAttestationsService {
         // 1 January belongs to the later tax year.
         // A session paid with a gift card gives no tax credit (MajorD, 23/12).
         method: { not: 'carte_cadeau' },
-        paidAt: {
-          gte: new Date(Date.UTC(year, 0, 1)),
-          lt: new Date(Date.UTC(year + 1, 0, 1)),
-        },
+        paidAt: parisYearRange(year),
         booking: {
           ...(clientId ? { clientId } : {}),
           // A prestation in Monaco gives no French tax credit (MajorD, 2026-12-02),

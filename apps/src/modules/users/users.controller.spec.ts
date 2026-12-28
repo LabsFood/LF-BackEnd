@@ -7,16 +7,18 @@ import { ClerkAuthGuard } from '../../auth/clerk-auth.guard';
 import { ListAdminClientsQueryDto } from './dto/admin-client.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
 import { DataExportService } from './data-export.service';
+import { AdminUsersService } from './admin-users.service';
+import { ChefBusinessService } from './chef-business.service';
+import { OwnProfileService } from './own-profile.service';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 
 describe('UsersController', () => {
   let controller: UsersController;
   let users: jest.Mocked<
-    Pick<
-      UsersService,
-      'setChefVerification' | 'listClients' | 'listUsers' | 'updateOwnChefProfile'
-    >
+    Pick<AdminUsersService, 'listClients' | 'listUsers'> &
+      Pick<ChefBusinessService, 'setChefVerification'> &
+      Pick<OwnProfileService, 'updateOwnChefProfile'>
   >;
 
   beforeEach(async () => {
@@ -49,7 +51,10 @@ describe('UsersController', () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [UsersController],
       providers: [
-        { provide: UsersService, useValue: users },
+        { provide: UsersService, useValue: {} },
+        { provide: OwnProfileService, useValue: users },
+        { provide: ChefBusinessService, useValue: users },
+        { provide: AdminUsersService, useValue: users },
         { provide: DataExportService, useValue: {} },
       ],
     })

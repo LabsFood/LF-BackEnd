@@ -8,7 +8,7 @@ import { AvailabilityService } from '../../calendar/availability.service';
 import { BOOKING_SERIES_KEY } from '../../platform-settings/booking-series';
 import { ShoppingListsService } from '../../shopping-lists/shopping-lists.service';
 import { BookingRequestsService } from '../booking-requests.service';
-import { BookingsService } from '../bookings.service';
+import { bookingsServices } from '../testing/bookings-services';
 import { CONTRACT_TERMS } from '../domain/contract.rules';
 import { BookingSeriesService } from './booking-series.service';
 import { SeriesNotifier } from './series-notifier.service';
@@ -99,7 +99,7 @@ suite('regular sessions on a real database', () => {
     const notifications = { notify } as never;
     const audit = { record: jest.fn(), failed: jest.fn() } as never;
     const availability = new AvailabilityService(prisma, users);
-    const bookings = new BookingsService(
+    const { bookings } = bookingsServices(
       prisma,
       users,
       new ShoppingListsService(prisma),
