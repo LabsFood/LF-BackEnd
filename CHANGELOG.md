@@ -1,3 +1,35 @@
+## [2.16.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.15.0...v2.16.0) (2026-12-28)
+
+### Features
+
+* **api:** deux exemplaires, limite de requêtes par compte et compatibilité des anciennes versions ([#182](https://github.com/LabsFood/LF-BackEnd/issues/182)) ([1b81577](https://github.com/LabsFood/LF-BackEnd/commit/1b8157736d996d387e9d1cc81af7cffcf2cb994f))
+* **chefs:** grille des paliers et abonnement des batch cookers ([#180](https://github.com/LabsFood/LF-BackEnd/issues/180)) ([f21dd0b](https://github.com/LabsFood/LF-BackEnd/commit/f21dd0bd3fc94a3015687d9d7c0002a56b1cac9a))
+* **clients:** fiche client en un appel, préinscription par email, plus aucun changement de rôle ([a0310a4](https://github.com/LabsFood/LF-BackEnd/commit/a0310a49e0cdf44bf641bc85d0f540bf557033a2))
+* **codes:** codes promo, parrainage et cartes cadeaux ([#185](https://github.com/LabsFood/LF-BackEnd/issues/185)) ([bd2f351](https://github.com/LabsFood/LF-BackEnd/commit/bd2f351f8d12dd75ad78470212558508c0342df8))
+* **menus:** menu de la semaine et assistants Artemis ([#181](https://github.com/LabsFood/LF-BackEnd/issues/181)) ([e9cd363](https://github.com/LabsFood/LF-BackEnd/commit/e9cd363b69cdd848b7cc056db919b8574dbeaa15))
+* **ops:** copier aussi les fichiers dans la sauvegarde ([#187](https://github.com/LabsFood/LF-BackEnd/issues/187)) ([e239008](https://github.com/LabsFood/LF-BackEnd/commit/e23900888cc25e75435110874a7f132081e13d92))
+* protection contre les attaques automatisées ([1e68a69](https://github.com/LabsFood/LF-BackEnd/commit/1e68a69a43f27db9889f62646e320ac2017e1632))
+* **push:** notifications du téléphone ([#186](https://github.com/LabsFood/LF-BackEnd/issues/186)) ([d21a3cf](https://github.com/LabsFood/LF-BackEnd/commit/d21a3cfc2d214758270e1daec591f3aa553acf06))
+* **push:** notifications du téléphone par sujet ([#188](https://github.com/LabsFood/LF-BackEnd/issues/188)) ([dcbbcba](https://github.com/LabsFood/LF-BackEnd/commit/dcbbcba1a1d2530ad8f956824dcb558952408ee1))
+* **reservations:** sessions régulières ([737a397](https://github.com/LabsFood/LF-BackEnd/commit/737a3977598476d3026e39f4fad292e3a4e342de))
+* **urssaf:** inscrire, relancer et corriger un client depuis la console ([2606e99](https://github.com/LabsFood/LF-BackEnd/commit/2606e9904eda94c4e103ce8cf24db0ce5f870b40))
+* **vitrines:** towns, region and radius of each city page ([8ae4232](https://github.com/LabsFood/LF-BackEnd/commit/8ae42327da21eb13acc69251039efb99b9f053a3))
+
+### Bug Fixes
+
+* argent, tâches automatiques, données personnelles et recherche ([c21b91d](https://github.com/LabsFood/LF-BackEnd/commit/c21b91d06b90ca18900068bb8ebd844572f60b78))
+* **bookings:** statut forcé depuis la console et courses déjà chez le client ([da2712e](https://github.com/LabsFood/LF-BackEnd/commit/da2712e3a8bdb09da4a26aba602d96a53cc19226))
+* **cesu:** déclarer un e-CESU sans justificatif ([#183](https://github.com/LabsFood/LF-BackEnd/issues/183)) ([45f29f0](https://github.com/LabsFood/LF-BackEnd/commit/45f29f0fdebb7ac2f4a4ea441a8e2a552345c7d4))
+* **paiements:** contestations tranchées et une seule page de paiement ([6ed7504](https://github.com/LabsFood/LF-BackEnd/commit/6ed7504f6a931787605f37c534ecc6188165569d))
+* **paiements:** remboursements, contestations et débits automatiques fiables ([75ea380](https://github.com/LabsFood/LF-BackEnd/commit/75ea38004222441f957036dee73733d7cd445472))
+* **reservations:** carte refusée par la banque, prévenir le client et distinguer la demande non envoyée ([eb29bbc](https://github.com/LabsFood/LF-BackEnd/commit/eb29bbc49df47f554ccda8a0d9a678cd45ac384c))
+* revue complète, points 32 à 48 ([64cf194](https://github.com/LabsFood/LF-BackEnd/commit/64cf194bee3577ee95f9a52befc25bfa4d172123))
+* **security:** corriger les failles de Fastify, Clerk et Node ([#179](https://github.com/LabsFood/LF-BackEnd/issues/179)) ([8d63af6](https://github.com/LabsFood/LF-BackEnd/commit/8d63af679e156f13c151a97eac326bd3ecf9d9d7))
+
+### Performance Improvements
+
+* **catalog:** liste des plats sans les recettes, lecture d'un plat à la demande ([56ba6fc](https://github.com/LabsFood/LF-BackEnd/commit/56ba6fcae5c685715a8c4d2c2acad2e41bdb0735))
+
 ## [2.15.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.14.0...v2.15.0) (2026-12-19)
 
 ### Features
