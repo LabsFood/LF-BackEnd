@@ -847,6 +847,40 @@ describe('ShoppingListsService (FLOW-02 §7)', () => {
       expect(data.finalSentAt).toBeInstanceOf(Date);
     });
 
+    it('keeps what the client said was at home when no version was sent before', async () => {
+      const { prisma, service } = lists([], [garlicItem]);
+      prisma.mealPlan.findUnique.mockResolvedValue({
+        pantry: [
+          { name: 'Ail', unit: 'gousse', have: true, qty: null, source: 'client' },
+        ],
+      });
+
+      await service.finalize('b1');
+
+      expect(prisma.shoppingList.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            version: 1,
+            marksVersion: 1,
+            clientMarks: [expect.objectContaining({ name: 'Ail', alreadyHave: true })],
+          }),
+        }),
+      );
+    });
+
+    it('shows the chef what the client said was at home before the first send', async () => {
+      const { prisma, service } = lists([], [garlicItem]);
+      prisma.mealPlan.findUnique.mockResolvedValue({
+        pantry: [
+          { name: 'Ail', unit: 'gousse', have: true, qty: null, source: 'client' },
+        ],
+      });
+
+      const view = await service.view('b1');
+
+      expect(view.groups[0].lines[0]).toMatchObject({ alreadyHave: true, toBuyQty: 0 });
+    });
+
     it('refuses any change once the final version is sent', async () => {
       const { service } = lists([], [garlicItem], {
         version: 1,

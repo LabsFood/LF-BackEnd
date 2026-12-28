@@ -1202,6 +1202,41 @@ describe('BookingsService', () => {
     });
   });
 
+  describe('a pending booking confirmed by hand from the console', () => {
+    const force = async (over: object, status: 'confirmed' | 'disputed') => {
+      const row = await prisma.booking.findFirst();
+      prisma.booking.findFirst.mockResolvedValue({
+        ...row,
+        status: 'pending',
+        paymentMethod: 'avance_immediate',
+        acceptedAt: null,
+        concludedAt: null,
+        ...over,
+      });
+      await service.update('admin', 'clerk_1', 'booking-1', { status });
+      return (
+        prisma.booking.update.mock.calls.at(-1) as unknown as [
+          { data: Record<string, unknown> },
+        ]
+      )[0].data;
+    };
+
+    it('accepts the request too, so no screen still waits and the price is charged', async () => {
+      expect(await force({}, 'confirmed')).toMatchObject({
+        status: 'confirmed',
+        acceptedAt: expect.any(Date),
+        concludedAt: expect.any(Date),
+      });
+    });
+
+    it('accepts nothing on a pay-to-confirm booking, nor on a dispute', async () => {
+      expect(await force({ paymentMethod: null }, 'confirmed')).not.toHaveProperty(
+        'acceptedAt',
+      );
+      expect(await force({}, 'disputed')).not.toHaveProperty('acceptedAt');
+    });
+  });
+
   describe('the list follows a change of dishes (Recettes lot 4, LF-0283)', () => {
     beforeEach(() => {
       prisma.meal.count.mockResolvedValue(1);

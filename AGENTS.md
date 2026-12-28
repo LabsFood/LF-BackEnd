@@ -626,6 +626,8 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
 - **An unpaid commission stops new work, not payments**: a batch cooker with an
   exhausted commission debit cannot send an offer or be booked
   (`409 COMMISSION_UNPAID`); a client can always pay a prestation already done.
+- **A status forced from the console** (`PATCH /admin/bookings/:id`) out of `pending` also accepts the
+  request (`accepted_at`, `concluded_at`): without them the price is never charged after the session.
 - **A prestation is created two ways.** An accepted offer makes it `confirmed`,
   paid after it took place. `POST /me/bookings` (client), `POST /chef/bookings`
   (for a client the batch cooker already knows) and `POST /admin/bookings`

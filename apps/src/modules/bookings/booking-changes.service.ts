@@ -22,7 +22,7 @@ import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import { AlertContext, BookingAlertsService } from './booking-alerts.service';
 import { BookingCancellationsService } from './booking-cancellations.service';
 import { Audience } from './bookings.views';
-import { ARRIVAL_WINDOW_MS, canTransition } from './domain/booking-status';
+import { ARRIVAL_WINDOW_MS, canTransition, GOING_AHEAD } from './domain/booking-status';
 import { frozenSince, isMenuFrozen } from './domain/menu-freeze.rules';
 import { overlapOrChangedMeanwhile } from './domain/booking-overlap';
 import { clearHandSetDates, moveEffects } from './domain/move-effects';
@@ -199,6 +199,14 @@ export class BookingChangesService {
       );
     }
     let lateChargeId: string | null = null;
+    // An admin confirming a pending booking by hand answers in the batch cooker's place:
+    // without these dates the request would still wait for them on every screen, and the
+    // price would never be charged after the session.
+    const confirmedByTeam =
+      admin &&
+      moving &&
+      booking.status === 'pending' &&
+      (status === 'completed' || GOING_AHEAD.includes(status));
 
     let when: ReturnType<typeof schedule> | undefined;
     if (startsAt) {
@@ -346,6 +354,10 @@ export class BookingChangesService {
             ...when,
             ...(teamMove && moveEffects(booking, now)),
             ...(moving && { status }),
+            ...(confirmedByTeam && {
+              concludedAt: booking.concludedAt ?? now,
+              ...(booking.paymentMethod && { acceptedAt: booking.acceptedAt ?? now }),
+            }),
             ...(moving &&
               status === 'cooking' &&
               !booking.arrivedAt && { arrivedAt: now }),
@@ -427,6 +439,16 @@ export class BookingChangesService {
             ),
           );
       }
+    }
+    if (confirmedByTeam && booking.paymentMethod) {
+      await this.notifications
+        .notify(booking.clientId, 'booking.accepted', { type: 'booking', id })
+        .catch((error: unknown) =>
+          this.logger.error(
+            { event: 'booking.accepted_not_notified', bookingId: id },
+            stackOf(error),
+          ),
+        );
     }
     // Recettes lot 3 (LF-0272): the dishes are home, the conservation sheet is ready.
     if (moving && status === 'delivered') {
