@@ -302,7 +302,7 @@ export class OwnProfileService {
    *
    * `role` is only written when a caller explicitly passes one. Onboarding must not
    * assert a default role: `client` is already applied at row creation
-   * (`POST /auth/register` and the `upsertFromClerk` create path), so re-asserting it
+   * (the `upsertFromClerk` create path), so re-asserting it
    * here would demote an existing admin or chef who edits their own profile.
    */
   private async applyOwnUserFields(

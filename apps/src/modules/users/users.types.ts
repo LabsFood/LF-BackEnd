@@ -1,4 +1,4 @@
-import { User, UserRole } from '../../generated/prisma/client';
+import { UserRole } from '../../generated/prisma/client';
 
 export interface UpsertFromClerkInput {
   clerkUserId: string;
@@ -19,23 +19,10 @@ export interface CreateWithRoleInput {
   role: UserRole;
 }
 
-export interface RegisterClientInput {
-  email: string;
-  password: string;
-  /** When the person ticked the CGU box: Clerk's legal consent requires it. */
-  legalAcceptedAt: Date;
-}
-
 /** The verified batch cooker behind a request made on `/chef/…` or `/me/chef/…`. */
 export interface ChefIdentity {
   userId: string;
   chefProfileId: string;
-}
-
-export interface RegisterClientResult {
-  user: User;
-  signInToken: string;
-  expiresInSeconds: number;
 }
 
 /** Identity fields that live on `users`, shared by the client and chef onboarding forms. */

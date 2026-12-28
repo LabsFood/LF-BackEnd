@@ -6,6 +6,9 @@ import {
   knownClerkUserOf,
   type ClerkRequest,
 } from '../../auth/clerk-auth.guard';
+import { ATTACK_LIMIT_DIVISOR } from '../../modules/protection/domain/protection.rules';
+import type { ProtectionState } from '../../modules/protection/protection-state.service';
+import { GLOBAL_THROTTLER } from './global-throttler.guard';
 
 type TrackedRequest = ClerkRequest & { ip: string };
 
@@ -27,6 +30,26 @@ export async function globalTracker(
   } catch {
     // An invalid token is the auth guard's to refuse.
     return req.ip;
+  }
+}
+
+/**
+ * The global limit of a request: five times lower for a new account while attack mode is on.
+ * A signed-out address keeps the full one: a mobile operator puts many people behind it.
+ */
+export async function globalLimit(
+  request: Record<string, unknown>,
+  config: ConfigService,
+  protection: Pick<ProtectionState, 'attackMode' | 'isNewAccount'>,
+): Promise<number> {
+  const { limit } = GLOBAL_THROTTLER;
+  const req = request as unknown as TrackedRequest;
+  if (!protection.attackMode() || !bearerTokenOf(req)) return limit;
+  try {
+    const { userId } = await clerkUserOf(req, config);
+    return (await protection.isNewAccount(userId)) ? limit / ATTACK_LIMIT_DIVISOR : limit;
+  } catch {
+    return limit;
   }
 }
 

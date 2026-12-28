@@ -434,4 +434,3 @@ comment in each migration for the full rationale.
 | Immediate advance is simulated | Only `URSSAF_GATEWAY=simulated` exists: an admin answers in URSSAF's place |
 | No scheduler for `monthly_batch` | `POST /admin/commission-invoices/run-due` is the trigger |
 | No admin payments list | `/admin/payments` and `/admin/commissions` do not exist; `/admin/cesu-payments`, `/admin/commission-invoices` and `/admin/urssaf-payments` do |
-| Email verification is off on `POST /auth/register` | Nothing proves address ownership — see the [Clerk contract](../auth/clerk-integration-contract.md) |

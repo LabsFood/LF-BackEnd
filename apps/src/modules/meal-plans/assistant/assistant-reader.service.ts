@@ -1,6 +1,7 @@
 import { HttpException, Injectable } from '@nestjs/common';
 
 import { AiGateway, type AiRoute } from '../../ai/ai-gateway.service';
+import { AI_DAILY_LIMIT, AI_PAUSED } from '../../protection/ai-allowance.service';
 import { dayOf } from '../domain/menu.rules';
 import {
   type FridgeItem,
@@ -27,7 +28,7 @@ const PHOTO_SCHEMA = {
 /**
  * The only two things asked of a model: turn a message, or a photo, into JSON. `null`
  * when it cannot (budget reached, provider down): the client can still change the menu
- * by hand. Neither the message nor the photo is stored or logged.
+ * by hand. `limit`: the account has asked all it may today. Neither the message nor the photo is stored or logged.
  */
 @Injectable()
 export class AssistantReader {
@@ -36,7 +37,7 @@ export class AssistantReader {
   message(
     message: string,
     plan: PlanRow,
-  ): Promise<{ request: MenuRequest; allergies: string[] } | null> {
+  ): Promise<{ request: MenuRequest; allergies: string[] } | 'limit' | null> {
     const menu = plan.items
       .map(
         (item, i) =>
@@ -63,7 +64,10 @@ export class AssistantReader {
     );
   }
 
-  photo(photo: { mimeType: string; base64: string }): Promise<FridgeItem[] | null> {
+  photo(photo: {
+    mimeType: string;
+    base64: string;
+  }): Promise<FridgeItem[] | 'limit' | null> {
     return this.orNull(() =>
       this.ai.run({
         labels: { poste: 'planificateur', feature: 'photo_frigo', tags: TAGS },
@@ -79,11 +83,14 @@ export class AssistantReader {
     );
   }
 
-  private async orNull<T>(run: () => Promise<{ data: T }>): Promise<T | null> {
+  private async orNull<T>(run: () => Promise<{ data: T }>): Promise<T | 'limit' | null> {
     try {
       return (await run()).data;
     } catch (error) {
-      if (error instanceof HttpException) return null;
+      if (error instanceof HttpException) {
+        const { code } = error.getResponse() as { code?: string };
+        return code === AI_DAILY_LIMIT || code === AI_PAUSED ? 'limit' : null;
+      }
       throw error;
     }
   }

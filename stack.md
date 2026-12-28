@@ -45,7 +45,7 @@ Monolithic **NestJS** API (REST + OpenAPI/Swagger), containerised with Docker, s
 | ----------------------- | -------------------------------------------------------------------- |
 | `Reservation` (spec)    | Keep **`bookings`** table/module naming                              |
 | `provider` (legacy)     | Migrated to **`chef`** (E1)                                          |
-| Spec email/password JWT | **Clerk** remains the auth source; the API owns sign-up (`POST /auth/register`), never sign-in |
+| Spec email/password JWT | **Clerk** remains the auth source; Clerk owns sign-up and sign-in; the API creates batch cooker accounts from a candidature |
 | Spec Prisma examples    | **Prisma** is the ORM (TypeORM removed)                              |
 
 ## Runtime flow

@@ -1,6 +1,6 @@
 # Clerk identity + Supabase/Prisma app data
 
-> **Frontend/backend boundary:** see [clerk-integration-contract.md](./clerk-integration-contract.md) — sign-in stays on Next.js (`@clerk/nextjs`); this API owns sign-up (`POST /auth/register`, `POST /chef-applications`), verifies JWTs and manages Postgres RBAC.
+> **Frontend/backend boundary:** see [clerk-integration-contract.md](./clerk-integration-contract.md) — sign-in stays on Next.js (`@clerk/nextjs`); Clerk owns client sign-up; this API creates batch cooker accounts (`POST /chef-applications`), verifies JWTs and manages Postgres RBAC.
 
 ## Roles
 

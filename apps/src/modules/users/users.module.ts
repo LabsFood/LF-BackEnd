@@ -12,7 +12,6 @@ import { AvatarService } from './avatar.service';
 import { ClientInvitationsService } from './client-invitations.service';
 import { ClientOverviewService } from './client-overview.service';
 import { DataExportService } from './data-export.service';
-import { PublicUsersController } from './public-users.controller';
 import { UsersController } from './users.controller';
 import { UsersService } from './users.service';
 import { OwnProfileService } from './own-profile.service';
@@ -21,7 +20,6 @@ import { AdminUsersService } from './admin-users.service';
 
 @Module({
   controllers: [
-    PublicUsersController,
     UsersController,
     AvatarController,
     AdminChefsController,

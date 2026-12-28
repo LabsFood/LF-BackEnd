@@ -1,11 +1,9 @@
 import type { UserJSON } from '@clerk/backend';
 import {
-  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, User, UserRole } from '../../generated/prisma/client';
@@ -30,9 +28,7 @@ import {
   UpsertFromClerkInput,
   ClerkJwtHints,
   CreateWithRoleInput,
-  RegisterClientInput,
   ChefIdentity,
-  RegisterClientResult,
 } from './users.types';
 
 /**
@@ -199,64 +195,6 @@ export class UsersService {
       fullName: input.fullName,
       role: input.role,
     });
-  }
-
-  /**
-   * Public self-service sign-up (`POST /auth/register`, form 1).
-   *
-   * The role is hard-coded to `client` and is never read from the request — chef and
-   * admin must not be self-assignable. Becoming a batch cooker goes through the
-   * candidature flow instead (`POST /chef-applications` then admin approval); there
-   * is no self-service promotion.
-   *
-   * Server-side creation establishes no browser session, so a short-lived sign-in
-   * ticket is returned for the frontend to redeem.
-   */
-  async registerClient(input: RegisterClientInput): Promise<RegisterClientResult> {
-    if (!this.clerk.configured) {
-      throw new ServiceUnavailableException(
-        'Clerk user creation requires a real CLERK_SECRET_KEY (not sk_test_placeholder).',
-      );
-    }
-
-    // Check Postgres first: creating in Clerk before finding out the email is already
-    // taken locally would leave an orphaned Clerk account with no matching users row.
-    const existing = await this.prisma.user.findUnique({
-      where: { email: input.email },
-      select: { id: true },
-    });
-    if (existing) {
-      throw new ConflictException(`Email ${input.email} is already registered.`);
-    }
-
-    let clerkUser;
-    try {
-      // BAPI auto-verifies the address (Clerk limitation for server-side creation).
-      clerkUser = await this.clerk.getClient().users.createUser({
-        emailAddress: [input.email],
-        password: input.password,
-        skipPasswordRequirement: false,
-        // Clerk's legal consent (CGU): when the person ticked the box.
-        legalAcceptedAt: input.legalAcceptedAt,
-      });
-    } catch (error) {
-      this.throwMappedClerkError(error);
-    }
-
-    const user = await this.createWithRole({
-      clerkUserId: clerkUser.id,
-      email: input.email,
-      fullName: null,
-      role: UserRole.client,
-    });
-
-    const expiresInSeconds = this.config.get<number>('clerk.signInTokenTtlSeconds', 3600);
-    const { token } = await this.clerk.getClient().signInTokens.createSignInToken({
-      userId: user.clerkUserId,
-      expiresInSeconds,
-    });
-
-    return { user, signInToken: token, expiresInSeconds };
   }
 
   upsertFromClerkUserJson(user: UserJSON): Promise<User> {
@@ -485,21 +423,6 @@ export class UsersService {
       fullName: profile.fullName,
       phone: profile.phone,
     };
-  }
-
-  private throwMappedClerkError(error: unknown): never {
-    if (error && typeof error === 'object' && 'status' in error) {
-      const status = (error as { status: number }).status;
-      const message =
-        error instanceof Error ? error.message : 'Clerk user creation failed.';
-      if (status === 409) {
-        throw new ConflictException(message);
-      }
-      if (status === 400 || status === 422) {
-        throw new BadRequestException(message);
-      }
-    }
-    throw error;
   }
 
   /**

@@ -17,6 +17,7 @@ import type { Http2ServerRequest } from 'node:http2';
 import { SwaggerModule } from '@nestjs/swagger';
 
 import { AppModule } from './app.module';
+import { AttackWatch } from './modules/protection/attack-watch.service';
 import { shouldVerifyClerkJwt } from './auth/clerk-auth.guard';
 import { registerWebhookRawBodyHook } from './auth/fastify-raw-body';
 import { registerDefaultCacheControl } from './common/http/cache-headers';
@@ -113,6 +114,13 @@ async function bootstrap(): Promise<void> {
     if (route.url === '/health' || route.url === '/ready') route.logLevel = 'silent';
   });
 
+  // What the API refuses, unknown addresses included: a jump e-mails the team.
+  const watch = app.get(AttackWatch);
+  fastify.addHook('onResponse', (_request, reply, done) => {
+    watch.answered(reply.statusCode);
+    done();
+  });
+
   await app.register(helmet, {
     contentSecurityPolicy: false,
   });
@@ -140,18 +148,22 @@ async function bootstrap(): Promise<void> {
 
   app.enableShutdownHooks();
 
-  const document = buildOpenApiDocument(app);
-  SwaggerModule.setup('docs', app, document, {
-    jsonDocumentUrl: 'openapi.json',
-  });
+  const docs = config.get<boolean>('apiDocs.enabled', false);
+  if (docs) {
+    SwaggerModule.setup('docs', app, buildOpenApiDocument(app), {
+      jsonDocumentUrl: 'openapi.json',
+    });
+  }
 
   const host = config.get<string>('api.host', '0.0.0.0');
   const port = config.get<number>('api.port', 8000);
   await app.listen(port, host);
   logger.log(`Lab’s Food API listening on http://${host}:${port}`);
   logger.log(`CORS allowlist:  ${allowedOrigins.join(', ')}`);
-  logger.log(`Swagger UI:     http://${host}:${port}/docs`);
-  logger.log(`OpenAPI JSON:   http://${host}:${port}/openapi.json`);
+  if (docs) {
+    logger.log(`Swagger UI:     http://${host}:${port}/docs`);
+    logger.log(`OpenAPI JSON:   http://${host}:${port}/openapi.json`);
+  }
 }
 
 void bootstrap();

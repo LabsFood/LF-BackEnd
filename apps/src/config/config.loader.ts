@@ -42,7 +42,9 @@ export interface AppConfig {
   cors: {
     origins: string[];
   };
-  /** Rate limit applied to unauthenticated public writes (`POST /auth/register`). */
+  /** `/docs` and `/openapi.json`: the whole map of the API. Never served in production. */
+  apiDocs: { enabled: boolean };
+  /** Rate limit applied to unauthenticated public writes (candidatures, contact form). */
   registerThrottle: {
     ttlMs: number;
     limit: number;
@@ -59,8 +61,6 @@ export interface AppConfig {
   clerk: {
     secretKey?: string;
     webhookSigningSecret?: string;
-    /** Lifetime of the sign-in ticket returned by `POST /auth/register`. */
-    signInTokenTtlSeconds: number;
   };
   stripe: {
     secretKey?: string;
@@ -273,6 +273,11 @@ export const configLoader = (): AppConfig => ({
   cors: {
     origins: resolveAllowedOrigins(process.env.CORS_ORIGINS, process.env.ENVIRONMENT),
   },
+  apiDocs: {
+    enabled: process.env.API_DOCS_ENABLED
+      ? process.env.API_DOCS_ENABLED === 'true'
+      : process.env.ENVIRONMENT !== 'production',
+  },
   registerThrottle: {
     ttlMs: Number(process.env.REGISTER_THROTTLE_TTL_MS ?? 3_600_000),
     limit: Number(process.env.REGISTER_THROTTLE_LIMIT ?? 5),
@@ -287,7 +292,6 @@ export const configLoader = (): AppConfig => ({
   clerk: {
     secretKey: process.env.CLERK_SECRET_KEY,
     webhookSigningSecret: process.env.CLERK_WEBHOOK_SIGNING_SECRET,
-    signInTokenTtlSeconds: Number(process.env.CLERK_SIGN_IN_TOKEN_TTL_SECONDS ?? 60),
   },
   stripe: {
     secretKey: process.env.STRIPE_SECRET_KEY,

@@ -216,6 +216,7 @@ export class AccountErasureService {
           phone: null,
           avatarUrl: null,
           archivedEmail: null,
+          blockedReason: null,
           email: archivedPlaceholderEmail(user.id),
           anonymisedAt: now,
         },

@@ -73,7 +73,14 @@ const CHEF_SELECT = {
   calendarFeed: { select: { lastFetchedAt: true } },
   createdAt: true,
   user: {
-    select: { fullName: true, email: true, phone: true, avatarUrl: true },
+    select: {
+      fullName: true,
+      email: true,
+      phone: true,
+      avatarUrl: true,
+      blockedAt: true,
+      blockedReason: true,
+    },
   },
   application: {
     select: {
@@ -573,6 +580,9 @@ function toItem(
     isVerified: row.isVerified,
     isActive: row.isActive,
     autoSuspendedAt: row.autoSuspendedAt,
+    /** The account is blocked: every request is refused, whatever `state` says. */
+    blockedAt: row.user.blockedAt,
+    blockedReason: row.user.blockedReason,
     /** Recettes R34: the code, and the name an admin gave it. */
     tier: row.tier,
     tierLabel: tierLabels[row.tier],

@@ -22,6 +22,8 @@ import { TAGS } from '../../common/swagger/tags';
 import { CreateChefApplicationDto } from './dto/create-chef-application.dto';
 import { UpdateChefApplicationDto } from './dto/update-chef-application.dto';
 import { ChefApplicationsService } from './services/chef-applications.service';
+import { ProtectionState } from '../protection/protection-state.service';
+import { HeldApplicationsService } from './services/held-applications.service';
 import { SubmissionLimit } from './services/submission-limit';
 import {
   DOCUMENT_STATUS_HELP,
@@ -64,6 +66,8 @@ export class ChefApplicationsController {
   constructor(
     private readonly applications: ChefApplicationsService,
     private readonly limit: SubmissionLimit,
+    private readonly held: HeldApplicationsService,
+    private readonly protection: ProtectionState,
   ) {}
 
   @Post()
@@ -88,6 +92,9 @@ export class ChefApplicationsController {
       '`documents` in the answer lists what to upload. The API decides it from the ' +
       'answers: a candidate with no company is not asked for `registration`, for ' +
       'example. None is needed to submit.\n\n' +
+      '**While attack mode is on**, nothing is created nor emailed: the candidature is ' +
+      'kept aside until an admin opens it, and the answer has `status: held` with no ' +
+      'reference and no document.\n\n' +
       'An email that already has an account is refused: its owner should sign in ' +
       'instead. Limited to 5 accepted candidatures per hour per IP address; a refused ' +
       `submission does not count, but at most ${SUBMISSION_ATTEMPTS_PER_HOUR} attempts an hour are answered.`,
@@ -122,7 +129,9 @@ export class ChefApplicationsController {
   ) {
     const ip = req.ip ?? 'unknown';
     this.limit.assertAllowed(ip);
-    const created = await this.applications.submit(payload, reqId(req));
+    const created = this.protection.attackMode()
+      ? await this.held.hold(payload)
+      : await this.applications.submit(payload, reqId(req));
     this.limit.record(ip);
     return created;
   }

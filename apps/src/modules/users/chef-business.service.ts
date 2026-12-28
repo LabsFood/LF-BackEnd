@@ -289,6 +289,7 @@ export class ChefBusinessService {
         isActive: true,
         pausedAt: true,
         application: { select: { status: true } },
+        user: { select: { blockedAt: true } },
       },
     });
     if (!profile) {
@@ -313,6 +314,13 @@ export class ChefBusinessService {
       throw new ConflictException({
         code: 'CHEF_NOT_VERIFIED',
         message: 'An unverified batch cooker cannot be made active.',
+      });
+    }
+
+    if (input.isActive && profile.user.blockedAt) {
+      throw new ConflictException({
+        code: 'ACCOUNT_BLOCKED',
+        message: 'This account is blocked: unblock it first.',
       });
     }
 

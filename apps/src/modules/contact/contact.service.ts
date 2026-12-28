@@ -18,6 +18,7 @@ import {
 import { Prisma } from '../../generated/prisma/client';
 import { BrevoService } from '../../integrations/brevo.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ProtectionState } from '../protection/protection-state.service';
 import { UsersService } from '../users/users.service';
 import {
   CONTACT_RATE_LIMIT,
@@ -64,6 +65,7 @@ export class ContactService {
     private readonly brevo: BrevoService,
     private readonly users: UsersService,
     private readonly audit: AuditService,
+    private readonly protection: ProtectionState,
     config: ConfigService,
   ) {
     this.notificationEmail = config.get<string>('contact.notificationEmail');
@@ -95,6 +97,8 @@ export class ContactService {
       },
     });
 
+    // An attack must not flood the mailbox: the inbox of the console has it.
+    if (this.protection.attackMode()) return { received: true };
     // Not awaited: the visitor's confirmation does not wait on the email provider.
     void trackWork(this.notifyTeam(message));
     return { received: true };

@@ -6,7 +6,11 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import { SentryModule } from '@sentry/nestjs/setup';
 
 import { AuditModule } from './common/audit/audit.module';
-import { globalTracker, routeTracker } from './common/throttling/caller-tracker';
+import {
+  globalLimit,
+  globalTracker,
+  routeTracker,
+} from './common/throttling/caller-tracker';
 import {
   GLOBAL_THROTTLER,
   GlobalThrottlerGuard,
@@ -47,6 +51,9 @@ import { ReviewsModule } from './modules/reviews/reviews.module';
 import { PlatformSettingsModule } from './modules/platform-settings/platform-settings.module';
 import { AiModule } from './modules/ai/ai.module';
 import { RecipeImportModule } from './modules/recipe-import/recipe-import.module';
+import { ProtectionCoreModule } from './modules/protection/protection-core.module';
+import { ProtectionModule } from './modules/protection/protection.module';
+import { ProtectionState } from './modules/protection/protection-state.service';
 import { InvalidateVitrineInterceptor } from './redis/invalidate-vitrine.interceptor';
 import { RedisModule } from './redis/redis.module';
 import { RedisThrottlerStorage } from './redis/redis-throttler.storage';
@@ -69,12 +76,21 @@ import { RedisThrottlerStorage } from './redis/redis-throttler.storage';
     // tight `register` and `payments` limits apply only where `ThrottlerGuard`
     // is attached (registration, candidatures, payments, public pages).
     ThrottlerModule.forRootAsync({
-      inject: [ConfigService, RedisThrottlerStorage],
-      useFactory: (config: ConfigService, storage: RedisThrottlerStorage) => ({
+      inject: [ConfigService, RedisThrottlerStorage, ProtectionState],
+      useFactory: (
+        config: ConfigService,
+        storage: RedisThrottlerStorage,
+        protection: ProtectionState,
+      ) => ({
         storage,
         getTracker: routeTracker,
         throttlers: [
-          { ...GLOBAL_THROTTLER, getTracker: (req) => globalTracker(req, config) },
+          {
+            ...GLOBAL_THROTTLER,
+            limit: (context) =>
+              globalLimit(context.switchToHttp().getRequest(), config, protection),
+            getTracker: (req) => globalTracker(req, config),
+          },
           {
             name: 'register',
             ttl: config.get<number>('registerThrottle.ttlMs', 3_600_000),
@@ -93,6 +109,8 @@ import { RedisThrottlerStorage } from './redis/redis-throttler.storage';
     ScheduleModule.forRoot(),
     DatabaseModule,
     RedisModule,
+    ProtectionCoreModule,
+    ProtectionModule,
     AuditModule,
     AuthModule,
     ClerkWebhooksModule,

@@ -31,6 +31,10 @@ model User {
   retentionUntil             DateTime?                 @map("retention_until") @db.Timestamptz(6)
   /// When the archive was anonymised: name, contact details and messages erased.
   anonymisedAt               DateTime?                 @map("anonymised_at") @db.Timestamptz(6)
+  /// Blocked by the team: every request is refused (`403 ACCOUNT_BLOCKED`), nothing is erased.
+  blockedAt                  DateTime?                 @map("blocked_at") @db.Timestamptz(6)
+  /// Why, for the team only.
+  blockedReason              String?                   @map("blocked_reason") @db.VarChar(500)
   bookingsAsClient           Booking[]                 @relation("BookingClient")
   bookingSeries              BookingSeries[]
   ownClientOf                ChefOwnClient[]
@@ -855,6 +859,18 @@ model QuoteOfferDish {
 }
 
 /// Platform-wide settings an admin can change without a deploy. One row per key.
+/// A candidature received while attack mode was on: no account, no e-mail, until an admin
+/// opens it. The row is deleted once opened or refused.
+model HeldChefApplication {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email     String   @unique(map: "uq_held_chef_applications_email") @db.VarChar(320)
+  payload   Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt], map: "idx_held_chef_applications_created_at")
+  @@map("held_chef_applications")
+}
+
 model PlatformSetting {
   key             String   @id @db.VarChar(64)
   value           Json

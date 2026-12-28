@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import { currentRequest } from '../common/logging/request-context';
+import { assertNotBlocked } from './blocked-accounts';
 
 export interface ClerkUser {
   userId: string;
@@ -108,6 +109,7 @@ export async function resolveClerkUser(
   if (!claims?.sub) {
     throw new UnauthorizedException('Token missing subject claim.');
   }
+  assertNotBlocked(claims.sub);
 
   return {
     userId: claims.sub,

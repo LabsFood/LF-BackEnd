@@ -109,16 +109,16 @@ export class MenuAssistantService {
     const context = await this.context(plan, clientId);
     let found = findAllergens(message);
     let request = quickRequest(message);
-    let silent = false;
+    let silent: 'limit' | 'down' | null = null;
     if (!request && !onlyAnAllergy(message, found)) {
       const read = await this.reader.message(message, plan);
-      if (read) {
+      if (read && read !== 'limit') {
         request = isEmptyRequest(read.request) ? null : read.request;
         found = withModelAllergies(found, read.allergies);
-      } else silent = true;
+      } else silent = read ?? 'down';
     }
 
-    if (this.asksToConfirm(context, found, !!request || silent, reply)) {
+    if (this.asksToConfirm(context, found, !!request || !!silent, reply)) {
       // The rest of the message waits for the answer: no menu is made around a doubt.
       return this.answer(reply, clientId);
     }
@@ -130,7 +130,9 @@ export class MenuAssistantService {
     }
     if (silent) {
       reply.paragraphs.push(
-        'Artemis ne répond pas pour le moment. Vous pouvez changer un plat avec « Remplacer », ou réessayer dans un instant.',
+        silent === 'limit'
+          ? 'Artemis ne peut plus répondre aujourd’hui. Vous pouvez changer un plat avec « Remplacer », ou réessayer demain.'
+          : 'Artemis ne répond pas pour le moment. Vous pouvez changer un plat avec « Remplacer », ou réessayer dans un instant.',
       );
       return this.answer(reply, clientId);
     }
@@ -164,6 +166,12 @@ export class MenuAssistantService {
     await this.plans.required(clientId);
     const reply = blankReply();
     const items = await this.reader.photo(photo);
+    if (items === 'limit') {
+      reply.paragraphs.push(
+        'Artemis ne peut plus lire de photo aujourd’hui. Vous pouvez écrire ce qu’il y a dans votre frigo.',
+      );
+      return this.answer(reply, clientId);
+    }
     if (items?.length) reply.fridge = items;
     reply.paragraphs.push(
       items === null

@@ -496,6 +496,17 @@ export class AdminClientUserDto extends CurrentUserDto {
     example: null,
   })
   anonymisedAt!: Date | null;
+
+  @ApiProperty({
+    nullable: true,
+    format: 'date-time',
+    description: 'When the team blocked the account: every request is refused since.',
+    example: null,
+  })
+  blockedAt!: Date | null;
+
+  @ApiProperty({ nullable: true, type: String, description: 'Why, for the team.' })
+  blockedReason!: string | null;
 }
 
 /** Admin client detail item — profile with nested user. */

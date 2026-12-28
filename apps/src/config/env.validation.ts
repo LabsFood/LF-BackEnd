@@ -21,6 +21,12 @@ export const envValidationSchema = Joi.object({
   /** Injected by Railway and similar hosts when API_PORT is unset. */
   PORT: Joi.number().port().optional(),
 
+  /**
+   * Serves `/docs` and `/openapi.json`. Unset: on, except where ENVIRONMENT=production.
+   * The develop service runs with ENVIRONMENT=production, so it sets `true`.
+   */
+  API_DOCS_ENABLED: Joi.string().valid('true', 'false').allow('').optional(),
+
   SUPABASE_DB_URL: Joi.string().uri({ scheme: ['postgres', 'postgresql'] }),
   /**
    * Per replica. Supabase caps the clients of its pooler (200 on the smallest size):
@@ -59,8 +65,6 @@ export const envValidationSchema = Joi.object({
       then: Joi.string().pattern(CLERK_SECRET_KEY_PATTERN).required(),
     }),
   CLERK_WEBHOOK_SIGNING_SECRET: Joi.string().allow('').optional(),
-  /** Sign-in ticket handed to the frontend after `POST /auth/register`. Keep it short. */
-  CLERK_SIGN_IN_TOKEN_TTL_SECONDS: Joi.number().min(600).max(6000).default(3600),
 
   /** Rate limit for the public registration endpoint. */
   REGISTER_THROTTLE_TTL_MS: Joi.number().min(1000).default(3_600_000),

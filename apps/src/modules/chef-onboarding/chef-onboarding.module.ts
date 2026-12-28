@@ -14,6 +14,7 @@ import { ChefApplicationsService } from './services/chef-applications.service';
 import { ChefDocumentsService } from './services/chef-documents.service';
 import { ChefDossierCron } from './services/chef-dossier.cron';
 import { ChefOnboardingMailer } from './services/chef-onboarding.mailer';
+import { HeldApplicationsService } from './services/held-applications.service';
 import { KycStorageService } from './services/kyc-storage.service';
 import { SubmissionLimit } from './services/submission-limit';
 
@@ -33,6 +34,7 @@ import { SubmissionLimit } from './services/submission-limit';
     ChefDocumentsService,
     ChefDossierCron,
     ChefOnboardingMailer,
+    HeldApplicationsService,
     KycStorageService,
     SubmissionLimit,
   ],

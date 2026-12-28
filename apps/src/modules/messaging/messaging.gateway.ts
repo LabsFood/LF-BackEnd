@@ -10,6 +10,7 @@ import {
 } from '@nestjs/websockets';
 import { WebSocket } from 'ws';
 
+import { isBlockedAccount } from '../../auth/blocked-accounts';
 import { resolveClerkUser } from '../../auth/clerk-auth.guard';
 import { UserRole } from '../../generated/prisma/client';
 import { UsersService } from '../users/users.service';
@@ -32,6 +33,7 @@ const CLOSE_REAUTHENTICATE = 4408;
 
 interface SocketState {
   userId?: string;
+  clerkUserId?: string;
   isAdmin: boolean;
   alive: boolean;
   openedAt: number;
@@ -120,6 +122,7 @@ export class MessagingGateway
 
       clearTimeout(state.authTimer);
       state.userId = user.id;
+      state.clerkUserId = clerkUser.userId;
       state.isAdmin = user.role === UserRole.admin;
       if (state.isAdmin) {
         this.admins.add(client);
@@ -161,6 +164,10 @@ export class MessagingGateway
     for (const [client, state] of this.states) {
       if (!state.alive) {
         client.terminate();
+        continue;
+      }
+      if (state.clerkUserId && isBlockedAccount(state.clerkUserId)) {
+        client.close(CLOSE_UNAUTHORIZED, 'blocked');
         continue;
       }
       if (now - state.openedAt > MAX_SOCKET_AGE_MS) {

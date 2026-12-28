@@ -5,7 +5,6 @@
  */
 export const TAGS = {
   health: 'Health',
-  signUp: 'Sign-up',
   me: 'My account',
   referentials: 'Reference lists',
   candidature: 'Batch cooker — candidature',
@@ -25,6 +24,7 @@ export const TAGS = {
   contact: 'Contact forms',
   dashboards: 'Dashboards',
   adminUsers: 'Admin — users and clients',
+  adminProtection: 'Admin — protection against attacks',
   adminChefs: 'Admin — batch cookers',
   adminContent: 'Admin — dishes and menus',
   adminCatalog: 'Admin — catalog',
@@ -41,8 +41,6 @@ export const TAGS = {
 /** One line under each section title. */
 export const TAG_DESCRIPTIONS: Record<keyof typeof TAGS, string> = {
   health: 'Is the API up, and can it reach the database? For uptime checks and deploys.',
-  signUp:
-    'Create a client account. Batch cookers get their account by submitting a candidature.',
   me: 'The signed-in person: who they are, which space to open, and their profile.',
   referentials:
     'Fixed lists the forms need, such as the regions a batch cooker can cover.',
@@ -85,6 +83,8 @@ export const TAG_DESCRIPTIONS: Record<keyof typeof TAGS, string> = {
     'Conversations of the signed-in client or batch cooker: one per client and cook, ' +
     'plus one with the Lab’s Food team. New messages are pushed over the `/ws` WebSocket.',
   dashboards: 'Summaries for the signed-in client.',
+  adminProtection:
+    'Attack mode, blocked accounts, and the candidatures kept aside during an attack.',
   adminUsers:
     'Create accounts, change roles, manage client profiles and batch cooker flags. Admins only.',
   adminChefs: 'Review candidatures and documents, then approve or refuse. Admins only.',

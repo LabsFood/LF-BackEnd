@@ -57,8 +57,7 @@ npm run start:dev        # listens on 8000
 
 **Production (Railway public domain)** — copy from Railway → service → **Networking**; do not use `*.railway.internal` in a browser:
 
-- Swagger UI: `https://lf-api.labsfood.fr/docs`
-- OpenAPI: `https://lf-api.labsfood.fr/openapi.json`
+- Swagger UI and OpenAPI: **not served** (`API_DOCS_ENABLED`, off where `ENVIRONMENT=production`; the develop service sets `true`)
 - Health: `https://lf-api.labsfood.fr/health`
 - Readiness: `https://lf-api.labsfood.fr/ready`
 
@@ -118,7 +117,7 @@ Use the token as `Authorization: Bearer <token>` against `/thisUser`, `/me`, or
 
 Architecture: [`docs/auth/clerk-supabase-sync.md`](docs/auth/clerk-supabase-sync.md). Frontend/backend boundary: [`docs/auth/clerk-integration-contract.md`](docs/auth/clerk-integration-contract.md).
 
-- Public sign-up (no session): `POST /auth/register` — `email` + `password`, always `role: client`, IP rate-limited. Returns a 60s Clerk sign-in ticket the frontend redeems with `signIn.create({ strategy: 'ticket', ticket })`. Returns `503` with `sk_test_placeholder`.
+- Public sign-up happens at Clerk only (robot check, verified address); the API creates the `users` row from the webhook or the first `GET /me`. `POST /auth/register` was removed on 2026-12-28: it skipped both checks.
 - Onboarding form 2 (authenticated, clients): `PATCH /me/profile`. **The body never carries a role**; a submitted `role` is a `400`.
 - Chef self-edit (authenticated, verified batch cookers only): `PATCH /me/chef-profile` updates `displayName`, `bio`, `city`, `serviceRadiusKm` and the shared identity fields. It **never creates a profile and never changes a role** — a client calling it gets a `404`, a candidate awaiting approval a `403 CHEF_NOT_VERIFIED`. `isActive`, `isVerified`, payout/calendar ids, SAP route and intervention zones are refused. Batch cooker accounts are created by submitting a candidature (see _Chef onboarding_ below).
 - Webhook endpoint (public, Svix-verified): `POST /webhooks/clerk` — set `CLERK_WEBHOOK_SIGNING_SECRET` from Clerk Dashboard.
@@ -895,6 +894,29 @@ and the admin inbox they feed. Module `modules/contact/`. Senders have no accoun
 | ------ | ------------------------------------------------------------------------------------------------------------------ |
 | Public | `POST /contact-messages`                                                                                           |
 | Admin  | `GET /admin/contact-messages[?status=]`, `GET …/counts`, `GET …/:id`, `PATCH …/:id`, `POST …/:id/reply`            |
+
+### Protection against automated attacks
+
+Module `modules/protection/` (MajorD, 28/12). Limits and levels: `domain/protection.rules.ts`.
+
+- **Watch** (`AttackWatch`, every 10 minutes): refused requests, sign-ups, candidatures and
+  contact messages of the last hour. Past a level, the team is e-mailed, once per kind every
+  6 hours.
+- **Attack mode**: 24 hours, then off by itself. Candidatures are kept in
+  `held_chef_applications` (`status: held`, no account, no e-mail, erased after 180 days),
+  contact messages arrive without an e-mail, Artemis answers no account under 7 days old and
+  those accounts get 60 requests a minute instead of 300. Never applies to admins or verified
+  batch cookers.
+- **Blocked account** (`users.blocked_at`): every request answers `403 ACCOUNT_BLOCKED`, within
+  30 seconds. A batch cooker's showcase goes offline. No prestation is cancelled. The reason
+  is for the team, never sent to the person.
+- **Artemis, poste `planificateur`, per Paris day**: 100 calls per account, 20 for an account
+  under 7 days old, 400 for all of those together (`429 AI_DAILY_LIMIT`).
+- `/docs` and `/openapi.json` are off with `ENVIRONMENT=production` unless `API_DOCS_ENABLED=true`.
+
+| Actor | Routes                                                                                                                                                                                                                                       |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Admin | `GET /admin/protection`, `PUT /admin/protection/attack-mode`, `GET /admin/blocked-accounts`, `POST /admin/users/:id/block\|unblock`, `GET /admin/held-applications`, `POST …/:id/open`, `DELETE …/:id` |
 
 ### Logging and debugging
 

@@ -5,6 +5,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { BrevoService } from '../../integrations/brevo.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
+import type { ProtectionState } from '../protection/protection-state.service';
 import { ContactService } from './contact.service';
 
 const STORED = {
@@ -42,7 +43,7 @@ describe('ContactService', () => {
   let brevo: { sendTemplate: jest.Mock; templates: Record<string, number> };
   let audit: { record: jest.Mock; failed: jest.Mock };
 
-  const build = (notificationEmail?: string) =>
+  const build = (notificationEmail?: string, underAttack = false) =>
     new ContactService(
       prisma as unknown as PrismaService,
       brevo as unknown as BrevoService,
@@ -50,6 +51,7 @@ describe('ContactService', () => {
         findByClerkId: jest.fn().mockResolvedValue({ id: 'admin-1' }),
       } as unknown as UsersService,
       audit as unknown as AuditService,
+      { attackMode: () => (underAttack ? {} : null) } as unknown as ProtectionState,
       {
         get: (key: string, fallback?: string) =>
           key === 'contact.notificationEmail' ? notificationEmail : fallback,
@@ -106,6 +108,16 @@ describe('ContactService', () => {
       service = build(undefined);
 
       await service.submit(FORM);
+      await Promise.resolve();
+
+      expect(prisma.contactMessage.create).toHaveBeenCalled();
+      expect(brevo.sendTemplate).not.toHaveBeenCalled();
+    });
+
+    it('keeps the message but sends no email while attack mode is on', async () => {
+      service = build('contact@labsfood.fr', true);
+
+      await expect(service.submit(FORM)).resolves.toEqual({ received: true });
       await Promise.resolve();
 
       expect(prisma.contactMessage.create).toHaveBeenCalled();

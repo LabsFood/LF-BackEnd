@@ -1,8 +1,4 @@
-import {
-  ConflictException,
-  NotFoundException,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   ChefApplicationStatus,
@@ -474,104 +470,6 @@ describe('UsersService', () => {
     });
   });
 
-  describe('registerClient', () => {
-    const configureClerk = (createUser: jest.Mock, createSignInToken: jest.Mock) => {
-      clerk.configured = true;
-      clerk.getClient.mockReturnValue({
-        users: { createUser },
-        signInTokens: { createSignInToken },
-      });
-    };
-
-    it('returns 503 when Clerk is not configured', async () => {
-      clerk.configured = false;
-      await expect(
-        service.registerClient({
-          email: 'new@example.com',
-          password: 'Str0ng!UniquePass',
-          legalAcceptedAt: new Date(),
-        }),
-      ).rejects.toBeInstanceOf(ServiceUnavailableException);
-    });
-
-    it('rejects an email already present in Postgres before creating in Clerk', async () => {
-      const createUser = jest.fn();
-      configureClerk(createUser, jest.fn());
-      prisma.user.findUnique.mockResolvedValue({ id: 'uuid-existing' });
-
-      await expect(
-        service.registerClient({
-          email: 'taken@example.com',
-          password: 'Str0ng!UniquePass',
-          legalAcceptedAt: new Date(),
-        }),
-      ).rejects.toBeInstanceOf(ConflictException);
-
-      // The point of the pre-check: no orphaned Clerk account is left behind.
-      expect(createUser).not.toHaveBeenCalled();
-    });
-
-    it('always persists role client and returns a sign-in ticket', async () => {
-      const createUser = jest.fn().mockResolvedValue({ id: 'user_clerk_new' });
-      const createSignInToken = jest.fn().mockResolvedValue({ token: 'sit_abc123' });
-      configureClerk(createUser, createSignInToken);
-      prisma.user.findUnique.mockResolvedValue(null);
-      const createWithRoleSpy = jest.spyOn(service, 'createWithRole').mockResolvedValue({
-        id: 'uuid-1',
-        clerkUserId: 'user_clerk_new',
-        email: 'new@example.com',
-        role: UserRole.client,
-      } as never);
-
-      const acceptedAt = new Date('2026-11-11T10:00:00.000Z');
-      const result = await service.registerClient({
-        email: 'new@example.com',
-        password: 'Str0ng!UniquePass',
-        legalAcceptedAt: acceptedAt,
-      });
-
-      expect(createUser).toHaveBeenCalledWith(
-        expect.objectContaining({ legalAcceptedAt: acceptedAt }),
-      );
-      expect(createUser.mock.calls[0][0]).not.toHaveProperty('skipLegalChecks');
-
-      expect(createWithRoleSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ role: UserRole.client }),
-      );
-      expect(createSignInToken).toHaveBeenCalledWith({
-        userId: 'user_clerk_new',
-        expiresInSeconds: 3600,
-      });
-      expect(result).toEqual({
-        user: expect.objectContaining({ role: UserRole.client }),
-        signInToken: 'sit_abc123',
-        expiresInSeconds: 3600,
-      });
-    });
-
-    it('ignores any role reaching the service and still persists client', async () => {
-      const createUser = jest.fn().mockResolvedValue({ id: 'user_clerk_new' });
-      configureClerk(createUser, jest.fn().mockResolvedValue({ token: 'sit_abc123' }));
-      prisma.user.findUnique.mockResolvedValue(null);
-      const createWithRoleSpy = jest.spyOn(service, 'createWithRole').mockResolvedValue({
-        id: 'uuid-1',
-        clerkUserId: 'user_clerk_new',
-        role: UserRole.client,
-      } as never);
-
-      await service.registerClient({
-        email: 'new@example.com',
-        password: 'Str0ng!UniquePass',
-        legalAcceptedAt: new Date(),
-        role: UserRole.admin,
-      } as never);
-
-      expect(createWithRoleSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ role: UserRole.client }),
-      );
-    });
-  });
-
   describe('updateProfileByClerkUserId', () => {
     const currentUser = {
       id: 'uuid-1',
@@ -837,8 +735,21 @@ describe('UsersService', () => {
       id: 'chef-1',
       isVerified: false,
       isActive: false,
+      user: { blockedAt: null },
       application: null,
       ...over,
+    });
+
+    it('keeps a blocked batch cooker offline', async () => {
+      prisma.chefProfile.findUnique.mockResolvedValue({
+        ...profile(),
+        isVerified: true,
+        user: { blockedAt: new Date() },
+      });
+
+      await expect(
+        business.setChefVerification('chef-1', { isActive: true }),
+      ).rejects.toMatchObject({ response: { code: 'ACCOUNT_BLOCKED' } });
     });
 
     it('updates the vetting flags of a profile that predates candidatures', async () => {

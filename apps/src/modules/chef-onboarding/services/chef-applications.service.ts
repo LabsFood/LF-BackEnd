@@ -92,6 +92,19 @@ export class ChefApplicationsService {
     return this.open(payload, undefined, requestId);
   }
 
+  /** Every refusal of {@link submit} that costs nothing; returns the address, normalised. */
+  async assertSubmittable(payload: CreateChefApplicationDto): Promise<string> {
+    this.assertConsent(payload);
+    this.assertValid(payload);
+    await this.assertPlaces(payload);
+    const email = payload.identity.email.trim().toLowerCase();
+    await this.assertEmailFree(email);
+    if (payload.referralCode?.trim()) {
+      await this.codes.checkChefCode(payload.referralCode);
+    }
+    return email;
+  }
+
   /**
    * `POST /admin/chef-applications` — an admin opens the candidature for a batch
    * cooker. Everything a submission does, with three differences: Clerk's legal check

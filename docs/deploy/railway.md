@@ -71,6 +71,7 @@ Optional override: set `API_PORT` explicitly if you use a fixed internal port.
 | `BREVO_TPL_*` (optional overrides) | One per email: chef onboarding, dishes, messaging, contact forms, custom requests, bookings (see [`brevo/README.md`](../../brevo/README.md)). Since 2026-11-19 the container creates the missing templates at start and the API finds each id by its template name, so these are only needed to override; an id neither set nor found skips that email with a warning. **`BREVO_API_KEY` and `BREVO_TPL_APPLICATION_RECEIVED` are required wherever candidatures are accepted** — that email carries the only sign-in link to the new account — and `BREVO_TPL_SIGN_IN_LINK` for the admin resend |
 | `CONTACT_NOTIFICATION_EMAIL`, `ADMIN_SITE_URL` | Team address told about contact messages and custom requests with no batch cooker (Reply-To of the answers), and the admin console link in those emails. Without `BREVO_TPL_CONTACT_REPLY` an admin cannot answer a contact message |
 | `PUBLIC_SITE_URL`, `CHEF_APPLICATION_ADMIN_EMAIL` | The batch cooking site (default `https://batchcooking.labsfood.fr`) for the sign-in, dossier and dashboard links in the chef-onboarding emails — it must use the **same Clerk instance** as `CLERK_SECRET_KEY`, or the sign-in link is refused — and the internal new-candidature notification |
+| `API_DOCS_ENABLED` | `true` on the develop service, unset in production: `/docs` and `/openapi.json` hand an attacker the map of the API |
 | `LOG_JSON`, `LOG_LEVEL` | Structured logging — see §4b |
 | `SENTRY_DSN` | Error reporting to Sentry (EU region), the `lf-api` project — see §4b. Unset = off |
 | `SENTRY_ENVIRONMENT` | `develop` on the develop service, unset in production — see §4b |
@@ -139,8 +140,8 @@ Replace `<public-domain>` with your Railway public hostname (no trailing slash).
 
 | Endpoint     | URL                                    | Notes                                  |
 | ------------ | -------------------------------------- | -------------------------------------- |
-| Swagger UI   | `https://<public-domain>/docs`         | Interactive API explorer               |
-| OpenAPI JSON | `https://<public-domain>/openapi.json` | Machine-readable spec                  |
+| Swagger UI   | `https://<public-domain>/docs`         | develop only (`API_DOCS_ENABLED=true`) |
+| OpenAPI JSON | `https://<public-domain>/openapi.json` | develop only                           |
 | Health       | `https://<public-domain>/health`       | Liveness; Railway probes this          |
 | Readiness    | `https://<public-domain>/ready`        | DB ping via `SUPABASE_DB_URL` (pooler) |
 
@@ -151,7 +152,6 @@ export API_BASE="https://<public-domain>"
 
 curl -s "$API_BASE/health"
 curl -s "$API_BASE/ready"
-curl -s "$API_BASE/openapi.json" | head -c 200
 ```
 
 | Path      | Use                                               |
