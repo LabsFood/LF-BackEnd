@@ -29,6 +29,14 @@ export class UrssafClientsQueryDto extends PagedQuery {
   @IsOptional()
   @IsIn(URSSAF_CLIENT_STATES)
   state?: UrssafClientState;
+
+  @ApiPropertyOptional({
+    enum: ['true', 'false'],
+    description: 'Also list the clients who have not filled the form (`form_missing`).',
+  })
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  withMissing?: 'true' | 'false';
 }
 
 export class UrssafRequestsQueryDto extends PagedQuery {

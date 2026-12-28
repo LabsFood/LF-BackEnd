@@ -5,9 +5,15 @@
 
 /** Where a client stands with URSSAF. */
 export type UrssafClientState =
-  'to_register' | 'registration_failed' | 'pending' | 'active' | 'blocked';
+  | 'form_missing'
+  | 'to_register'
+  | 'registration_failed'
+  | 'pending'
+  | 'active'
+  | 'blocked';
 
 export const URSSAF_CLIENT_STATES: UrssafClientState[] = [
+  'form_missing',
   'to_register',
   'registration_failed',
   'pending',
@@ -20,7 +26,7 @@ export function clientState(d: {
   transmissionState: string | null;
   /** The last method 010 call for this client failed. */
   lastRegistrationFailed: boolean;
-}): UrssafClientState {
+}): Exclude<UrssafClientState, 'form_missing'> {
   if (!d.urssafClientId) {
     return d.lastRegistrationFailed ? 'registration_failed' : 'to_register';
   }

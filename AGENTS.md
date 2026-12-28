@@ -600,6 +600,15 @@ mandate, ported from `feat/payment-cesu-prefinanced`) plus `booking-payments.*`
   `ENVIRONMENT=production` too, so the environment name cannot be the guard). While simulated an admin answers in URSSAF's place, and
   each answer is audited. The live gateway replaces `UrssafGateway` and feeds
   `BookingPaymentsService.recordUrssafOutcome`; nothing else moves.
+- **URSSAF actions on one client** (MajorD, 28/12; `urssaf-client-actions.service.ts`, routes
+  under `/admin/urssaf/clients/:userId`): `GET …/check` (what URSSAF would refuse, field names
+  only), `POST …/register` (010; URSSAF down: `registration_requested_at` keeps it for the
+  30-minute job, which also follows registered clients without a link), `…/refresh` (020),
+  `…/ask` (reminder by e-mail and bell, once an hour), `PUT …/dossier`. An admin corrects
+  punctuation, spaces and address lines at once; anything else needs `clientAgreed`
+  (`domain/urssaf-correction.rules.ts`); never the bank account, nor once registered. The audit
+  row (`urssaf.dossier_corrected`: who, fields, agreement, never the values) is written in the
+  same transaction as the change, and the client is told.
 - **The commission of a prestation born from an offer is the offer's**
   (`commission-policy.ts`): client price less the batch cooker's net, VAT inside,
   pro rata on a partial payment. It is never recomputed from today's rate, or the

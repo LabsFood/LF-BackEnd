@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto';
 import { AuditService } from '../../common/audit/audit.service';
 import { cipherKey, open, seal } from '../../common/crypto/field-cipher';
 import { GeoService } from '../../integrations/geo.service';
+import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { KycStorageService } from '../chef-onboarding/services/kyc-storage.service';
 import { UsersService } from '../users/users.service';
@@ -78,6 +79,18 @@ export class UrssafDossiersService {
   /** `PUT /me/urssaf-dossier`: creates or replaces the whole dossier. */
   async save(clerkUserId: string, input: UrssafDossier) {
     const user = await this.users.ensurePersistedFromClerk(clerkUserId);
+    return this.store(user.id, input);
+  }
+
+  /**
+   * Checks and seals a dossier, whoever wrote it. `trace` is the audit row of an admin's
+   * correction: written with the change, or neither is.
+   */
+  async store(
+    userId: string,
+    input: UrssafDossier,
+    trace?: Prisma.AuditLogUncheckedCreateInput,
+  ) {
     const dossier = normalizeDossier(input);
     const problems = dossierProblems(dossier);
     if (problems.length > 0) {
@@ -104,7 +117,7 @@ export class UrssafDossiersService {
     if (
       commune?.country &&
       commune.country !== 'FR' &&
-      !(await frenchTaxResident(this.prisma, user.id))
+      !(await frenchTaxResident(this.prisma, userId))
     ) {
       throw new UnprocessableEntityException({
         code: 'ADDRESS_OUTSIDE_FRANCE',
@@ -113,21 +126,29 @@ export class UrssafDossiersService {
       });
     }
 
-    const sealed = this.sealed(user.id, JSON.stringify(dossier));
+    const sealed = this.sealed(userId, JSON.stringify(dossier));
     const previous = await this.prisma.urssafClientDossier.findUnique({
-      where: { userId: user.id },
+      where: { userId },
     });
     // A path is written once (`putObject` never overwrites): a new version, a new path.
-    const storagePath = `clients/${user.id}/urssaf-dossier-${randomBytes(8).toString('hex')}.enc`;
+    const storagePath = `clients/${userId}/urssaf-dossier-${randomBytes(8).toString('hex')}.enc`;
     await this.storage.putObject(storagePath, sealed, 'application/octet-stream');
-    const row = await this.prisma.urssafClientDossier.upsert({
-      where: { userId: user.id },
-      create: { userId: user.id, storagePath, ibanLast4: ibanLast4(dossier.iban) },
+    const upsert = this.prisma.urssafClientDossier.upsert({
+      where: { userId },
+      create: { userId, storagePath, ibanLast4: ibanLast4(dossier.iban) },
       update: { storagePath, ibanLast4: ibanLast4(dossier.iban) },
     });
+    const row = trace
+      ? (
+          await this.prisma.$transaction([
+            upsert,
+            this.prisma.auditLog.create({ data: trace }),
+          ])
+        )[0]
+      : await upsert;
     if (previous) await this.storage.removeObjects([previous.storagePath]);
 
-    this.logger.log({ event: 'urssaf.dossier_saved', userId: user.id });
+    this.logger.log({ event: 'urssaf.dossier_saved', userId });
     return this.view(row, dossier);
   }
 

@@ -46,6 +46,8 @@ import {
 import { ChefBankAccountsService } from './bank-accounts/chef-bank-accounts.service';
 import { UrssafApiClient } from './urssaf-api.client';
 import { UrssafCallJournal } from './urssaf-call-journal';
+import { AdminUrssafClientActionsController } from './urssaf-client-actions.controller';
+import { UrssafClientActionsService } from './urssaf-client-actions.service';
 import { AdminUrssafTrackingController } from './urssaf-tracking.controller';
 import { UrssafTrackingService } from './urssaf-tracking.service';
 import { UrssafGateway } from './urssaf.gateway';
@@ -97,6 +99,7 @@ import { SessionInvoicesService } from './session-invoices.service';
     ChefBankAccountController,
     AdminChefBankAccountController,
     AdminUrssafTrackingController,
+    AdminUrssafClientActionsController,
   ],
   providers: [
     PaymentsService,
@@ -106,6 +109,7 @@ import { SessionInvoicesService } from './session-invoices.service';
     UrssafApiClient,
     UrssafCallJournal,
     UrssafTrackingService,
+    UrssafClientActionsService,
     UrssafGateway,
     UrssafDossiersService,
     UrssafRegistrationService,

@@ -2083,6 +2083,9 @@ model UrssafClientDossier {
   /// (« Transmission de DP possible depuis le JJ/MM/AAAA HH:mi:ss », Paris time). A
   /// session that starts before it is refused by URSSAF (`ERR_LIEN_PARTICULIER_PRESTATAIRE`).
   transmissionSince     DateTime? @map("transmission_since") @db.Timestamptz(6)
+  /// An admin asked for this registration (console, URSSAF page) and URSSAF has not
+  /// answered yet: the 30-minute job sends it again. Null once answered.
+  registrationRequestedAt DateTime? @map("registration_requested_at") @db.Timestamptz(6)
   filledAt              DateTime  @default(now()) @map("filled_at") @db.Timestamptz(6)
   updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   user                  User      @relation(fields: [userId], references: [id], onDelete: Restrict, map: "fk_urssaf_client_dossiers_user_id")

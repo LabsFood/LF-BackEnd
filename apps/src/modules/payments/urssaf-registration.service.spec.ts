@@ -114,7 +114,11 @@ describe('UrssafRegistrationService.register', () => {
     });
     expect(prisma.urssafClientDossier.updateMany).toHaveBeenCalledWith({
       where: { userId: 'u1', urssafClientId: null },
-      data: { urssafClientId: 'urssaf-c1', registeredAt: expect.any(Date) },
+      data: {
+        urssafClientId: 'urssaf-c1',
+        registeredAt: expect.any(Date),
+        registrationRequestedAt: null,
+      },
     });
     expect(audit.record).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'urssaf.client_registered', subjectId: 'u1' }),
