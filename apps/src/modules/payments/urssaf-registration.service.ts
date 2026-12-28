@@ -1,13 +1,15 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import {
+  HttpException,
   Injectable,
   Logger,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { AuditService } from '../../common/audit/audit.service';
+import { withJobLease } from '../../common/jobs/job-lease';
 import { stackOf } from '../../common/logging/app-logger';
 import { currentRequest, runInJobContext } from '../../common/logging/request-context';
 import { GeoService } from '../../integrations/geo.service';
@@ -19,6 +21,11 @@ import {
   transmissionSince,
   type LinkState,
 } from './domain/urssaf-api.rules';
+import {
+  dossierProblems,
+  type DossierProblem,
+  type UrssafDossier,
+} from './domain/urssaf-dossier.rules';
 import { UrssafApiClient, UrssafApiError } from './urssaf-api.client';
 import { UrssafDossiersService } from './urssaf-dossiers.service';
 import { UrssafGateway } from './urssaf.gateway';
@@ -30,8 +37,10 @@ const PROBLEM_MESSAGES: Record<string, string> = {
   TOO_LONG: 'At most 38 characters.',
 };
 
-/** Clients checked per run: method 020 allows 300 calls a minute. */
+/** Clients read at a time: method 020 allows 300 calls a minute. */
 const BATCH = 100;
+/** Under the 30 minutes between two runs, above the longest one. */
+const URSSAF_LEASE_MS = 25 * 60_000;
 
 /**
  * Method 010 (register a client) and 020 (may we transmit for them?), in `sandbox`
@@ -55,6 +64,56 @@ export class UrssafRegistrationService {
 
   /** The client's URSSAF id, registering them first if needed. */
   async register(userId: string): Promise<string> {
+    try {
+      return await this.registerOnce(userId);
+    } catch (error) {
+      // An answer (a refusal, a form to correct) ends what an admin asked for; an
+      // outage leaves it to the next run.
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        await this.prisma.urssafClientDossier.updateMany({
+          where: { userId, registrationRequestedAt: { not: null } },
+          data: { registrationRequestedAt: null },
+        });
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * What would stop this dossier: our rules, then what only the API refuses. One entry
+   * per field. The town and postcode are checked against the official base.
+   */
+  async problemsOf(dossier: UrssafDossier): Promise<DossierProblem[]> {
+    const problems = dossierProblems(dossier);
+    let commune = { code: '', label: dossier.address.city };
+    try {
+      commune = await this.addressCommune(dossier);
+    } catch (error) {
+      if (!(error instanceof UnprocessableEntityException)) throw error;
+      problems.push({ field: 'address.city', code: 'ADDRESS_CITY_MISMATCH' });
+    }
+    problems.push(...inscriptionProblems(dossier, commune));
+    const seen = new Set<string>();
+    return problems.filter((p) => {
+      // The commune code is ours to find: the client only knows their town.
+      const field = p.field === 'address.communeCode' ? 'address.city' : p.field;
+      if (seen.has(field)) return false;
+      seen.add(field);
+      p.field = field;
+      return true;
+    });
+  }
+
+  private async addressCommune(dossier: UrssafDossier) {
+    const commune = await this.geo.assertCommune(
+      dossier.address.postalCode,
+      dossier.address.city,
+      'address.city',
+    );
+    return { code: commune?.code ?? '', label: commune?.nom ?? dossier.address.city };
+  }
+
+  private async registerOnce(userId: string): Promise<string> {
     const row = await this.prisma.urssafClientDossier.findUnique({ where: { userId } });
     if (!row) {
       throw new UnprocessableEntityException({
@@ -65,15 +124,7 @@ export class UrssafRegistrationService {
     if (row.urssafClientId) return row.urssafClientId;
 
     const dossier = await this.dossiers.readForRegistration(userId, row.storagePath);
-    const commune = await this.geo.assertCommune(
-      dossier.address.postalCode,
-      dossier.address.city,
-      'address.city',
-    );
-    const addressCommune = {
-      code: commune?.code ?? '',
-      label: commune?.nom ?? dossier.address.city,
-    };
+    const addressCommune = await this.addressCommune(dossier);
     const problems = inscriptionProblems(dossier, addressCommune);
     if (problems.length > 0) {
       throw new UnprocessableEntityException({
@@ -97,7 +148,11 @@ export class UrssafRegistrationService {
     // Conditional: two concurrent registrations keep the first id.
     await this.prisma.urssafClientDossier.updateMany({
       where: { userId, urssafClientId: null },
-      data: { urssafClientId: idClient, registeredAt: new Date() },
+      data: {
+        urssafClientId: idClient,
+        registeredAt: new Date(),
+        registrationRequestedAt: null,
+      },
     });
     await this.audit.record({
       actorType: 'system',
@@ -153,33 +208,39 @@ export class UrssafRegistrationService {
     return state;
   }
 
-  /** Every 30 min: registers and checks the clients whose links wait on URSSAF. */
+  /**
+   * Every 30 min: registers and checks the clients whose links wait on URSSAF, and
+   * those registered from the console, who may have no link.
+   */
   @Cron(CronExpression.EVERY_30_MINUTES, { name: 'urssaf-links-refresh' })
-  @SentryCron('urssaf-links-refresh', {
+  @MonitoredCron('urssaf-links-refresh', {
     checkinMargin: 10,
     maxRuntime: 10,
     failureIssueThreshold: 2,
   })
-  refreshPending(): Promise<Record<string, number>> {
-    if (!this.urssaf.callsApi) return Promise.resolve({ skipped: 1 });
+  async refreshPending(): Promise<Record<string, number>> {
+    if (!this.urssaf.callsApi) return { skipped: 1 };
+    // One replica at a time: a client is registered before their URSSAF id is written.
+    const run = () =>
+      withJobLease(this.prisma, 'urssaf-links-refresh', URSSAF_LEASE_MS, () =>
+        this.refreshRun(),
+      );
     // Run from the console, the admin's request id already ties the run together.
-    return currentRequest()
-      ? this.refreshRun()
-      : runInJobContext('urssaf-links-refresh', () => this.refreshRun());
+    const counts = await (currentRequest()
+      ? run()
+      : runInJobContext('urssaf-links-refresh', run));
+    return counts ?? { skipped: 1 };
   }
 
   private async refreshRun(): Promise<Record<string, number>> {
     const started = Date.now();
     const counts: Record<string, number> = {};
     try {
-      const waiting = await this.prisma.urssafLink.findMany({
-        where: { status: 'pending' },
-        distinct: ['clientId'],
-        select: { clientId: true },
-        orderBy: { requestedAt: 'asc' },
-        take: BATCH,
-      });
-      for (const { clientId } of waiting) {
+      const waiting = (after?: { gt: string }) => this.waitingClients(after);
+      // Every client, page by page: one who never accepts does not hide the next ones.
+      let page = await waiting();
+      for (let i = 0; i < page.length; i += 1) {
+        const clientId = page[i];
         let outcome: string;
         try {
           const idClient = await this.register(clientId);
@@ -195,6 +256,10 @@ export class UrssafRegistrationService {
           });
         }
         counts[outcome] = (counts[outcome] ?? 0) + 1;
+        if (i === BATCH - 1) {
+          page = await waiting({ gt: clientId });
+          i = -1;
+        }
       }
       this.logger.log({
         event: 'job.urssaf_links_refresh',
@@ -203,9 +268,44 @@ export class UrssafRegistrationService {
       });
       return counts;
     } catch (error) {
+      jobFailed(error);
       this.logger.error({ event: 'job.urssaf_links_refresh_failed' }, stackOf(error));
       return counts;
     }
+  }
+
+  /** The next clients to check, by id: a waiting link, or a registration to follow. */
+  private async waitingClients(after?: { gt: string }): Promise<string[]> {
+    const [links, dossiers] = await Promise.all([
+      this.prisma.urssafLink.findMany({
+        where: { status: 'pending', clientId: after },
+        distinct: ['clientId'],
+        select: { clientId: true },
+        orderBy: { clientId: 'asc' },
+        take: BATCH,
+      }),
+      this.prisma.urssafClientDossier.findMany({
+        where: {
+          userId: after,
+          user: { deletedAt: null },
+          OR: [
+            { urssafClientId: null, registrationRequestedAt: { not: null } },
+            {
+              urssafClientId: { not: null },
+              OR: [{ transmissionState: null }, { transmissionState: 'pending' }],
+            },
+          ],
+        },
+        select: { userId: true },
+        orderBy: { userId: 'asc' },
+        take: BATCH,
+      }),
+    ]);
+    const ids = new Set([
+      ...links.map((l) => l.clientId),
+      ...dossiers.map((d) => d.userId),
+    ]);
+    return [...ids].sort().slice(0, BATCH);
   }
 
   /**

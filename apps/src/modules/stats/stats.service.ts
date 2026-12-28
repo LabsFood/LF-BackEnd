@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { BookingStatus } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { serviceVatPeriods } from '../payments/payouts/service-vat';
 import { CUSTOM_OFFER_NAME } from '../quotes/quote-offers.service';
 import { UsersService } from '../users/users.service';
 
@@ -12,6 +13,9 @@ const AHEAD: BookingStatus[] = [
   BookingStatus.shopping,
   BookingStatus.cooking,
 ];
+
+/** Never took place, or not agreed yet: out of the figures. */
+const NOT_BOOKED: BookingStatus[] = [BookingStatus.pending, BookingStatus.cancelled];
 
 @Injectable()
 export class StatsService {
@@ -86,9 +90,11 @@ export class StatsService {
   }
 
   async getAdminDashboard() {
-    const [revenueAgg, bookingsByStatus, byOffer, topMeals] = await Promise.all([
+    const [revenue, booked, bookingsByStatus, byOffer, topMeals] = await Promise.all([
+      this.received(),
       this.prisma.booking.aggregate({
-        _sum: { amountTtc: true, amountAfterTax: true, priceCents: true },
+        where: { status: { notIn: NOT_BOOKED } },
+        _sum: { amountAfterTax: true, priceCents: true },
       }),
       this.prisma.booking.groupBy({
         by: ['status'],
@@ -96,13 +102,17 @@ export class StatsService {
       }),
       this.prisma.booking.groupBy({
         by: ['serviceOfferId'],
+        where: { status: { notIn: NOT_BOOKED } },
         _count: { _all: true },
       }),
       // Lab's Food meals only, as before chefs owned dishes. Counting chef dishes
       // too is a change of meaning, not a fix: drop the filter when that is wanted.
       this.prisma.bookingMeal.groupBy({
         by: ['mealId'],
-        where: { meal: { chefProfileId: null } },
+        where: {
+          meal: { chefProfileId: null },
+          booking: { status: { notIn: NOT_BOOKED } },
+        },
         _sum: { portions: true },
         orderBy: { _sum: { portions: 'desc' } },
         take: 5,
@@ -110,10 +120,56 @@ export class StatsService {
     ]);
 
     return {
-      revenue: revenueAgg._sum,
+      revenue: { ...booked._sum, ...revenue },
       sessionsByStatus: bookingsByStatus,
       serviceOfferSplit: await this.serviceOfferSplit(byOffer),
       topMeals,
+    };
+  }
+
+  /**
+   * What clients paid for prestations and late cancellations, refunds and lost disputes
+   * off. The VAT rate is the one frozen with each payment; HT is rounded per payment,
+   * as on the invoices.
+   */
+  private async received() {
+    const rows = await this.prisma.$queryRaw<
+      { vatRateBps: number; ttc: number; ht: number }[]
+    >`
+      SELECT "vatRateBps",
+        SUM(kept)::float8 AS ttc,
+        SUM(ROUND(kept * 10000.0 / (10000 + "vatRateBps")))::float8 AS ht
+      FROM (
+        SELECT p.amount_ttc - COALESCE(p.refunded_amount, 0) AS kept,
+          COALESCE(c.vat_rate_bps, o.vat_rate_bps, (
+            SELECT v."rateBps"
+            FROM jsonb_to_recordset(${JSON.stringify(serviceVatPeriods())}::jsonb)
+              AS v("from" date, "rateBps" int)
+            WHERE v."from" <= (COALESCE(p.paid_at, p.created_at) AT TIME ZONE 'Europe/Paris')
+            ORDER BY v."from" DESC
+            LIMIT 1
+          ))::int AS "vatRateBps"
+        FROM payments p
+        LEFT JOIN chef_payouts o ON o.payment_id = p.id
+        LEFT JOIN booking_cancellation_charges c ON c.payment_id = p.id
+        WHERE p.purpose IN ('service', 'cancellation_fee')
+          AND p.status IN ('succeeded', 'partially_refunded')
+      ) received
+      GROUP BY "vatRateBps"
+      ORDER BY "vatRateBps"`;
+    const vat = rows.map(({ vatRateBps, ttc, ht }) => ({
+      rateBps: vatRateBps,
+      amountTtc: ttc,
+      amountHt: ht,
+      amountVat: ttc - ht,
+    }));
+    const sum = (key: 'amountTtc' | 'amountHt' | 'amountVat') =>
+      vat.reduce((total, line) => total + line[key], 0);
+    return {
+      amountTtc: sum('amountTtc'),
+      amountHt: sum('amountHt'),
+      amountVat: sum('amountVat'),
+      vat,
     };
   }
 

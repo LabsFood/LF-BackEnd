@@ -62,7 +62,7 @@ describe('BookingDocumentsService', () => {
       updateMany: jest.Mock;
       update: jest.Mock;
     };
-    payment: { aggregate: jest.Mock };
+    payment: { findMany: jest.Mock };
   };
   let mailer: { contractClient: jest.Mock };
   let withdrawals: { acknowledge: jest.Mock };
@@ -81,7 +81,7 @@ describe('BookingDocumentsService', () => {
         update: jest.fn().mockResolvedValue({}),
       },
       payment: {
-        aggregate: jest.fn().mockResolvedValue({ _sum: { amountTtc: 12_000 } }),
+        findMany: jest.fn().mockResolvedValue([{ amountTtc: 12_000 }]),
       },
     };
     mailer = { contractClient: jest.fn().mockResolvedValue({ sent: true }) };

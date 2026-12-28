@@ -1,6 +1,6 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { stackOf } from '../../common/logging/app-logger';
 import { DAY_MS } from '../../common/paris-time';
@@ -43,7 +43,7 @@ export class ShoppingRemindersCron {
   ) {}
 
   @Cron(CronExpression.EVERY_HOUR, { name: 'shopping-list-reminders' })
-  @SentryCron('shopping-list-reminders', {
+  @MonitoredCron('shopping-list-reminders', {
     checkinMargin: 10,
     maxRuntime: 10,
     failureIssueThreshold: 2,
@@ -132,6 +132,7 @@ export class ShoppingRemindersCron {
               bookingId: booking.id,
             });
           } catch (error) {
+            jobFailed(error);
             this.logger.error(
               { event: 'shopping_list.reminder_failed', kind, bookingId: booking.id },
               stackOf(error),

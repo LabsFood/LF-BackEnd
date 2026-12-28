@@ -52,6 +52,10 @@ function setup() {
       }),
       findMany: jest.fn().mockResolvedValue([]),
     },
+    // The highest number given this year, read under the numbering lock.
+    $queryRaw: jest.fn().mockResolvedValue([{ last: 12 }]),
+    $executeRaw: jest.fn(),
+    $transaction: jest.fn((work: (tx: unknown) => unknown): unknown => work(prisma)),
   };
   const users = { findByClerkId: jest.fn().mockResolvedValue({ id: 'u1' }) };
   const mailer = {
@@ -77,6 +81,7 @@ function setup() {
     { record: jest.fn() } as unknown as AuditService,
     availability as unknown as AvailabilityService,
     geo,
+    { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
   );
   return { service, prisma, mailer, availability };
 }

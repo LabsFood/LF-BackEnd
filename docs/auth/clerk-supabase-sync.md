@@ -1,6 +1,6 @@
 # Clerk identity + Supabase/Prisma app data
 
-> **Frontend/backend boundary:** see [clerk-integration-contract.md](./clerk-integration-contract.md) — sign-in stays on Next.js (`@clerk/nextjs`); this API owns sign-up (`POST /auth/register`, `POST /chef-applications`), verifies JWTs and manages Postgres RBAC.
+> **Frontend/backend boundary:** see [clerk-integration-contract.md](./clerk-integration-contract.md) — sign-in stays on Next.js (`@clerk/nextjs`); Clerk owns client sign-up; this API creates batch cooker accounts (`POST /chef-applications`), verifies JWTs and manages Postgres RBAC.
 
 ## Roles
 
@@ -76,12 +76,14 @@ Admin/chef roles are set in Postgres (`users.role`); Clerk does not drive RBAC i
 
 ### Admin provisioning (Backend API)
 
-| Method  | Path                    | Purpose                                                          |
-| ------- | ----------------------- | ---------------------------------------------------------------- |
-| `POST`  | `/admin/users`          | Create Clerk user (BAPI) + Postgres row with explicit role       |
-| `PATCH` | `/admin/users/:id/role` | Update `users.role`; optional Clerk `publicMetadata.role` mirror |
+| Method | Path                            | Purpose                                                                                     |
+| ------ | ------------------------------- | ------------------------------------------------------------------------------------------- |
+| `POST` | `/admin/users`                  | Pre-register a client: Clerk user (BAPI, no password) + Postgres row, sign-in link by email |
+| `POST` | `/admin/users/:id/sign-in-link` | Email a client a new sign-in link                                                           |
 
-Requires real `CLERK_SECRET_KEY` for create. BAPI auto-verifies email on admin create (documented in integration contract). First admin: manual DB promotion — no self-serve endpoint.
+No route changes `users.role`: each role has its own onboarding.
+
+Requires real `CLERK_SECRET_KEY` for create. BAPI auto-verifies email on admin create (documented in integration contract). Admins: manual DB promotion — no endpoint.
 
 ## Local vs production Clerk
 
@@ -104,21 +106,22 @@ See [docs/deploy/railway.md](../deploy/railway.md): set `CLERK_WEBHOOK_SIGNING_S
 
 ## Code map
 
-| Piece                  | Location                                     |
-| ---------------------- | -------------------------------------------- |
-| JWT guard              | `apps/src/auth/clerk-auth.guard.ts`          |
-| Admin guard            | `apps/src/auth/admin.guard.ts`               |
-| Clerk BAPI             | `apps/src/integrations/clerk.service.ts`     |
-| Upsert + admin ops     | `apps/src/modules/users/users.service.ts`    |
-| Admin routes           | `apps/src/modules/users/users.controller.ts` |
-| Webhook module         | `apps/src/modules/clerk-webhooks/`           |
-| DB → Clerk script      | `apps/prisma/sync-users-to-clerk.ts`         |
-| Clerk → DB backfill    | `apps/prisma/sync-clerk-to-db.ts`            |
-| Placeholder id helpers | `apps/src/auth/clerk-ids.ts`                 |
-| Integration contract   | `docs/auth/clerk-integration-contract.md`    |
+| Piece                   | Location                                               |
+| ----------------------- | ------------------------------------------------------ |
+| JWT guard               | `apps/src/auth/clerk-auth.guard.ts`                    |
+| Admin guard             | `apps/src/auth/admin.guard.ts`                         |
+| Clerk BAPI              | `apps/src/integrations/clerk.service.ts`               |
+| Upsert + admin ops      | `apps/src/modules/users/users.service.ts`              |
+| Admin routes            | `apps/src/modules/users/users.controller.ts`           |
+| Client pre-registration | `apps/src/modules/users/client-invitations.service.ts` |
+| Webhook module          | `apps/src/modules/clerk-webhooks/`                     |
+| DB → Clerk script       | `apps/prisma/sync-users-to-clerk.ts`                   |
+| Clerk → DB backfill     | `apps/prisma/sync-clerk-to-db.ts`                      |
+| Placeholder id helpers  | `apps/src/auth/clerk-ids.ts`                           |
+| Integration contract    | `docs/auth/clerk-integration-contract.md`              |
 
 ## Gaps (frontend / product)
 
-- First admin bootstrap is manual DB promotion; subsequent roles via `PATCH /admin/users/:id/role`.
+- Admins are promoted by hand in the database, until a safer way exists.
 - Stripe and Cronofy identities are separate integrations.
 - Optional: store `clerk_user_id` in `public_metadata` from sync script for Dashboard visibility (not required for API).

@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { ChefOnboardingModule } from '../chef-onboarding/chef-onboarding.module';
 import { EInvoicingModule } from '../einvoicing/einvoicing.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 import { UsersModule } from '../users/users.module';
 import {
   AdminUrssafController,
@@ -18,6 +19,8 @@ import { FiscalAttestationsController } from './fiscal-attestations.controller';
 import { FiscalAttestationsService } from './fiscal-attestations.service';
 import { PaymentInvoicesController } from './payment-invoices.controller';
 import { PaymentInvoicesService } from './payment-invoices.service';
+import { PaymentIncidentsController } from './payment-incidents.controller';
+import { PaymentIncidentsService } from './payment-incidents.service';
 import { PaymentsController } from './payments.controller';
 import { CancellationFeesService } from './cancellation-fees.service';
 import { PaymentsService } from './payments.service';
@@ -29,6 +32,7 @@ import {
 import { PayoutStatementsService } from './payouts/payout-statements.service';
 import { BankReconciliationService } from './payouts/bank-reconciliation.service';
 import { AccountingExportService } from './payouts/accounting-export.service';
+import { ChefPayoutsCron } from './payouts/chef-payouts.cron';
 import { ChefPayoutsService } from './payouts/chef-payouts.service';
 import { SepaMandatesController } from './sepa-mandates.controller';
 import { SepaMandatesService } from './sepa-mandates.service';
@@ -42,6 +46,8 @@ import {
 import { ChefBankAccountsService } from './bank-accounts/chef-bank-accounts.service';
 import { UrssafApiClient } from './urssaf-api.client';
 import { UrssafCallJournal } from './urssaf-call-journal';
+import { AdminUrssafClientActionsController } from './urssaf-client-actions.controller';
+import { UrssafClientActionsService } from './urssaf-client-actions.service';
 import { AdminUrssafTrackingController } from './urssaf-tracking.controller';
 import { UrssafTrackingService } from './urssaf-tracking.service';
 import { UrssafGateway } from './urssaf.gateway';
@@ -69,7 +75,7 @@ import { SessionInvoicesService } from './session-invoices.service';
 @Module({
   // ChefOnboardingModule lends its private-bucket storage to the e-CESU proofs and
   // the clients' sealed URSSAF dossiers.
-  imports: [UsersModule, ChefOnboardingModule, EInvoicingModule],
+  imports: [UsersModule, NotificationsModule, ChefOnboardingModule, EInvoicingModule],
   controllers: [
     PaymentsController,
     BookingPaymentsController,
@@ -85,6 +91,7 @@ import { SessionInvoicesService } from './session-invoices.service';
     SepaMandatesController,
     FiscalAttestationsController,
     PaymentInvoicesController,
+    PaymentIncidentsController,
     AdminSessionInvoicesController,
     AdminChefPayoutsController,
     ChefPayoutStatementsController,
@@ -92,14 +99,17 @@ import { SessionInvoicesService } from './session-invoices.service';
     ChefBankAccountController,
     AdminChefBankAccountController,
     AdminUrssafTrackingController,
+    AdminUrssafClientActionsController,
   ],
   providers: [
     PaymentsService,
+    PaymentIncidentsService,
     CancellationFeesService,
     BookingPaymentsService,
     UrssafApiClient,
     UrssafCallJournal,
     UrssafTrackingService,
+    UrssafClientActionsService,
     UrssafGateway,
     UrssafDossiersService,
     UrssafRegistrationService,
@@ -113,6 +123,7 @@ import { SessionInvoicesService } from './session-invoices.service';
     PaymentInvoicesService,
     SessionInvoicesService,
     ChefPayoutsService,
+    ChefPayoutsCron,
     AccountingExportService,
     BankReconciliationService,
     PayoutStatementsService,
@@ -121,11 +132,13 @@ import { SessionInvoicesService } from './session-invoices.service';
   ],
   exports: [
     PaymentsService,
+    PaymentIncidentsService,
     CancellationFeesService,
     BookingPaymentsService,
     CesuPaymentsService,
     CommissionDebitsService,
     StripeConnectService,
+    ChefPayoutsService,
     SepaMandatesService,
   ],
 })

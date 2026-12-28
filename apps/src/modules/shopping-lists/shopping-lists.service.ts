@@ -14,6 +14,8 @@ import {
 } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MessagingEventsService } from '../messaging/services/messaging-events.service';
+import { addMissingMarks } from '../meal-plans/domain/pantry.rules';
+import { preparedMarks } from '../meal-plans/plan-booking';
 import { aislesInForce } from '../platform-settings/recipe-lists';
 import { displayQuantity } from '../dishes/domain/units.rules';
 import {
@@ -259,12 +261,18 @@ export class ShoppingListsService {
         (options.clientShops || (options.frozen && list.version === 0))
           ? linesOf(list.items)
           : sentLinesOf(list);
+      // Nothing is sent to a client who shops: what they said when they made the menu
+      // shows on the list they read live.
+      const shown =
+        options.clientShops && list.version === 0
+          ? addMissingMarks(marks, await preparedMarks(this.prisma, bookingId, lines))
+          : marks;
       return {
         ...common,
         groups: groupByAisle(
           withMarks(
             lines.filter((line) => !line.providedByChef),
-            marks,
+            shown,
             replies,
           ).map(withOrigin),
           order,
@@ -274,6 +282,12 @@ export class ShoppingListsService {
     }
 
     const live = linesOf(list.items);
+    // Before the first send, the chef already reads what the client said was at home
+    // when they made the menu: the same marks the first version will carry.
+    const shown =
+      list.version === 0
+        ? addMissingMarks(marks, await preparedMarks(this.prisma, bookingId, live))
+        : marks;
     const changes = list.version > 0 ? changesSinceSent(sentLinesOf(list), live) : null;
     return {
       ...common,
@@ -282,7 +296,7 @@ export class ShoppingListsService {
       pendingChanges: !!changes && Object.values(changes).some((c) => c.length > 0),
       changesSinceSent: changes,
       groups: groupByAisle(
-        withMarks(live, marks, replies).map((line) => ({
+        withMarks(live, shown, replies).map((line) => ({
           ...withOrigin(line),
           providedByChef: !!line.providedByChef,
         })),
@@ -364,7 +378,7 @@ export class ShoppingListsService {
       const changed =
         list.version === 0 || Object.values(changes ?? {}).some((c) => c.length > 0);
       const version = changed ? list.version + 1 : list.version;
-      const marks = keptMarks(lines, currentMarks(list));
+      const marks = await this.marksToSend(tx, bookingId, list, lines);
       const now = new Date();
       await tx.shoppingList.update({
         where: { id: listId },
@@ -398,7 +412,7 @@ export class ShoppingListsService {
       if (refusal) throw refusal;
       const sent = linesOf(list.items);
       const version = list.version + 1;
-      const marks = keptMarks(sent, currentMarks(list));
+      const marks = await this.marksToSend(tx, bookingId, list, sent);
       await tx.shoppingList.update({
         where: { id: listId },
         data: {
@@ -411,6 +425,22 @@ export class ShoppingListsService {
       });
       return { version };
     });
+  }
+
+  /**
+   * The marks a version leaves with: those that still hold, and on the first one what
+   * the client said was at home when they made the menu.
+   */
+  private async marksToSend(
+    tx: Prisma.TransactionClient,
+    bookingId: string,
+    list: ListRow,
+    lines: ListLine[],
+  ) {
+    return addMissingMarks(
+      keptMarks(lines, currentMarks(list)),
+      list.version === 0 ? await preparedMarks(tx, bookingId, lines) : [],
+    );
   }
 
   /**

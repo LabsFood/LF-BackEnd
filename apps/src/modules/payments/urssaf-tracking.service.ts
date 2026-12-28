@@ -8,6 +8,7 @@ import { UsersService } from '../users/users.service';
 import { BookingPaymentsService } from './booking-payments.service';
 import {
   clientState,
+  URSSAF_CLIENT_STATES,
   nextHalfHour,
   requestState,
   sinceOf,
@@ -16,7 +17,8 @@ import {
   type UrssafRequestState,
 } from './domain/urssaf-tracking.rules';
 import { invoicesUploaded } from './legacy-invoicing';
-import { htOf, SERVICE_VAT_RATE_BPS } from './payouts/net-price';
+import { htOf } from './payouts/net-price';
+import { serviceVatRateBps } from './payouts/service-vat';
 import { UrssafGateway } from './urssaf.gateway';
 import { UrssafRegistrationService } from './urssaf-registration.service';
 
@@ -120,7 +122,12 @@ export class UrssafTrackingService {
     };
   }
 
-  async clients(query: { state?: UrssafClientState; q?: string; page?: number }) {
+  async clients(query: {
+    state?: UrssafClientState;
+    q?: string;
+    page?: number;
+    withMissing?: 'true' | 'false';
+  }) {
     const dossiers = await this.prisma.urssafClientDossier.findMany({
       where: query.q
         ? { user: { fullName: { contains: query.q, mode: 'insensitive' } } }
@@ -133,12 +140,31 @@ export class UrssafTrackingService {
         transmissionCode: true,
         transmissionCheckedAt: true,
         filledAt: true,
+        registrationRequestedAt: true,
         user: { select: { fullName: true } },
       },
       orderBy: { filledAt: 'desc' },
       take: MAX_DOSSIERS,
     });
+    // Asked for: a console that does not know them would show rows without a dossier.
+    const missing =
+      query.withMissing === 'true'
+        ? await this.prisma.user.findMany({
+            where: {
+              role: 'client',
+              deletedAt: null,
+              urssafDossier: null,
+              ...(query.q
+                ? { fullName: { contains: query.q, mode: 'insensitive' } }
+                : {}),
+            },
+            select: { id: true, fullName: true },
+            orderBy: { createdAt: 'desc' },
+            take: MAX_DOSSIERS,
+          })
+        : [];
     const ids = dossiers.map((d) => d.userId);
+    const asked = await this.lastAsked([...ids, ...missing.map((m) => m.id)]);
     const [lastCalls, lastRegistrations, failures, links] = await Promise.all([
       this.prisma.urssafCall.findMany({
         where: { userId: { in: ids } },
@@ -169,7 +195,7 @@ export class UrssafTrackingService {
     const lastReg = byUser(lastRegistrations);
     const failed = new Map(failures.map((f) => [f.userId as string, f._count._all]));
 
-    const rows = dossiers.map((d) => {
+    const filled = dossiers.map((d) => {
       const reg = lastReg.get(d.userId);
       const state = clientState({
         urssafClientId: d.urssafClientId,
@@ -206,14 +232,34 @@ export class UrssafTrackingService {
           refused: count('refused'),
         },
         lastCall: lastCallView(last.get(d.userId)),
+        /** The last time the team asked the client for something here. */
+        askedAt: asked.get(d.userId) ?? null,
+        registrationRequestedAt: d.registrationRequestedAt,
       };
     });
+    const rows = [
+      ...filled,
+      ...missing.map((m) => ({
+        userId: m.id,
+        name: m.fullName,
+        state: 'form_missing' as const,
+        dossierFilledAt: null,
+        registration: {
+          registered: false,
+          registeredAt: null,
+          failedAttempts: 0,
+          lastError: null,
+        },
+        transmission: null,
+        links: { active: 0, pending: 0, refused: 0 },
+        lastCall: null,
+        askedAt: asked.get(m.id) ?? null,
+        registrationRequestedAt: null,
+      })),
+    ];
 
     const counts = Object.fromEntries(
-      ['to_register', 'registration_failed', 'pending', 'active', 'blocked'].map((s) => [
-        s,
-        rows.filter((r) => r.state === s).length,
-      ]),
+      URSSAF_CLIENT_STATES.map((s) => [s, rows.filter((r) => r.state === s).length]),
     );
     const filtered = query.state ? rows.filter((r) => r.state === query.state) : rows;
     const p = page(query.page);
@@ -224,6 +270,17 @@ export class UrssafTrackingService {
       pageSize: PAGE_SIZE,
       counts: { all: rows.length, ...counts },
     };
+  }
+
+  /** When the team last reminded each of these clients (`urssaf.client_asked`). */
+  private async lastAsked(userIds: string[]): Promise<Map<string, Date>> {
+    const rows = await this.prisma.auditLog.findMany({
+      where: { action: 'urssaf.client_asked', subjectId: { in: userIds } },
+      distinct: ['subjectId'],
+      orderBy: [{ subjectId: 'asc' }, { createdAt: 'desc' }],
+      select: { subjectId: true, createdAt: true },
+    });
+    return new Map(rows.map((r) => [r.subjectId as string, r.createdAt]));
   }
 
   async requests(query: { state?: UrssafRequestState; q?: string; page?: number }) {
@@ -500,7 +557,7 @@ export class UrssafTrackingService {
         deferred: !!tracking.lastDeferredAt,
       }),
       gateway,
-      amount: this.amount(p.amountTtc),
+      amount: this.amount(p.amountTtc, p.createdAt),
       urssafReference: reference,
       invoiceNumber:
         p.invoice?.invoiceNumber ?? p.booking.sessionInvoice?.invoiceNumber ?? null,
@@ -523,11 +580,12 @@ export class UrssafTrackingService {
   }
 
   /** HT, VAT rate and TTC: the rate the request is sent to URSSAF under. */
-  private amount(ttcCents: number) {
+  private amount(ttcCents: number, at?: Date) {
+    const vatRateBps = serviceVatRateBps(at);
     return {
       ttcCents,
-      htCents: htOf(ttcCents, SERVICE_VAT_RATE_BPS),
-      vatRateBps: SERVICE_VAT_RATE_BPS,
+      htCents: htOf(ttcCents, vatRateBps),
+      vatRateBps,
     };
   }
 }

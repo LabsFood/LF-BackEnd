@@ -18,7 +18,7 @@ Monolithic backend for the Labs Food architecture: REST API (OpenAPI/Swagger) on
 | Hosting                         | **Railway**                                                                   |
 
 > **Node version.** Every stage of [`apps/Dockerfile`](./apps/Dockerfile), `.nvmrc` and `apps/.nvmrc`
-> pin the same Node (24.23.0), so nvm, the CI lint and test job and the image all run it. CI fails
+> pin the same Node (24.24.0), so nvm, the CI lint and test job and the image all run it. CI fails
 > if they disagree, and Dependabot opens the PR for each new `node:24` image.
 
 ## Third-party services
@@ -111,8 +111,8 @@ Do **not** use `https://<service>.railway.internal` — that hostname is **priva
 | Endpoint          | Local                                                                    | Production (public)                          |
 | ----------------- | ------------------------------------------------------------------------ | -------------------------------------------- |
 | Base API          | [http://localhost:8000](http://localhost:8000)                           | `https://lf-api.labsfood.fr`                 |
-| Swagger UI        | [http://localhost:8000/docs](http://localhost:8000/docs)                 | `https://lf-api.labsfood.fr/docs`            |
-| OpenAPI JSON      | [http://localhost:8000/openapi.json](http://localhost:8000/openapi.json) | `https://lf-api.labsfood.fr/openapi.json`    |
+| Swagger UI        | [http://localhost:8000/docs](http://localhost:8000/docs)                 | not served (`API_DOCS_ENABLED`)              |
+| OpenAPI JSON      | [http://localhost:8000/openapi.json](http://localhost:8000/openapi.json) | not served                                   |
 | Health (liveness) | [http://localhost:8000/health](http://localhost:8000/health)             | `https://lf-api.labsfood.fr/health`          |
 | Readiness (DB)    | [http://localhost:8000/ready](http://localhost:8000/ready)               | `https://lf-api.labsfood.fr/ready`           |
 | Stripe webhook    | `http://localhost:8000/webhooks/stripe`                                  | `https://lf-api.labsfood.fr/webhooks/stripe` |

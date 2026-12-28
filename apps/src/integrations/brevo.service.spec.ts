@@ -1,3 +1,5 @@
+import { Logger } from '@nestjs/common';
+
 import { BrevoService, templateKeyOf } from './brevo.service';
 
 const config = (values: Record<string, unknown>) =>
@@ -41,6 +43,25 @@ describe('BrevoService template ids', () => {
     );
     await expect(brevo.onModuleInit()).resolves.toBeUndefined();
     expect(brevo.templates.bookingRequestChef).toBeUndefined();
+  });
+
+  it('gives up a send with no answer, and never logs an address', async () => {
+    const fetched = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      text: async () => '{"message":"sophie@test.fr is not valid"}',
+    });
+    global.fetch = fetched as never;
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    const brevo = new BrevoService(config({ 'brevo.apiKey': 'k' }));
+    await brevo.sendTemplate({
+      templateId: 1,
+      to: { email: 'sophie@test.fr' },
+      label: 'essai',
+    });
+    expect(fetched.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('sophie');
+    logged.mockRestore();
   });
 
   it('asks nothing without an API key', async () => {

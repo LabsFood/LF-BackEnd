@@ -770,11 +770,19 @@ describe('CesuPaymentsService', () => {
       });
     });
 
-    it('counts only settled payments towards coverage', async () => {
+    it('counts settled payments, and gift cards set aside, towards coverage', async () => {
       await service.getBookingPaymentStatus('clerk_1', 'booking-1');
 
       expect(prisma.payment.aggregate).toHaveBeenCalledWith({
-        where: { bookingId: 'booking-1', status: 'succeeded', purpose: 'service' },
+        where: {
+          bookingId: 'booking-1',
+          purpose: 'service',
+          OR: [
+            { status: { in: ['succeeded', 'partially_refunded'] } },
+            { status: 'refunded', method: { not: 'avance_immediate' } },
+            { status: 'pending', method: 'carte_cadeau' },
+          ],
+        },
         _sum: { amountTtc: true },
       });
     });

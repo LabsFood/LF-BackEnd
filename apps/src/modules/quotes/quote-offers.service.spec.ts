@@ -1,3 +1,4 @@
+import { NO_CODES } from '../codes/testing/no-codes';
 import { ConflictException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
@@ -44,6 +45,7 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
   let quotes: Record<string, jest.Mock>;
   let audit: { record: jest.Mock };
   let lists: { pinRecipes: jest.Mock };
+  let chefWorks: jest.Mock;
   let service: QuoteOffersService;
 
   beforeEach(() => {
@@ -65,10 +67,13 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
       },
       booking: { create: jest.fn().mockResolvedValue({ id: 'booking-1' }) },
       bookingMeal: { createMany: jest.fn() },
+      clientMemo: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       quote: { update: jest.fn() },
     };
+    chefWorks = jest.fn().mockResolvedValue(1);
     const prisma = {
       $transaction: jest.fn((work: (db: unknown) => unknown) => work(tx)),
+      chefProfile: { count: chefWorks },
     };
     quotes = {
       me: jest.fn().mockResolvedValue({ id: 'client-1' }),
@@ -87,6 +92,8 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
       audit as unknown as AuditService,
       { get: jest.fn() } as unknown as ConfigService,
       lists as unknown as ShoppingListsService,
+      NO_CODES,
+      { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
     // The conversation and the emails that follow are not under test here.
     jest
@@ -112,6 +119,29 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
     await expect(
       service.accept('clerk_1', 'quote-1', 'offer-1', { version: '1.0', cgv: true }),
     ).rejects.toMatchObject({ response: { missing: ['EARLY_EXECUTION'] } });
+  });
+
+  it('refuses an offer whose day has passed, even inside its validity', async () => {
+    quotes.loadForClient.mockResolvedValue(quote('2026-12-01'));
+    const expire = jest
+      .spyOn(
+        service as unknown as { expire: (ids: string[]) => Promise<number> },
+        'expire',
+      )
+      .mockResolvedValue(1);
+    await expect(
+      service.accept('clerk_1', 'quote-1', 'offer-1', { version: '1.0', cgv: true }),
+    ).rejects.toMatchObject({ response: { code: 'OFFER_EXPIRED' } });
+    expect(expire).toHaveBeenCalledWith(['offer-1']);
+    expect(tx.booking.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses an offer of a batch cooker paused or suspended since', async () => {
+    chefWorks.mockResolvedValue(0);
+    await expect(
+      service.accept('clerk_1', 'quote-1', 'offer-1', { version: '1.0', cgv: true }),
+    ).rejects.toMatchObject({ response: { code: 'CHEF_NOT_AVAILABLE' } });
+    expect(tx.booking.create).not.toHaveBeenCalled();
   });
 
   it('concludes the contract on acceptance, with the boxes stamped and audited', async () => {
@@ -173,6 +203,7 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
     $transaction: jest.Mock;
   };
   let tx: Record<string, Record<string, jest.Mock>>;
+  let chefCommission: jest.Mock;
   let service: QuoteOffersService;
 
   beforeEach(() => {
@@ -203,17 +234,20 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
       load: jest.fn().mockResolvedValue({}),
       view: jest.fn().mockReturnValue({}),
     };
+    chefCommission = jest.fn().mockResolvedValue({ commissionBps: 1500 });
     service = new QuoteOffersService(
       prisma as unknown as PrismaService,
       quotes as unknown as QuotesService,
       {
-        commissionBps: jest.fn().mockResolvedValue(1500),
+        chefCommission,
       } as unknown as PlatformSettingsService,
       {} as MessagingService,
       { offerForClient: jest.fn() } as unknown as QuotesMailer,
       { record: jest.fn() } as unknown as AuditService,
       { get: jest.fn() } as unknown as ConfigService,
       {} as ShoppingListsService,
+      NO_CODES,
+      { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
   });
 
@@ -231,6 +265,39 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
       response: { code: 'OFFER_DISH_INVALID', ids: ['menu-9', 'dish-2'] },
     });
     expect(tx.quoteOffer.create).not.toHaveBeenCalled();
+  });
+
+  it('stores the price the client pays as typed, and the net it gives', async () => {
+    await service.createAsChef('clerk_chef', 'quote-1', { clientPriceCents: 16_500 });
+
+    const { data } = tx.quoteOffer.create.mock.calls[0][0] as {
+      data: { clientPriceCents: number; netCents: number; vatCents: number };
+    };
+    expect(data.clientPriceCents).toBe(16_500);
+    expect(data.netCents).toBeLessThan(16_500 - data.vatCents);
+
+    await expect(
+      service.createAsChef('clerk_chef', 'quote-1', {
+        clientPriceCents: 16_500,
+        netCents: 12_750,
+      }),
+    ).rejects.toMatchObject({ response: { code: 'PRICE_GIVEN_TWICE' } });
+    await expect(
+      service.createAsChef('clerk_chef', 'quote-1', { clientPriceCents: 1_050 }),
+    ).rejects.toMatchObject({ response: { code: 'NET_TOO_LOW' } });
+  });
+
+  it('takes the rate of the batch cooker’s tier for this client out of that price', async () => {
+    chefCommission.mockResolvedValue({ commissionBps: 800 });
+    await service.createAsChef('clerk_chef', 'quote-1', { clientPriceCents: 16_500 });
+
+    const { data } = tx.quoteOffer.create.mock.calls[0][0] as {
+      data: { netCents: number; vatCents: number; commissionBps: number };
+    };
+    expect(chefCommission).toHaveBeenCalledWith(expect.any(String), expect.any(String));
+    expect(data.commissionBps).toBe(800);
+    const htCents = 16_500 - data.vatCents;
+    expect(data.netCents).toBe(htCents - Math.round(htCents * 0.08));
   });
 
   it("accepts only published dishes, or the request's express dishes not dropped", async () => {
@@ -337,6 +404,8 @@ describe('QuoteOffersService.createFreeAsChef', () => {
       { record: jest.fn() } as unknown as AuditService,
       { get: jest.fn() } as unknown as ConfigService,
       {} as ShoppingListsService,
+      NO_CODES,
+      { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
 
     await expect(

@@ -77,6 +77,8 @@ jobs:
   deploy:
     needs: resolve
     runs-on: ubuntu-latest
+    permissions:
+      packages: write # move the "production" tag (last step)
     # The RAILWAY_TOKEN secret lives on this environment (Settings → Environments →
     # production). It has no required reviewers nor branch rule (Free plan, private
     # repo): the "is on main" check in resolve is the only gate.
@@ -127,3 +129,17 @@ jobs:
             curl -fsS --retry 10 --retry-delay 6 --retry-all-errors "$PRODUCTION_URL/$path"
             echo
           done
+
+      # The backup host (ops/backup-host) starts ghcr.io/…:production, so it always runs
+      # the version that is live, also after a rollback. The release itself is done by now:
+      # a failure here is only a warning.
+      - name: Tag the live image "production"
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+          docker buildx imagetools create --tag "$IMAGE:production" "$IMAGE:$TAG" \
+            || { echo "::warning::$IMAGE:production still points to the previous version."; exit 1; }

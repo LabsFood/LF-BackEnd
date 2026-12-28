@@ -29,6 +29,8 @@ describe('CancellationFeesService', () => {
   let intents: { create: jest.Mock };
   let invoices: { issue: jest.Mock; archive: jest.Mock };
   let payouts: { payCardNow: jest.Mock };
+  let reportOverpayment: jest.Mock;
+  let sessions: Record<'retrieve' | 'expire', jest.Mock>;
   let service: CancellationFeesService;
 
   beforeEach(() => {
@@ -40,6 +42,7 @@ describe('CancellationFeesService', () => {
       },
       payment: {
         create: jest.fn().mockResolvedValue({ id: 'payment-1' }),
+        findMany: jest.fn().mockResolvedValue([]),
         update: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
@@ -54,7 +57,12 @@ describe('CancellationFeesService', () => {
     intents = {
       create: jest.fn().mockResolvedValue({ id: 'pi_1', status: 'succeeded' }),
     };
-    const stripe = { configured: true, getClient: () => ({ paymentIntents: intents }) };
+    sessions = { retrieve: jest.fn(), expire: jest.fn() };
+    reportOverpayment = jest.fn();
+    const stripe = {
+      configured: true,
+      getClient: () => ({ paymentIntents: intents, checkout: { sessions } }),
+    };
     const config = { get: (_key: string, fallback?: unknown) => fallback };
     invoices = {
       issue: jest.fn().mockResolvedValue({ id: 'invoice-1' }),
@@ -67,6 +75,7 @@ describe('CancellationFeesService', () => {
       config as unknown as ConfigService,
       invoices as unknown as PaymentInvoicesService,
       payouts as unknown as ChefPayoutsService,
+      { reportOverpayment } as never,
     );
   });
 
@@ -99,6 +108,7 @@ describe('CancellationFeesService', () => {
 
   it('leaves the fee to pay from the screen when the card is refused', async () => {
     intents.create.mockRejectedValue({
+      type: 'StripeCardError',
       code: 'card_declined',
       decline_code: 'insufficient_funds',
     });
@@ -110,6 +120,14 @@ describe('CancellationFeesService', () => {
       where: { id: 'charge-1', status: { in: ['due', 'processing', 'failed'] } },
       data: { status: 'failed' },
     });
+  });
+
+  it('leaves the fee being charged when Stripe does not answer', async () => {
+    intents.create.mockRejectedValue(new Error('socket hang up'));
+    await expect(service.chargeSavedCard('charge-1')).resolves.toBe('unanswered');
+    expect(
+      (prisma.bookingCancellationCharge as Record<string, jest.Mock>).updateMany,
+    ).toHaveBeenCalledTimes(1);
   });
 
   it('charges nothing without a saved card', async () => {
@@ -133,10 +151,40 @@ describe('CancellationFeesService', () => {
     expect(
       (prisma.bookingCancellationCharge as Record<string, jest.Mock>).updateMany,
     ).toHaveBeenCalledWith({
-      where: { paymentId: 'payment-1' },
-      data: { status: 'paid' },
+      where: {
+        bookingId: 'booking-1',
+        status: { in: ['due', 'processing', 'failed'] },
+      },
+      data: { status: 'paid', paymentId: 'payment-1' },
     });
     expect(invoices.issue).toHaveBeenCalled();
     expect(payouts.payCardNow).toHaveBeenCalledWith('payment-1');
+    expect(reportOverpayment).not.toHaveBeenCalled();
+  });
+
+  it('tells the team when a fee waived or already paid is paid again', async () => {
+    (
+      prisma.bookingCancellationCharge as Record<string, jest.Mock>
+    ).updateMany.mockResolvedValue({ count: 0 });
+    const payment = {
+      id: 'payment-1',
+      bookingId: 'booking-1',
+      status: 'pending',
+      amountTtc: 11_000,
+    };
+    await service.handleSucceeded(
+      payment as never,
+      { id: 'pi_1', latest_charge: 'ch_1' } as never,
+    );
+    expect(reportOverpayment).toHaveBeenCalledWith(payment, 11_000);
+  });
+
+  it('never charges the card while a page of the fee was paid', async () => {
+    (prisma.payment as Record<string, jest.Mock>).findMany.mockResolvedValue([
+      { id: 'p0', status: 'pending', metadata: { checkoutSessionId: 'cs_0' } },
+    ]);
+    sessions.retrieve.mockResolvedValue({ status: 'complete', payment_status: 'paid' });
+    await expect(service.chargeSavedCard('charge-1')).resolves.toBe('busy');
+    expect(intents.create).not.toHaveBeenCalled();
   });
 });

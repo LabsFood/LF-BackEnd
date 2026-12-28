@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { CalendarModule } from '../calendar/calendar.module';
+import { CodesCoreModule } from '../codes/codes-core.module';
 import { MessagingModule } from '../messaging/messaging.module';
 import { PlatformSettingsModule } from '../platform-settings/platform-settings.module';
 import { ShoppingListsModule } from '../shopping-lists/shopping-lists.module';
@@ -27,6 +28,7 @@ import { QuotesService } from './quotes.service';
     PlatformSettingsModule,
     CalendarModule,
     ShoppingListsModule,
+    CodesCoreModule,
   ],
   controllers: [
     QuotesController,
@@ -35,5 +37,6 @@ import { QuotesService } from './quotes.service';
     AdminQuotesController,
   ],
   providers: [QuotesService, QuoteOffersService, ExpressDishesService, QuotesMailer],
+  exports: [QuotesService],
 })
 export class QuotesModule {}

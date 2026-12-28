@@ -5,21 +5,18 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
-  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiConflictResponse,
-  ApiCreatedResponse,
   ApiExtraModels,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
-  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
@@ -31,16 +28,12 @@ import {
 import { AdminGuard } from '../../auth/admin.guard';
 import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
 import { CurrentClerkUser } from '../../auth/current-clerk-user.decorator';
-import {
-  DEFAULT_PAGE_SIZE,
-  MAX_PAGE_SIZE,
-  PaginationQueryDto,
-} from '../../common/dto/pagination.dto';
+import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from '../../common/dto/pagination.dto';
 import { ApiGeoResponses } from '../../common/swagger/geo-responses';
 import { TAGS } from '../../common/swagger/tags';
 import { UserRole } from '../../generated/prisma/client';
 import { ListAdminClientsQueryDto } from './dto/admin-client.dto';
-import { CreateAdminUserDto, UpdateUserRoleDto } from './dto/admin-user.dto';
+import { ListAdminUsersQueryDto } from './dto/list-admin-users.dto';
 import { ChefLegalDto, UpdateChefLegalDto } from './dto/chef-legal.dto';
 import { UpdateChefZonesDto } from './dto/admin-chefs.dto';
 import { UpdateMeChefProfileDto } from './dto/chef-profile.dto';
@@ -58,19 +51,28 @@ import {
   ChefProfileDto,
   ClerkJwtClaimsDto,
   ClientProfileDto,
-  CurrentUserDto,
   MeResponseDto,
   PaginatedAdminClientsDto,
   PaginatedAdminUsersDto,
   UserWithProfileDto,
 } from './dto/user-response.dto';
+import { DataExportService } from './data-export.service';
 import { UsersService } from './users.service';
+import { OwnProfileService } from './own-profile.service';
+import { ChefBusinessService } from './chef-business.service';
+import { AdminUsersService } from './admin-users.service';
 
 @ApiBearerAuth()
 @Controller()
 @UseGuards(ClerkAuthGuard)
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly profile: OwnProfileService,
+    private readonly business: ChefBusinessService,
+    private readonly adminUsers: AdminUsersService,
+    private readonly dataExport: DataExportService,
+  ) {}
 
   private toUserResponse(user: {
     id: string;
@@ -169,7 +171,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   onboarding(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.clientOnboarding(user.userId);
+    return this.profile.clientOnboarding(user.userId);
   }
 
   @Get('me/chef-onboarding')
@@ -210,7 +212,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   chefOnboarding(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.chefOnboarding(user.userId);
+    return this.profile.chefOnboarding(user.userId);
   }
 
   @Get('me/profile')
@@ -261,7 +263,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() payload: UpdateMeProfileDto,
   ) {
-    return this.users.updateProfileByClerkUserId(user.userId, payload);
+    return this.profile.updateProfileByClerkUserId(user.userId, payload);
   }
 
   @Get('me/export')
@@ -271,8 +273,9 @@ export class UsersController {
     description:
       'Everything the person gave the platform, for the right of access and portability ' +
       '(RGPD art. 15 and 20): their account, client profile (`null` if never filled in), ' +
-      'bookings, quotes and the messages they wrote. Internal ids and payment references ' +
-      'are left out. Each export is audited.',
+      'bookings, quotes, the messages they wrote, payments, reviews, memos, gift cards and ' +
+      'contact messages; for a batch cooker, their profile, candidature, documents (listed), ' +
+      'dishes and payouts. Internal ids and payment references are left out. Each export is audited.',
   })
   @ApiOkResponse({
     description: 'The data, newest first except messages, which read in order.',
@@ -312,7 +315,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   exportMyData(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.exportMyData(user.userId);
+    return this.dataExport.exportMyData(user.userId);
   }
 
   @Patch('me/chef-profile')
@@ -344,7 +347,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() payload: UpdateMeChefProfileDto,
   ) {
-    return this.users.updateOwnChefProfile(user.userId, payload);
+    return this.profile.updateOwnChefProfile(user.userId, payload);
   }
 
   @Patch('me/chef-profile/zones')
@@ -374,7 +377,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() body: UpdateChefZonesDto,
   ) {
-    return this.users.updateOwnChefZones(user.userId, body.interventionZones);
+    return this.profile.updateOwnChefZones(user.userId, body.interventionZones);
   }
 
   @Get('me/chef-profile/cesu-fee')
@@ -392,7 +395,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   getMeCesuFee(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.getOwnCesuFee(user.userId);
+    return this.business.getOwnCesuFee(user.userId);
   }
 
   @Get('me/chef-profile/payment-methods')
@@ -409,7 +412,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   getMePaymentMethods(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.getOwnPaymentMethods(user.userId);
+    return this.business.getOwnPaymentMethods(user.userId);
   }
 
   @Patch('me/chef-profile/payment-methods')
@@ -429,7 +432,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() payload: UpdateChefPaymentMethodsDto,
   ) {
-    return this.users.updateOwnPaymentMethods(user.userId, payload);
+    return this.business.updateOwnPaymentMethods(user.userId, payload);
   }
 
   @Get('me/chef-profile/sap')
@@ -448,7 +451,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   getMeSapProfile(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.getSapProfileByClerkUserId(user.userId);
+    return this.business.getSapProfileByClerkUserId(user.userId);
   }
 
   @Patch('me/chef-profile/sap')
@@ -471,7 +474,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() payload: UpdateMeSapProfileDto,
   ) {
-    return this.users.updateSapProfileByClerkUserId(user.userId, payload);
+    return this.business.updateSapProfileByClerkUserId(user.userId, payload);
   }
 
   @Get('me/chef-profile/legal')
@@ -487,7 +490,7 @@ export class UsersController {
   })
   @ApiClerkAuthResponses()
   getMeChefLegal(@CurrentClerkUser() user: ClerkUser) {
-    return this.users.getChefLegal(user.userId);
+    return this.business.getChefLegal(user.userId);
   }
 
   @Patch('me/chef-profile/legal')
@@ -510,7 +513,7 @@ export class UsersController {
     @CurrentClerkUser() user: ClerkUser,
     @Body() payload: UpdateChefLegalDto,
   ) {
-    return this.users.updateChefLegal(user.userId, payload);
+    return this.business.updateChefLegal(user.userId, payload);
   }
 
   @Get('admin/users')
@@ -521,71 +524,14 @@ export class UsersController {
     description:
       'Every role, admins included, newest first, one page at a time: ' +
       `\`?page=2&limit=50\`, ${DEFAULT_PAGE_SIZE} per page by default, ${MAX_PAGE_SIZE} at ` +
-      'most. Accounts deleted in Clerk are left out. Each row carries the profile id its ' +
+      'most. `search`, `role` and `sort` apply to every account, not to the page. ' +
+      'Accounts deleted in Clerk are left out. Each row carries the profile id its ' +
       'admin page expects, `clientProfileId` or `chefProfileId`.',
   })
   @ApiOkResponse({ type: PaginatedAdminUsersDto, description: 'One page of accounts.' })
   @ApiAdminAuthResponses()
-  listUsers(@Query() query: PaginationQueryDto) {
-    return this.users.listUsers(query);
-  }
-
-  @Post('admin/users')
-  @ApiTags(TAGS.adminUsers)
-  @UseGuards(AdminGuard)
-  @ApiOperation({
-    summary: 'Create an account for someone',
-    description:
-      'Creates the account with the chosen role, for example a new admin. Without a ' +
-      '`password` the account has none, and the person signs in with whatever else Clerk ' +
-      'allows, such as an email code. The email is treated as verified.\n\n' +
-      'Do not use this to make a batch cooker: they apply through `POST /chef-applications`, ' +
-      'which checks their documents.',
-  })
-  @ApiCreatedResponse({
-    type: CurrentUserDto,
-    description: 'The new account.',
-  })
-  @ApiConflictResponse({ description: 'This email already has an account.' })
-  @ApiAdminAuthResponses()
-  @ApiServiceUnavailableResponse({
-    description: 'The server has no Clerk key, so it cannot create accounts.',
-  })
-  createAdminUser(@Body() payload: CreateAdminUserDto) {
-    return this.users.provisionAdminUser({
-      email: payload.email,
-      password: payload.password,
-      firstName: payload.firstName,
-      lastName: payload.lastName,
-      role: payload.role ? this.users.toUserRole(payload.role) : undefined,
-    });
-  }
-
-  @Patch('admin/users/:id/role')
-  @ApiTags(TAGS.adminUsers)
-  @UseGuards(AdminGuard)
-  @ApiOperation({
-    summary: "Change someone's role",
-    description:
-      'Sets the role to `client`, `chef` or `admin`. The change applies on the next ' +
-      'request: roles are read from this API, not from the token. `{id}` is the id ' +
-      'returned by `GET /me` (not the Clerk `user_…` id).\n\n' +
-      'Setting `chef` does not create a batch cooker page or verify anyone; that is ' +
-      'what a candidature does.',
-  })
-  @ApiParam({
-    name: 'id',
-    description: 'The account id (`users.id`).',
-    example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
-  })
-  @ApiOkResponse({
-    type: CurrentUserDto,
-    description: 'The account with its new role.',
-  })
-  @ApiNotFoundResponse({ description: 'No account with this id.' })
-  @ApiAdminAuthResponses()
-  updateUserRole(@Param('id') id: string, @Body() payload: UpdateUserRoleDto) {
-    return this.users.updateRole(id, this.users.toUserRole(payload.role));
+  listUsers(@Query() query: ListAdminUsersQueryDto) {
+    return this.adminUsers.listUsers(query);
   }
 
   @Patch('admin/chefs/:id/verification')
@@ -623,7 +569,7 @@ export class UsersController {
     @Param('id') id: string,
     @Body() payload: UpdateChefVerificationDto,
   ) {
-    return this.users.setChefVerification(id, payload);
+    return this.business.setChefVerification(id, payload);
   }
 
   @Patch('admin/chefs/:id/sap-external-status')
@@ -657,7 +603,7 @@ export class UsersController {
     @Body() payload: UpdateSapExternalStatusDto,
     @CurrentClerkUser() user: ClerkUser,
   ) {
-    return this.users.setSapExternalStatus(id, payload, user.userId);
+    return this.business.setSapExternalStatus(id, payload, user.userId);
   }
 
   @Get('admin/clients')
@@ -680,7 +626,7 @@ export class UsersController {
   })
   @ApiAdminAuthResponses()
   listClients(@Query() query: ListAdminClientsQueryDto) {
-    return this.users.listClients(query);
+    return this.adminUsers.listClients(query);
   }
 
   @Get('admin/clients/:id')
@@ -704,7 +650,7 @@ export class UsersController {
   })
   @ApiAdminAuthResponses()
   getClient(@Param('id', ParseUUIDPipe) id: string, @CurrentClerkUser() user: ClerkUser) {
-    return this.users.getClientById(id, user.userId);
+    return this.adminUsers.getClientById(id, user.userId);
   }
 
   @Patch('admin/clients/:id')
@@ -739,6 +685,6 @@ export class UsersController {
     @Body() payload: UpdateAdminClientDto,
     @CurrentClerkUser() user: ClerkUser,
   ) {
-    return this.users.updateClientById(id, payload, user.userId);
+    return this.adminUsers.updateClientById(id, payload, user.userId);
   }
 }

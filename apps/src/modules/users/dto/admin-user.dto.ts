@@ -1,67 +1,56 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { ApiProperty } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
+import { IsEmail, IsString, Length } from 'class-validator';
 
-export const USER_ROLES = ['client', 'chef', 'admin'] as const;
-export type AppUserRole = (typeof USER_ROLES)[number];
+const trim = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim() : value;
 
-export class CreateAdminUserDto {
+/**
+ * Pre-registration of a client by an admin. No role and no password on purpose
+ * (MajorD 22/12): a role comes from its own sign-up path, and the emailed link is
+ * the only way in.
+ */
+export class PreRegisterClientDto {
   @ApiProperty({
-    example: 'chef@labsfood.fr',
-    description:
-      'Primary email address for the new Clerk account. Must be unique in Clerk.',
+    example: 'marie@exemple.fr',
+    description: 'Where the sign-in link goes. Must not have an account yet.',
   })
+  @Transform(trim)
   @IsEmail()
+  @Length(3, 320)
   email!: string;
 
-  @ApiPropertyOptional({
-    minLength: 8,
-    description:
-      'Initial password for the Clerk account. Omit to create a passwordless user ' +
-      '(they complete sign-in via Clerk UI / magic link). Must meet Clerk password policy.',
-    example: 'Str0ng!UniquePass',
-  })
-  @IsOptional()
+  @ApiProperty({ example: 'Marie' })
+  @Transform(trim)
   @IsString()
-  @MinLength(8)
-  password?: string;
+  @Length(1, 120)
+  firstName!: string;
 
-  @ApiPropertyOptional({
-    description: 'First name stored in Clerk and used to build `fullName` in Postgres.',
-    example: 'Marie',
-  })
-  @IsOptional()
+  @ApiProperty({ example: 'Dupont' })
+  @Transform(trim)
   @IsString()
-  firstName?: string;
-
-  @ApiPropertyOptional({
-    description: 'Last name stored in Clerk and used to build `fullName` in Postgres.',
-    example: 'Dupont',
-  })
-  @IsOptional()
-  @IsString()
-  lastName?: string;
-
-  @ApiPropertyOptional({
-    enum: USER_ROLES,
-    default: 'client',
-    description:
-      'Application role persisted in Postgres. Defaults to `client` when omitted. ' +
-      'Use `chef` for kitchen staff, `admin` for back-office operators.',
-    example: 'client',
-  })
-  @IsOptional()
-  @IsIn(USER_ROLES)
-  role?: AppUserRole;
+  @Length(1, 120)
+  lastName!: string;
 }
 
-export class UpdateUserRoleDto {
+export class ClientInvitationDto {
   @ApiProperty({
-    enum: USER_ROLES,
-    description:
-      'New application role written to Postgres (`users.role`). ' +
-      'This is the RBAC source of truth for guards and feature access.',
-    example: 'admin',
+    example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+    description: 'The account id (`users.id`).',
   })
-  @IsIn(USER_ROLES)
-  role!: AppUserRole;
+  userId!: string;
+
+  @ApiProperty({ example: 'marie@exemple.fr' })
+  sentTo!: string;
+
+  @ApiProperty({
+    example: true,
+    description:
+      '`false`: the account exists but the email did not leave. Send it again with ' +
+      '`POST /admin/users/{id}/sign-in-link`.',
+  })
+  delivered!: boolean;
+
+  @ApiProperty({ example: '2026-12-29T11:22:10.004Z' })
+  expiresAt!: Date;
 }

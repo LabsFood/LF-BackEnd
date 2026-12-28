@@ -94,6 +94,7 @@ const makeService = (over: {
     } as unknown as ChefOnboardingMailer,
     (over.dossier ?? { refreshActivation: jest.fn() }) as unknown as ChefDossierCron,
     (over.clerk ?? { configured: false }) as unknown as ClerkService,
+    { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
   );
 
 describe('ChefApplicationsAdminService.approve', () => {

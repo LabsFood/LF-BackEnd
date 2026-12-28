@@ -1,3 +1,4 @@
+import { trackWork } from '../../common/background';
 import {
   HttpException,
   HttpStatus,
@@ -10,7 +11,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 
-import { DAY_MS, parisMinute, parisToday } from '../../common/paris-time';
+import { DAY_MS, parisMinute, parisMonthOf, parisToday } from '../../common/paris-time';
 import { fieldErrors } from '../../common/validation.pipe';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -64,6 +65,8 @@ import { RecipeImportStorageService } from './recipe-import-storage.service';
 import { fetchPublicPage, UnsafeUrlError } from './safe-fetch';
 
 export const IMPORTS_PER_DAY = 30;
+/** Per batch cooker and per month: one account never uses up the budget of all. */
+export const IMPORTS_PER_MONTH = 150;
 export const IMPORTS_IN_FLIGHT = 3;
 export const STUCK_AFTER_MS = 5 * 60 * 1000;
 export const KEEP_FILES_DAYS = 30;
@@ -209,7 +212,7 @@ export class RecipeImportService {
       include: { meals: MEALS_IN_ORDER },
     });
     // Après la réponse : le cuisinier suit l'avancement par GET.
-    setImmediate(() => void this.process(row.id, clerkUserId));
+    setImmediate(() => void trackWork(this.process(row.id, clerkUserId)));
     return view(row);
   }
 
@@ -285,7 +288,7 @@ export class RecipeImportService {
       data: { createdByUserId: adminUserId, sourceType: input.sourceType, ...data },
       include: { meals: MEALS_IN_ORDER },
     });
-    setImmediate(() => void this.process(row.id, ''));
+    setImmediate(() => void trackWork(this.process(row.id, '')));
     return adminView(row);
   }
 
@@ -360,14 +363,22 @@ export class RecipeImportService {
     owner: { chefProfileId: string } | { createdByUserId: string },
   ) {
     const since = parisMinute(parisToday(), 0);
-    const [today, inFlight] = await Promise.all([
+    const [today, inFlight, thisMonth] = await Promise.all([
       this.prisma.recipeImport.count({
         where: { ...owner, createdAt: { gte: since } },
       }),
       this.prisma.recipeImport.count({
         where: { ...owner, status: { in: ['pending', 'processing'] } },
       }),
+      this.prisma.recipeImport.count({
+        where: { ...owner, createdAt: { gte: parisMonthOf(new Date()) } },
+      }),
     ]);
+    if ('chefProfileId' in owner && thisMonth >= IMPORTS_PER_MONTH) {
+      throw quotaReached(
+        `${IMPORTS_PER_MONTH} imports par mois au plus. Le compteur repart le 1er du mois ; vous pouvez saisir la recette à la main.`,
+      );
+    }
     if (today >= IMPORTS_PER_DAY) {
       throw quotaReached(
         `${IMPORTS_PER_DAY} imports par jour au plus. Réessayez demain.`,

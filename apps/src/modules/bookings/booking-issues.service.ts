@@ -121,7 +121,6 @@ export class BookingIssuesService {
             ? { resolvedAt: { not: null } }
             : {},
       orderBy: { createdAt: 'desc' },
-      take: 200,
       include: {
         booking: {
           select: {

@@ -3,11 +3,9 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomBytes } from 'node:crypto';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { parisToday, ymd } from '../../common/paris-time';
@@ -16,13 +14,22 @@ import { SupabaseService } from '../../integrations/supabase.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
 import { BookingPaymentsService } from './booking-payments.service';
-import { sentToUrssaf, sessionInvoiceProblems } from './domain/session-invoice.rules';
+import {
+  invoiceExpected,
+  RECEIVED,
+  sentToUrssaf,
+  sessionInvoiceProblems,
+} from './domain/session-invoice.rules';
 import { invoicesUploaded } from './legacy-invoicing';
+import {
+  assertInvoicePdf,
+  assertInvoicesUploaded,
+  assertInvoiceUploaded,
+  invoiceNumberTaken,
+  invoiceStorageUnavailable,
+  signInvoiceUpload,
+} from './uploaded-invoices';
 
-const PDF = 'application/pdf';
-const MAX_BYTES = 10 * 1024 * 1024;
-/** Supabase fixes the upload token at two hours. */
-const UPLOAD_TTL_MS = 2 * 60 * 60 * 1000;
 const READ_TTL_SECONDS = 5 * 60;
 
 const pathOf = (bookingId: string, uploadId: string) =>
@@ -67,24 +74,10 @@ export class SessionInvoicesService {
 
   /** `POST /admin/bookings/{id}/session-invoice/upload-url`. */
   async uploadUrl(bookingId: string, contentType: string, sizeBytes: number) {
-    this.assertUploadMode();
+    assertInvoicesUploaded(this.config);
     await this.booking(bookingId);
-    assertPdf(contentType, sizeBytes);
-    const uploadId = `up_${randomBytes(12).toString('hex')}`;
-    const { data, error } = await this.bucket().createSignedUploadUrl(
-      pathOf(bookingId, uploadId),
-    );
-    if (error || !data) {
-      this.logger.error({ event: 'session_invoice.sign_upload_failed', bookingId });
-      throw unavailable();
-    }
-    return {
-      uploadId,
-      method: 'PUT' as const,
-      url: data.signedUrl,
-      headers: { 'Content-Type': PDF },
-      expiresAt: new Date(Date.now() + UPLOAD_TTL_MS),
-    };
+    assertInvoicePdf(contentType, sizeBytes);
+    return signInvoiceUpload(this.bucket(), (uploadId) => pathOf(bookingId, uploadId));
   }
 
   /** `PUT /admin/bookings/{id}/session-invoice`: records or replaces the invoice. */
@@ -94,14 +87,15 @@ export class SessionInvoicesService {
     input: SessionInvoiceToSave,
     requestId?: string,
   ) {
-    this.assertUploadMode();
+    assertInvoicesUploaded(this.config);
     const booking = await this.booking(bookingId);
+    const expected = invoiceExpected(booking);
     const invoiceNumber = input.invoiceNumber.trim();
 
     const problems = sessionInvoiceProblems({
       invoiceNumber,
       invoiceDate: input.invoiceDate,
-      serviceDay: ymd(parisToday(booking.startsAt)),
+      serviceDay: ymd(parisToday(expected.from)),
       today: ymd(parisToday(new Date())),
     });
     if (problems.length > 0) {
@@ -124,17 +118,18 @@ export class SessionInvoicesService {
         where: { invoiceNumber, bookingId: { not: bookingId } },
         select: { id: true },
       })) !== null ||
-      (await this.prisma.paymentInvoice.count({ where: { invoiceNumber } })) > 0;
-    if (taken) throw numberTaken();
+      (await this.prisma.paymentInvoice.count({ where: { invoiceNumber } })) > 0 ||
+      (await this.prisma.chefSubscriptionCharge.count({ where: { invoiceNumber } })) > 0;
+    if (taken) throw invoiceNumberTaken();
 
     const storagePath = pathOf(bookingId, input.uploadId);
-    await this.assertUploaded(storagePath);
+    await assertInvoiceUploaded(this.bucket(), storagePath);
 
     const admin = await this.users.ensurePersistedFromClerk(adminClerkUserId);
     const data = {
       invoiceNumber,
       invoiceDate: new Date(`${input.invoiceDate}T00:00:00.000Z`),
-      amountTtcCents: booking.amountTtc ?? booking.priceCents,
+      amountTtcCents: expected.amountTtcCents,
       currency: booking.currency,
       storagePath,
       uploadedById: admin.id,
@@ -149,7 +144,7 @@ export class SessionInvoicesService {
       });
     } catch (error) {
       // `uq_session_invoices_invoice_number`: another upload took it meanwhile.
-      if ((error as { code?: string }).code === 'P2002') throw numberTaken();
+      if ((error as { code?: string }).code === 'P2002') throw invoiceNumberTaken();
       throw error;
     }
 
@@ -216,6 +211,7 @@ export class SessionInvoicesService {
     const booking = await this.booking(bookingId);
     const invoice = booking.sessionInvoice;
     return {
+      expectedTtcCents: invoiceExpected(booking).amountTtcCents,
       invoicingMode: invoicesUploaded(this.config) ? 'upload' : 'generated',
       invoice: invoice
         ? {
@@ -245,8 +241,8 @@ export class SessionInvoicesService {
   }
 
   /**
-   * `GET /admin/session-invoices/missing`: the sessions paid, or held at URSSAF, with no
-   * invoice yet. Oldest session first; 200 at most.
+   * `GET /admin/session-invoices/missing`: the sessions paid, or held at URSSAF, and the
+   * late cancellation fees paid, with no invoice yet. Oldest session first; 200 at most.
    */
   async missing() {
     const bookings = await this.prisma.booking.findMany({
@@ -254,9 +250,11 @@ export class SessionInvoicesService {
         sessionInvoice: null,
         payments: {
           some: {
-            purpose: 'service',
+            purpose: { in: ['service', 'cancellation_fee'] },
+            // A gift card was sold with its VAT: its part is not invoiced again.
+            method: { not: 'carte_cadeau' },
             OR: [
-              { status: 'succeeded' },
+              { status: { in: [...RECEIVED] } },
               { method: 'avance_immediate', status: 'pending' },
             ],
           },
@@ -265,27 +263,37 @@ export class SessionInvoicesService {
       select: {
         id: true,
         reference: true,
+        status: true,
         startsAt: true,
         amountTtc: true,
         priceCents: true,
         client: { select: { fullName: true, email: true } },
         chefProfile: { select: { displayName: true } },
         payments: {
-          where: { purpose: 'service' },
-          select: { method: true, status: true },
+          where: { purpose: { in: ['service', 'cancellation_fee'] } },
+          select: {
+            purpose: true,
+            method: true,
+            status: true,
+            amountTtc: true,
+            paidAt: true,
+          },
         },
       },
       orderBy: { startsAt: 'asc' },
-      take: 200,
     });
     return bookings.map((b) => ({
       bookingId: b.id,
       reference: b.reference,
       startsAt: b.startsAt,
-      amountTtcCents: b.amountTtc ?? b.priceCents,
+      amountTtcCents: invoiceExpected(b).amountTtcCents,
+      /** `cancellation_fee`: the client cancelled late, only the fee is invoiced. */
+      kind: invoiceExpected(b).kind,
       clientName: b.client.fullName ?? b.client.email,
       chefName: b.chefProfile.displayName,
-      methods: [...new Set(b.payments.map((p) => p.method))],
+      methods: [...new Set(b.payments.map((p) => p.method))].filter(
+        (method) => method !== 'carte_cadeau',
+      ),
       /** An immediate-advance request waits for this invoice to reach URSSAF. */
       urssafWaiting: b.payments.some(
         (p) => p.method === 'avance_immediate' && p.status === 'pending',
@@ -302,7 +310,7 @@ export class SessionInvoicesService {
     );
     if (error || !data) {
       this.logger.error({ event: 'session_invoice.sign_failed', invoiceNumber });
-      throw unavailable();
+      throw invoiceStorageUnavailable();
     }
     return {
       url: data.signedUrl,
@@ -315,12 +323,22 @@ export class SessionInvoicesService {
       where: { id: bookingId },
       select: {
         id: true,
+        status: true,
         startsAt: true,
         amountTtc: true,
         priceCents: true,
         currency: true,
         client: { select: { email: true, fullName: true } },
-        payments: { select: { method: true, metadata: true } },
+        payments: {
+          select: {
+            purpose: true,
+            method: true,
+            status: true,
+            amountTtc: true,
+            paidAt: true,
+            metadata: true,
+          },
+        },
         sessionInvoice: {
           select: {
             invoiceNumber: true,
@@ -341,57 +359,8 @@ export class SessionInvoicesService {
     return booking;
   }
 
-  private async assertUploaded(storagePath: string): Promise<void> {
-    const { data, error } = await this.bucket().info(storagePath);
-    if (error || !data) {
-      throw new UnprocessableEntityException({
-        code: 'UPLOAD_NOT_CONFIRMED',
-        message: 'No uploaded file was found for this upload id. Upload it, then save.',
-      });
-    }
-    assertPdf(String(data.contentType ?? ''), Number(data.size ?? 0));
-  }
-
-  private assertUploadMode(): void {
-    if (!invoicesUploaded(this.config)) {
-      throw new ConflictException({
-        code: 'INVOICING_NOT_UPLOAD',
-        message: 'The platform generates the invoices on this server (INVOICING_MODE).',
-      });
-    }
-  }
-
   private bucket() {
-    if (!this.supabase.configured) throw unavailable();
+    if (!this.supabase.configured) throw invoiceStorageUnavailable();
     return this.supabase.getClient().storage.from(this.bucketName);
   }
-}
-
-function assertPdf(contentType: string, sizeBytes: number): void {
-  if (contentType !== PDF) {
-    throw new UnprocessableEntityException({
-      code: 'UNSUPPORTED_MEDIA_TYPE',
-      message: 'An invoice is uploaded as a PDF.',
-    });
-  }
-  if (!Number.isInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_BYTES) {
-    throw new UnprocessableEntityException({
-      code: 'FILE_TOO_LARGE',
-      message: 'A PDF of 10 MB at most.',
-    });
-  }
-}
-
-function numberTaken() {
-  return new ConflictException({
-    code: 'INVOICE_NUMBER_TAKEN',
-    message: 'Another invoice already carries this number.',
-  });
-}
-
-function unavailable() {
-  return new ServiceUnavailableException({
-    code: 'DOCUMENT_STORAGE_UNAVAILABLE',
-    message: 'The invoice could not be stored or read. Try again in a moment.',
-  });
 }

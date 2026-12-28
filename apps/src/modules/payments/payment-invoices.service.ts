@@ -1,3 +1,4 @@
+import { lockNumbering } from '../../common/numbering';
 import {
   Injectable,
   Logger,
@@ -30,13 +31,15 @@ import {
   legacyInvoicingEnabled,
   legacyInvoicingOff,
 } from './legacy-invoicing';
-import { htOf, SERVICE_VAT_RATE_BPS } from './payouts/net-price';
+import { htOf } from './payouts/net-price';
+import { serviceVatRateBps } from './payouts/service-vat';
 import { sasIdentity } from './sas-identity';
 
 const METHOD_LABEL: Record<string, string> = {
   cb: 'carte bancaire',
   cesu: 'CESU',
   avance_immediate: 'avance immédiate',
+  carte_cadeau: 'carte cadeau',
 };
 
 export interface IssuedInvoice {
@@ -101,9 +104,7 @@ export class PaymentInvoicesService {
    * Numbers and freezes the invoice of a payment. Idempotent on `paymentId`. The invoice
    * is dated and numbered the moment it is issued, never backdated: for a late one
    * (`backfill`) the PDF shows today as the issue date and `paidAt` as the payment date.
-   * Numbering counts the year's invoices: two concurrent issues may draw the same number,
-   * the unique index refuses the second, and its transaction rolls back (with the payment,
-   * in the webhook, whose Stripe retry then settles it again with the next number).
+   * Numbering counts the year's invoices, one transaction at a time (`lockNumbering`).
    */
   async issue(
     tx: Prisma.TransactionClient,
@@ -132,6 +133,7 @@ export class PaymentInvoicesService {
             amountTtc: true,
             priceCents: true,
             shoppingFeeCents: true,
+            discountCents: true,
             extraPersonsCents: true,
             extraMealsCents: true,
             extraPortionsCents: true,
@@ -167,12 +169,14 @@ export class PaymentInvoicesService {
     const template = this.template;
     const issuedAt = new Date();
     const year = invoiceYear(issuedAt);
+    await lockNumbering(tx, 'payment-invoice');
     const issuedThisYear = await tx.paymentInvoice.count({
       where: { invoiceNumber: { startsWith: invoiceNumberPrefix(template, year) } },
     });
     const invoiceNumber = formatInvoiceNumber(template, year, issuedThisYear + 1);
     const identity = sasIdentity();
-    const htCents = htOf(payment.amountTtc, SERVICE_VAT_RATE_BPS);
+    const vatRateBps = serviceVatRateBps(paidAt);
+    const htCents = htOf(payment.amountTtc, vatRateBps);
 
     const snapshot: PaymentInvoiceSnapshot = {
       invoiceNumber,
@@ -193,6 +197,7 @@ export class PaymentInvoicesService {
               offerName: booking.serviceOffer.name,
               amountTtcCents: booking.amountTtc ?? booking.priceCents,
               shoppingFeeCents: booking.shoppingFeeCents,
+              discountCents: booking.discountCents,
               extraPersonsCents: booking.extraPersonsCents,
               extraMealsCents: booking.extraMealsCents,
               extraPortionsCents: booking.extraPortionsCents,
@@ -203,7 +208,7 @@ export class PaymentInvoicesService {
         ? {
             issuer: 'sas' as const,
             vat: {
-              rateBps: SERVICE_VAT_RATE_BPS,
+              rateBps: vatRateBps,
               htCents,
               vatCents: payment.amountTtc - htCents,
             },
@@ -261,8 +266,7 @@ export class PaymentInvoicesService {
    * Catch-up for card payments settled without an invoice: those paid before invoice A
    * existed. Oldest payment first, so the sequence follows the order they came in; each
    * is issued today (see `issue`). One transaction per payment: one that cannot be
-   * invoiced is reported and skipped, and a second run picks up whatever is left. A run
-   * racing a live settlement may lose a number to the unique index (`P2002`): run again.
+   * invoiced is reported and skipped, and a second run picks up whatever is left.
    */
   async backfill(dryRun: boolean): Promise<PaymentInvoiceBackfillResultDto> {
     if (!legacyInvoicingEnabled(this.config)) throw legacyInvoicingOff();
@@ -419,6 +423,30 @@ export class PaymentInvoicesService {
       });
     }
 
+    return this.link(invoice);
+  }
+
+  /** `GET /admin/payment-invoices/:id/download-url`: any client's generated invoice. */
+  async adminDownloadUrl(invoiceId: string): Promise<DocumentLinkDto> {
+    const invoice = await this.prisma.paymentInvoice.findUnique({
+      where: { id: invoiceId },
+      select: { id: true, invoiceNumber: true, storagePath: true },
+    });
+    if (!invoice) {
+      throw new NotFoundException({
+        code: 'INVOICE_NOT_FOUND',
+        message: 'No invoice with this id.',
+      });
+    }
+    return this.link(invoice);
+  }
+
+  /** Draws the file first when its upload had failed. */
+  private async link(invoice: {
+    id: string;
+    invoiceNumber: string;
+    storagePath: string | null;
+  }): Promise<DocumentLinkDto> {
     const storagePath = invoice.storagePath ?? (await this.store(invoice.id));
     const { data, error } = await this.bucket().createSignedUrl(
       storagePath,

@@ -1,8 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -14,6 +18,7 @@ import {
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiNoContentResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
@@ -25,6 +30,7 @@ import {
 import { AdminGuard } from '../../auth/admin.guard';
 import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
 import { CurrentClerkUser } from '../../auth/current-clerk-user.decorator';
+import { PaginationQueryDto } from '../../common/dto/pagination.dto';
 import { ApiAdminAuthResponses } from '../../common/swagger/auth-responses';
 import { TAGS } from '../../common/swagger/tags';
 import { UsersService } from '../users/users.service';
@@ -38,6 +44,7 @@ import { CreateChefApplicationByAdminDto } from './dto/create-chef-application.d
 import { ApiDocumentTypeParam, DecideDocumentDto } from './dto/chef-document.dto';
 import { ChefApplicationsAdminService } from './services/chef-applications-admin.service';
 import { ChefApplicationsService } from './services/chef-applications.service';
+import { HeldApplicationsService } from './services/held-applications.service';
 import {
   APPLICATION_DETAIL_EXAMPLE,
   APPROVED_EXAMPLE,
@@ -67,6 +74,7 @@ export class ChefApplicationsAdminController {
     private readonly admin: ChefApplicationsAdminService,
     private readonly applications: ChefApplicationsService,
     private readonly users: UsersService,
+    private readonly held: HeldApplicationsService,
   ) {}
 
   /** The admin's Postgres uuid — audit rows record a person, not a Clerk subject. */
@@ -104,6 +112,71 @@ export class ChefApplicationsAdminController {
     @Req() req: { id?: unknown },
   ) {
     return this.applications.submitByAdmin(body, await this.adminId(user), reqId(req));
+  }
+
+  @Get('held-applications')
+  @ApiOperation({
+    summary: 'List the candidatures kept aside during an attack',
+    description:
+      'Received while attack mode was on, oldest first. No account exists yet and no ' +
+      'e-mail was sent.',
+  })
+  @ApiOkResponse({
+    example: {
+      data: [
+        {
+          id: '0b8c2f1e-9d64-4c1b-8a4e-2f0d3c5a7b11',
+          firstName: 'Camille',
+          lastName: 'Roux',
+          email: 'camille@exemple.fr',
+          phone: '+33612345678',
+          city: 'Nice',
+          receivedAt: '2026-12-28T09:12:00.000Z',
+        },
+      ],
+      meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+    },
+  })
+  @ApiAdminAuthResponses()
+  heldApplications(@Query() query: PaginationQueryDto) {
+    return this.held.list(query);
+  }
+
+  @Post('held-applications/:id/open')
+  @ApiOperation({
+    summary: 'Open a candidature kept aside',
+    description:
+      'Submits it as if it had just arrived: the account is created and the sign-in ' +
+      'link is emailed. If it is refused, it stays in the list.',
+  })
+  @ApiCreatedResponse({ description: 'As `POST /chef-applications`.' })
+  @ApiNotFoundResponse({ description: '`HELD_APPLICATION_NOT_FOUND`.' })
+  @ApiConflictResponse({
+    description: '`EMAIL_ALREADY_USED`: this address has an account since.',
+  })
+  @ApiAdminAuthResponses()
+  async openHeld(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentClerkUser() user: ClerkUser,
+    @Req() req: { id?: unknown },
+  ) {
+    return this.held.open(id, await this.adminId(user), reqId(req));
+  }
+
+  @Delete('held-applications/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Remove a candidature kept aside',
+    description: 'For a robot’s. It is erased and nobody is told. Audited.',
+  })
+  @ApiNoContentResponse({ description: 'Removed.' })
+  @ApiNotFoundResponse({ description: '`HELD_APPLICATION_NOT_FOUND`.' })
+  @ApiAdminAuthResponses()
+  async discardHeld(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentClerkUser() user: ClerkUser,
+  ): Promise<void> {
+    await this.held.discard(id, await this.adminId(user));
   }
 
   @Get('chef-applications/counts')

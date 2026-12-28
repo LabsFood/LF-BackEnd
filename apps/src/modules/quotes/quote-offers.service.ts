@@ -1,3 +1,5 @@
+import { trackWork } from '../../common/background';
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import {
   ConflictException,
   Injectable,
@@ -7,23 +9,26 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { AuditService } from '../../common/audit/audit.service';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { passMemosOn } from '../household/pass-memos';
 import { MessagingService } from '../messaging/services/messaging.service';
 import { findCommissionBlock } from '../payments/commission-standing';
 import { saleVatRateBps } from '../payments/legacy-invoicing';
 import { PlatformSettingsService } from '../platform-settings/platform-settings.service';
+import { BookingCodesService } from '../codes/booking-codes.service';
 import { ShoppingListsService } from '../shopping-lists/shopping-lists.service';
 import {
   ACTIVE_OFFER,
   MAX_DAYS_AHEAD,
   MAX_OFFER_DISHES,
+  MIN_NET_CENTS,
   TimeSlot,
   offerDishLines,
   parisToday,
+  priceFromClient,
   priceOffer,
   slotWindow,
 } from './domain/quote.rules';
@@ -39,6 +44,7 @@ import {
   type ConsentsInput,
 } from '../bookings/domain/contract.rules';
 import { chefAlreadyBooked, isChefOverlap } from '../bookings/domain/booking-overlap';
+import { PushService } from '../push/push.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_VALIDITY_DAYS = 7;
@@ -55,8 +61,8 @@ const isUniqueViolation = (error: unknown) =>
 /**
  * Offers on a custom request, and what an accepted one becomes.
  *
- * The batch cooker types a net; the client price is computed once with the
- * commission of that day and stored. The client answers the one active offer.
+ * The batch cooker types what the client pays, or a net; the other one is computed
+ * once with the commission of that day, and both are stored. The client answers the one active offer.
  * Accepting it is the agreement on the price: that, and nothing earlier, creates
  * the prestation, opens the conversation and tells both sides.
  */
@@ -73,6 +79,8 @@ export class QuoteOffersService {
     private readonly audit: AuditService,
     private readonly config: ConfigService,
     private readonly shoppingLists: ShoppingListsService,
+    private readonly bookingCodes: BookingCodesService,
+    private readonly push: PushService,
   ) {}
 
   // ── Batch cooker ──────────────────────────────────────────────────────────
@@ -108,6 +116,7 @@ export class QuoteOffersService {
         chef,
         {
           netCents: dto.netCents,
+          clientPriceCents: dto.clientPriceCents,
           validityDays: dto.validityDays,
           conditions: dto.conditions,
           dishIds: dto.dishIds,
@@ -222,6 +231,15 @@ export class QuoteOffersService {
       });
     }
     const window = slotWindow(day, slot);
+    // An offer may outlive the day it is for: it is over once the session would have begun.
+    if (window.startsAt.getTime() <= now.getTime()) {
+      await this.expire([offer.id]);
+      throw new ConflictException({
+        code: 'OFFER_EXPIRED',
+        message: 'The day of this offer has passed. The batch cooker can send a new one.',
+      });
+    }
+    await this.assertChefWorks(offer.chefProfileId);
     // CGV art. 5.1: accepting concludes the contract now, so the boxes come with it.
     // A custom prestation has no shopping by the batch cooker: no débours mandate.
     const consents = acceptedConsents(consentsInput, now);
@@ -286,6 +304,7 @@ export class QuoteOffersService {
             status: 'confirmed',
             concludedAt: now,
             ...consents,
+            commissionBps: offer.commissionBps,
             priceCents: offer.clientPriceCents,
             amountTtc: offer.clientPriceCents,
             amountAfterTax: offer.afterTaxCreditCents,
@@ -315,6 +334,9 @@ export class QuoteOffersService {
           where: { id: quote.id },
           data: { status: 'accepted', bookingId: booking.id },
         });
+        await passMemosOn(tx, quote.clientId, booking.id);
+        // The client's codes are for the catalogue: only the batch cooker's relief here.
+        await this.bookingCodes.onCreated(tx, booking.id, null);
         return booking.id;
       });
     } catch (error) {
@@ -345,14 +367,16 @@ export class QuoteOffersService {
         metadata: consentsAuditMetadata(consents),
       });
     }
-    void this.afterAcceptance(quote, offer, {
-      bookingId,
-      day,
-      slot,
-      address,
-      // The contract email (bookings-contract-mail) is then the client's confirmation.
-      contract: consents.contractVersion !== null,
-    });
+    void trackWork(
+      this.afterAcceptance(quote, offer, {
+        bookingId,
+        day,
+        slot,
+        address,
+        // The contract email (bookings-contract-mail) is then the client's confirmation.
+        contract: consents.contractVersion !== null,
+      }),
+    );
     return this.quotes.view(await this.quotes.load(quoteId), 'client');
   }
 
@@ -375,7 +399,7 @@ export class QuoteOffersService {
       where: { id: quoteId, status: 'quoted' },
       data: { status: 'declined' },
     });
-    void this.notifyDeclined(quote, offer.chefProfileId, reason ?? null);
+    void trackWork(this.notifyDeclined(quote, offer.chefProfileId, reason ?? null));
     return this.quotes.view(await this.quotes.load(quoteId), 'client');
   }
 
@@ -386,7 +410,7 @@ export class QuoteOffersService {
    * each update only touches rows still in the state it expects.
    */
   @Cron(CronExpression.EVERY_10_MINUTES, { name: 'quote-offers-expiry' })
-  @SentryCron('quote-offers-expiry', {
+  @MonitoredCron('quote-offers-expiry', {
     checkinMargin: 5,
     maxRuntime: 5,
     failureIssueThreshold: 3,
@@ -402,6 +426,7 @@ export class QuoteOffersService {
       if (expired > 0) this.logger.log(`Expired ${expired} offer(s).`);
       return expired;
     } catch (error) {
+      jobFailed(error);
       this.logger.error(
         'Offer expiry job failed',
         error instanceof Error ? error.stack : String(error),
@@ -450,10 +475,27 @@ export class QuoteOffersService {
       });
     }
 
-    const commissionBps = await this.settings.commissionBps();
-    const price = priceOffer(dto.netCents, commissionBps, saleVatRateBps(this.config));
+    const day = proposedDate ?? quote.desiredDate;
+    const slot = (dto.proposedTimeSlot ?? quote.timeSlot) as TimeSlot | null;
+    const sessionStart = day && slot ? slotWindow(day, slot).startsAt : null;
+    if (sessionStart && sessionStart.getTime() <= Date.now()) {
+      throw new UnprocessableEntityException({
+        code: 'DATE_TOO_SOON',
+        message: 'The day asked for has passed: send another one in proposedDate.',
+      });
+    }
+
+    const { commissionBps } = await this.settings.chefCommission(
+      chef.chefProfileId,
+      quote.clientId,
+    );
+    const { netCents, ...price } = this.priceOf(dto, commissionBps);
+    // Never open past the session it is for.
     const validUntil = new Date(
-      Date.now() + (dto.validityDays ?? DEFAULT_VALIDITY_DAYS) * DAY_MS,
+      Math.min(
+        Date.now() + (dto.validityDays ?? DEFAULT_VALIDITY_DAYS) * DAY_MS,
+        sessionStart?.getTime() ?? Infinity,
+      ),
     );
     const chosen = await this.chosenDishes(quote, chef, dto);
     const express = dto.expressDishes ?? [];
@@ -488,7 +530,7 @@ export class QuoteOffersService {
           data: {
             quoteId: quote.id,
             chefProfileId: chef.chefProfileId,
-            netCents: dto.netCents,
+            netCents,
             commissionBps,
             clientPriceCents: price.clientPriceCents,
             afterTaxCreditCents: price.afterTaxCreditCents,
@@ -527,7 +569,7 @@ export class QuoteOffersService {
       subjectType: 'quote',
       subjectId: quote.id,
       metadata: {
-        netCents: dto.netCents,
+        netCents,
         commissionBps,
         ...price,
         dishes: dishCount,
@@ -535,7 +577,31 @@ export class QuoteOffersService {
       },
       requestId: actor.requestId,
     });
-    void this.notifyOffer(quote, chef.chefProfileId, price, validUntil);
+    void trackWork(this.notifyOffer(quote, chef.chefProfileId, price, validUntil));
+  }
+
+  /** From the price the client pays (MajorD, 22/12), or from the net. */
+  private priceOf(dto: CreateQuoteOfferDto, commissionBps: number) {
+    const vatRateBps = saleVatRateBps(this.config);
+    if (dto.clientPriceCents == null) {
+      const netCents = dto.netCents!;
+      return { netCents, ...priceOffer(netCents, commissionBps, vatRateBps) };
+    }
+    if (dto.netCents != null) {
+      throw new UnprocessableEntityException({
+        code: 'PRICE_GIVEN_TWICE',
+        message: 'Give clientPriceCents or netCents, not both.',
+      });
+    }
+    const price = priceFromClient(dto.clientPriceCents, commissionBps, vatRateBps);
+    if (price.netCents < MIN_NET_CENTS) {
+      throw new UnprocessableEntityException({
+        code: 'NET_TOO_LOW',
+        message: `The batch cooker must receive at least ${MIN_NET_CENTS / 100} €.`,
+        netCents: price.netCents,
+      });
+    }
+    return price;
   }
 
   /**
@@ -606,6 +672,26 @@ export class QuoteOffersService {
       });
     }
     return chosen;
+  }
+
+  /** The batch cooker can still cook: verified, not paused, not suspended, not deleted. */
+  private async assertChefWorks(chefProfileId: string) {
+    const working = await this.prisma.chefProfile.count({
+      where: {
+        id: chefProfileId,
+        isVerified: true,
+        pausedAt: null,
+        // Suspended and not back since; offline by choice does not stop custom requests.
+        OR: [{ autoSuspendedAt: null }, { isActive: true }],
+        user: { deletedAt: null },
+      },
+    });
+    if (working === 0) {
+      throw new ConflictException({
+        code: 'CHEF_NOT_AVAILABLE',
+        message: 'This batch cooker does not take prestations at the moment.',
+      });
+    }
   }
 
   /** The offer the client is answering: the active one, and the one they named. */
@@ -709,6 +795,12 @@ export class QuoteOffersService {
     price: { clientPriceCents: number; afterTaxCreditCents: number },
     validUntil: Date,
   ): Promise<void> {
+    await this.push.send(quote.clientId, 'requests', {
+      title: 'Offre reçue',
+      body: 'Une offre attend votre réponse.',
+      url: '/espace-client/personnalisation',
+      tag: `quote-${quote.id}`,
+    });
     try {
       const chef = await this.prisma.chefProfile.findUnique({
         where: { id: chefProfileId },
@@ -737,9 +829,15 @@ export class QuoteOffersService {
     try {
       const chef = await this.prisma.chefProfile.findUnique({
         where: { id: chefProfileId },
-        select: { user: { select: { email: true, fullName: true } } },
+        select: { userId: true, user: { select: { email: true, fullName: true } } },
       });
       if (!chef) return;
+      await this.push.send(chef.userId, 'requests', {
+        title: 'Réponse à votre offre',
+        body: 'Le client n’a pas retenu votre offre.',
+        url: '/espace-chef/offres',
+        tag: `quote-${quote.id}`,
+      });
       await this.mailer.offerDeclinedForChef({
         chef: chef.user,
         title: quote.title,

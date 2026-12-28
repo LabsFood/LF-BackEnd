@@ -38,10 +38,34 @@ export const invalid = (
 
 type Db = PrismaService | Prisma.TransactionClient;
 
+/** What does not count against the time asked: the booking or held slot being moved. */
+export interface Ignored {
+  bookingId?: string;
+  seriesDateId?: string;
+}
+
+/**
+ * The slots kept for regular clients over a span. The ones of the same series as the
+ * booking being moved are left out: that client may well take their own next slot.
+ */
+const heldForOthers = (
+  chefProfileId: string,
+  from: Date,
+  to: Date,
+  bookingId: string,
+): Prisma.BookingSeriesDateWhereInput => ({
+  chefProfileId,
+  startsAt: { lt: to },
+  endsAt: { gt: from },
+  status: 'held',
+  series: { dates: { none: { bookingId } } },
+});
+
 /**
  * When a batch cooker can take a prestation: their working hours (a weekly
  * template and dated exceptions, as batchcooking-web's agenda edits them), minus
- * every booking that holds their time and the blocks they set themselves.
+ * every booking that holds their time, the slots kept for regular clients and the
+ * blocks they set themselves.
  *
  * A batch cooker who never set working hours is `scheduled: false`: no slot is
  * offered, and a booking is checked against the rest only, as the vitrine already
@@ -194,7 +218,7 @@ export class AvailabilityService {
       startsAt: { lt: to },
       endsAt: { gt: start },
     };
-    const [templates, exceptions, everExcepted, bookings, blocks, offers] =
+    const [templates, exceptions, everExcepted, bookings, blocks, offers, held] =
       await Promise.all([
         this.prisma.chefWorkingHour.findMany({ where: { chefProfileId: ids } }),
         this.prisma.chefAvailabilityException.findMany({
@@ -220,6 +244,10 @@ export class AvailabilityService {
           where: { chefProfileId: ids, isActive: true },
           _min: { durationMinutes: true },
         }),
+        this.prisma.bookingSeriesDate.findMany({
+          where: { ...overlapping, status: 'held' },
+          select: { chefProfileId: true, startsAt: true, endsAt: true },
+        }),
       ]);
 
     const scheduled = new Set([
@@ -241,7 +269,7 @@ export class AvailabilityService {
           start,
           to,
         ),
-        [...mine(bookings, id), ...mine(blocks, id)].map((b) => ({
+        [...mine(bookings, id), ...mine(blocks, id), ...mine(held, id)].map((b) => ({
           start: b.startsAt.getTime(),
           end: b.endsAt.getTime(),
         })),
@@ -279,8 +307,27 @@ export class AvailabilityService {
     chefProfileId: string,
     startsAt: Date,
     endsAt: Date,
-    ignoreBookingId?: string,
+    ignore: Ignored = {},
   ): Promise<void> {
+    if (await this.isFree(chefProfileId, startsAt, endsAt, ignore)) return;
+    this.logger.log({
+      event: 'availability.refused',
+      chefProfileId,
+      code: 'SLOT_UNAVAILABLE',
+    });
+    throw new ConflictException({
+      code: 'SLOT_UNAVAILABLE',
+      message: 'The batch cooker is not available at this time.',
+    });
+  }
+
+  /** Whether the batch cooker works and holds nothing else over the whole range. */
+  async isFree(
+    chefProfileId: string,
+    startsAt: Date,
+    endsAt: Date,
+    ignore: Ignored = {},
+  ): Promise<boolean> {
     const wanted: Span = { start: startsAt.getTime(), end: endsAt.getTime() };
     const { template, exceptions, scheduled } = await this.load(
       chefProfileId,
@@ -290,19 +337,8 @@ export class AvailabilityService {
     const working = scheduled
       ? workingSpans(template, exceptions, startsAt, endsAt)
       : [wanted];
-    const busy = await this.busy(chefProfileId, startsAt, endsAt, ignoreBookingId);
-    if (!isBookable(working, busy, wanted)) {
-      this.logger.log({
-        event: 'availability.refused',
-        chefProfileId,
-        code: 'SLOT_UNAVAILABLE',
-        scheduled,
-      });
-      throw new ConflictException({
-        code: 'SLOT_UNAVAILABLE',
-        message: 'The batch cooker is not available at this time.',
-      });
-    }
+    const busy = await this.busy(chefProfileId, startsAt, endsAt, ignore);
+    return isBookable(working, busy, wanted);
   }
 
   /**
@@ -315,17 +351,26 @@ export class AvailabilityService {
     to: Date,
     ignoreBookingId: string,
   ) {
-    const rows = await this.prisma.booking.findMany({
-      where: {
-        chefProfileId,
-        startsAt: { lt: to },
-        endsAt: { gt: from },
-        status: { in: [...HOLDS_SLOT] },
-        id: { not: ignoreBookingId },
-      },
-      orderBy: { startsAt: 'asc' },
-      select: { startsAt: true, endsAt: true },
-    });
+    const [bookings, held] = await Promise.all([
+      this.prisma.booking.findMany({
+        where: {
+          chefProfileId,
+          startsAt: { lt: to },
+          endsAt: { gt: from },
+          status: { in: [...HOLDS_SLOT] },
+          id: { not: ignoreBookingId },
+        },
+        orderBy: { startsAt: 'asc' },
+        select: { startsAt: true, endsAt: true },
+      }),
+      this.prisma.bookingSeriesDate.findMany({
+        where: heldForOthers(chefProfileId, from, to, ignoreBookingId),
+        select: { startsAt: true, endsAt: true },
+      }),
+    ]);
+    const rows = [...bookings, ...held].sort(
+      (a, b) => a.startsAt.getTime() - b.startsAt.getTime(),
+    );
     return rows.map((row) => ({
       startsAt: row.startsAt.toISOString(),
       endsAt: row.endsAt.toISOString(),
@@ -344,16 +389,21 @@ export class AvailabilityService {
     endsAt: Date,
     ignoreBookingId: string,
   ): Promise<void> {
-    const clash = await this.prisma.booking.findFirst({
-      where: {
-        chefProfileId,
-        startsAt: { lt: endsAt },
-        endsAt: { gt: startsAt },
-        status: { in: [...HOLDS_SLOT] },
-        id: { not: ignoreBookingId },
-      },
-      select: { id: true },
-    });
+    const clash =
+      (await this.prisma.booking.findFirst({
+        where: {
+          chefProfileId,
+          startsAt: { lt: endsAt },
+          endsAt: { gt: startsAt },
+          status: { in: [...HOLDS_SLOT] },
+          id: { not: ignoreBookingId },
+        },
+        select: { id: true },
+      })) ??
+      (await this.prisma.bookingSeriesDate.findFirst({
+        where: heldForOthers(chefProfileId, startsAt, endsAt, ignoreBookingId),
+        select: { id: true },
+      }));
     if (clash) {
       this.logger.log({
         event: 'availability.refused',
@@ -399,15 +449,15 @@ export class AvailabilityService {
     chefProfileId: string,
     from: Date,
     to: Date,
-    ignoreBookingId?: string,
+    ignore: Ignored = {},
   ): Promise<Span[]> {
     const overlapping = { chefProfileId, startsAt: { lt: to }, endsAt: { gt: from } };
-    const [bookings, blocks] = await Promise.all([
+    const [bookings, blocks, held] = await Promise.all([
       this.prisma.booking.findMany({
         where: {
           ...overlapping,
           status: { in: [...HOLDS_SLOT] },
-          ...(ignoreBookingId && { id: { not: ignoreBookingId } }),
+          ...(ignore.bookingId && { id: { not: ignore.bookingId } }),
         },
         select: { startsAt: true, endsAt: true },
       }),
@@ -415,8 +465,16 @@ export class AvailabilityService {
         where: overlapping,
         select: { startsAt: true, endsAt: true },
       }),
+      this.prisma.bookingSeriesDate.findMany({
+        where: {
+          ...overlapping,
+          status: 'held',
+          ...(ignore.seriesDateId && { id: { not: ignore.seriesDateId } }),
+        },
+        select: { startsAt: true, endsAt: true },
+      }),
     ]);
-    return [...bookings, ...blocks].map((b) => ({
+    return [...bookings, ...blocks, ...held].map((b) => ({
       start: b.startsAt.getTime(),
       end: b.endsAt.getTime(),
     }));

@@ -36,7 +36,9 @@ import { Raw } from '../../common/dto/strict';
 import { TAGS } from '../../common/swagger/tags';
 import { UsersService } from '../users/users.service';
 import { PlatformSettingsService } from './platform-settings.service';
+import { BOOKING_SERIES_BOUNDS } from './booking-series';
 import { MAX_CESU_FEE_BPS } from './cesu-fee';
+import { DEFAULT_CHEF_TIER_GRID, GRID_BOUNDS } from './chef-tier-grid';
 import { FRIDGE_ALERT_MAX, FRIDGE_ALERT_MIN } from './fridge-alert';
 import { GROCERIES_BOUNDS } from './groceries';
 
@@ -284,12 +286,112 @@ class ChefTiersDto {
   labels!: ChefTierLabelsDto;
 }
 
+const bounded = (bounds: { min: number; max: number }, what: string, example: number) => {
+  const checks = [
+    ApiProperty({ minimum: bounds.min, maximum: bounds.max, description: what, example }),
+    IsInt(),
+    Min(bounds.min),
+    Max(bounds.max),
+  ];
+  return (target: object, key: string) => checks.forEach((check) => check(target, key));
+};
+
+class TierPriceDto {
+  @bounded(
+    GRID_BOUNDS.commissionBps,
+    'Commission on a client of the Lab’s Food showcase, in basis points.',
+    2000,
+  )
+  showcaseCommissionBps!: number;
+
+  @bounded(
+    GRID_BOUNDS.commissionBps,
+    'Commission on a client the batch cooker brought, in basis points.',
+    800,
+  )
+  ownClientCommissionBps!: number;
+
+  @bounded(
+    GRID_BOUNDS.subscriptionTtcCents,
+    'A month, VAT included, with a 12-month commitment. Cents.',
+    2999,
+  )
+  committedMonthlyTtcCents!: number;
+
+  @bounded(
+    GRID_BOUNDS.subscriptionTtcCents,
+    'A month, VAT included, without commitment. Cents.',
+    3299,
+  )
+  monthlyTtcCents!: number;
+}
+
+class GridTiersDto {
+  @ApiProperty({ type: TierPriceDto })
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => TierPriceDto)
+  tier_1!: TierPriceDto;
+
+  @ApiProperty({ type: TierPriceDto })
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => TierPriceDto)
+  tier_2!: TierPriceDto;
+
+  @ApiProperty({ type: TierPriceDto })
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => TierPriceDto)
+  tier_3!: TierPriceDto;
+}
+
+class WelcomeDto {
+  @bounded(GRID_BOUNDS.welcomeDays, 'Days after approval. `0`: no welcome offer.', 15)
+  days!: number;
+
+  @bounded(GRID_BOUNDS.commissionBps, 'The welcome commission, in basis points.', 1500)
+  commissionBps!: number;
+}
+
+class ChefTierGridDto {
+  @ApiProperty({
+    description: '`false`: the platform commission applies to every batch cooker.',
+  })
+  @Raw()
+  @IsBoolean()
+  active!: boolean;
+
+  @ApiProperty({ type: WelcomeDto })
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => WelcomeDto)
+  welcome!: WelcomeDto;
+
+  @bounded(GRID_BOUNDS.vatRateBps, 'VAT on the subscriptions, in basis points.', 2000)
+  subscriptionVatRateBps!: number;
+
+  @ApiProperty({ type: GridTiersDto })
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => GridTiersDto)
+  tiers!: GridTiersDto;
+}
+
+const CHEF_TIER_GRID_EXAMPLE = {
+  ...DEFAULT_CHEF_TIER_GRID,
+  labels: { tier_1: 'Pilote', tier_2: 'Atelier', tier_3: 'Master', tier_4: 'Palier 4' },
+  platformCommissionBps: 1500,
+  chefCounts: { tier_1: 3, tier_2: 1, tier_3: 1, tier_4: 0 },
+  updatedAt: null,
+};
+
 const CHEF_TIERS_EXAMPLE = {
   labels: {
-    tier_1: 'Découverte',
-    tier_2: 'Confirmé',
-    tier_3: 'Expert',
-    tier_4: 'Partenaire',
+    tier_1: 'Pilote',
+    tier_2: 'Atelier',
+    tier_3: 'Master',
+    tier_4: 'Palier 4',
   },
   updatedAt: '2026-10-31T09:00:00.000Z',
 };
@@ -372,6 +474,60 @@ const REHEAT_MODES_EXAMPLE = {
   updatedAt: '2026-11-02T09:00:00.000Z',
 };
 
+/** « Sessions régulières » (MajorD, 27/12/2026). */
+class BookingSeriesSettingsDto {
+  @ApiProperty({
+    description: 'Off: nobody can start a series any more. The running ones go on.',
+    example: true,
+  })
+  @IsBoolean()
+  enabled!: boolean;
+
+  @ApiProperty({
+    minimum: BOOKING_SERIES_BOUNDS.horizonWeeks.min,
+    maximum: BOOKING_SERIES_BOUNDS.horizonWeeks.max,
+    description: 'How many weeks ahead the slots are held.',
+    example: 4,
+  })
+  @IsInt()
+  @Min(BOOKING_SERIES_BOUNDS.horizonWeeks.min)
+  @Max(BOOKING_SERIES_BOUNDS.horizonWeeks.max)
+  horizonWeeks!: number;
+
+  @ApiProperty({
+    minimum: BOOKING_SERIES_BOUNDS.confirmDays.min,
+    maximum: BOOKING_SERIES_BOUNDS.confirmDays.max,
+    description: 'From how many days before the client is asked to confirm.',
+    example: 10,
+  })
+  @IsInt()
+  @Min(BOOKING_SERIES_BOUNDS.confirmDays.min)
+  @Max(BOOKING_SERIES_BOUNDS.confirmDays.max)
+  confirmDays!: number;
+
+  @ApiProperty({
+    minimum: BOOKING_SERIES_BOUNDS.remindDays.min,
+    maximum: BOOKING_SERIES_BOUNDS.remindDays.max,
+    description: 'How many days before they are asked again.',
+    example: 7,
+  })
+  @IsInt()
+  @Min(BOOKING_SERIES_BOUNDS.remindDays.min)
+  @Max(BOOKING_SERIES_BOUNDS.remindDays.max)
+  remindDays!: number;
+
+  @ApiProperty({
+    minimum: BOOKING_SERIES_BOUNDS.releaseDays.min,
+    maximum: BOOKING_SERIES_BOUNDS.releaseDays.max,
+    description: 'How many days before an unconfirmed slot is freed.',
+    example: 5,
+  })
+  @IsInt()
+  @Min(BOOKING_SERIES_BOUNDS.releaseDays.min)
+  @Max(BOOKING_SERIES_BOUNDS.releaseDays.max)
+  releaseDays!: number;
+}
+
 const reqId = (req: { id?: unknown }): string | undefined =>
   typeof req.id === 'string' ? req.id : undefined;
 
@@ -390,7 +546,9 @@ export class PlatformSettingsController {
     summary: 'Read how a net becomes a client price',
     description:
       'For the screens that preview a price while it is typed. `commissionBps` is ' +
-      'the platform commission, `taxCreditBps` the "services à la personne" tax ' +
+      'the platform commission or, for a batch cooker once the tier grid is active, ' +
+      'the one of their tier on a client of the showcase (`ownClientCommissionBps`: on ' +
+      'a client they brought). `taxCreditBps` is the "services à la personne" tax ' +
       'credit and `saleVatRateBps` the VAT the seller charges the household (10 % ' +
       'under « prix net », 0 under the former invoicing), all in basis points ' +
       '(`1500` = 15 %).\n\n' +
@@ -406,14 +564,15 @@ export class PlatformSettingsController {
     description: 'The rates.',
     example: {
       commissionBps: 1500,
+      ownClientCommissionBps: 1500,
       taxCreditBps: 5000,
       saleVatRateBps: 1000,
       supplements: { includedPersons: 3, extraPersonCents: 1500, extraMealCents: 800 },
     },
   })
   @ApiClerkAuthResponses()
-  pricingRules() {
-    return this.settings.pricingRules();
+  pricingRules(@CurrentClerkUser() user: ClerkUser) {
+    return this.settings.pricingRules(user.userId);
   }
 
   @Get('admin/settings/commission')
@@ -551,6 +710,63 @@ export class PlatformSettingsController {
     return this.settings.setGroceries(body, admin.id, reqId(req));
   }
 
+  @Get('admin/settings/booking-series')
+  @ApiTags(TAGS.adminBookings)
+  @ApiBearerAuth()
+  @UseGuards(ClerkAuthGuard, AdminGuard)
+  @ApiOperation({
+    summary: 'Read the settings of the regular sessions',
+    description: 'Off by default. `updatedAt: null`: never changed.',
+  })
+  @ApiOkResponse({
+    description: 'The switch and the delays.',
+    example: {
+      enabled: false,
+      horizonWeeks: 4,
+      confirmDays: 10,
+      remindDays: 7,
+      releaseDays: 5,
+      updatedAt: null,
+    },
+  })
+  @ApiAdminAuthResponses()
+  bookingSeries() {
+    return this.settings.bookingSeries();
+  }
+
+  @Put('admin/settings/booking-series')
+  @ApiTags(TAGS.adminBookings)
+  @ApiBearerAuth()
+  @UseGuards(ClerkAuthGuard, AdminGuard)
+  @ApiOperation({
+    summary: 'Change the settings of the regular sessions',
+    description:
+      'Every value, every time. The delays apply to the running series too. 422 when ' +
+      'they are not in order (asked, reminded, freed). Recorded in the audit log.',
+  })
+  @ApiOkResponse({
+    description: 'The new settings.',
+    example: {
+      enabled: true,
+      horizonWeeks: 4,
+      confirmDays: 10,
+      remindDays: 7,
+      releaseDays: 5,
+      updatedAt: '2026-12-28T09:00:00.000Z',
+    },
+  })
+  @ApiAdminAuthResponses()
+  async setBookingSeries(
+    @CurrentClerkUser() user: ClerkUser,
+    @Body() body: BookingSeriesSettingsDto,
+    @Req() req: { id?: unknown },
+  ) {
+    const admin =
+      (await this.users.findByClerkId(user.userId)) ??
+      (await this.users.ensurePersistedFromClerk(user.userId));
+    return this.settings.setBookingSeries(body, admin.id, reqId(req));
+  }
+
   @Get('admin/settings/cesu-fee')
   @ApiTags(TAGS.adminChefs)
   @ApiBearerAuth()
@@ -664,10 +880,12 @@ export class PlatformSettingsController {
     description:
       'The name shown for each of the four tier codes (`tier_1` to `tier_4`) set on a ' +
       'batch cooker with `PATCH /admin/chefs/{id}/tier`. `updatedAt: null`: never ' +
-      'changed, the neutral names apply ("Palier 1" to "Palier 4"). `rules` says what ' +
-      'each tier may do and the commission it pays: today `tier_1` has every ' +
-      'capability at the platform commission (`decided: true`); the other tiers are ' +
-      'not decided (`decided: false`) and restrict nothing yet.',
+      'changed, the default names apply ("Pilote", "Atelier", "Master", "Palier 4"). ' +
+      '`rules` says what each tier may do and the commission in force: `commissionBps` ' +
+      'on a client of the showcase, `ownClientCommissionBps` on a client the batch ' +
+      'cooker brought. Both are the platform commission while the grid ' +
+      '(`/admin/settings/chef-tier-grid`) is off, and always on `tier_4`, which is ' +
+      'not decided (`decided: false`).',
   })
   @ApiOkResponse({
     description: 'The names and the rules.',
@@ -676,14 +894,16 @@ export class PlatformSettingsController {
       rules: {
         tier_1: {
           decided: true,
-          commissionBps: 1500,
+          commissionBps: 4000,
+          ownClientCommissionBps: 4000,
           capabilities: [
             { code: 'publish_dishes', label: 'Écrire et publier ses plats' },
           ],
         },
         tier_2: {
-          decided: false,
-          commissionBps: 1500,
+          decided: true,
+          commissionBps: 2000,
+          ownClientCommissionBps: 800,
           capabilities: [
             { code: 'publish_dishes', label: 'Écrire et publier ses plats' },
           ],
@@ -694,6 +914,52 @@ export class PlatformSettingsController {
   @ApiAdminAuthResponses()
   chefTiers() {
     return this.settings.chefTiers();
+  }
+
+  @Get('admin/settings/chef-tier-grid')
+  @ApiTags(TAGS.adminChefs)
+  @ApiBearerAuth()
+  @UseGuards(ClerkAuthGuard, AdminGuard)
+  @ApiOperation({
+    summary: 'Read the price grid of the chef tiers',
+    description:
+      'Commissions and subscriptions of `tier_1` to `tier_3`, and the welcome offer. ' +
+      'While `active` is `false`, `platformCommissionBps` applies to everyone. The ' +
+      'subscriptions are charged to the batch cookers who subscribe, at the price of ' +
+      'that day. `chefCounts`: the live batch cookers of each ' +
+      'tier. `updatedAt: null`: never changed.',
+  })
+  @ApiOkResponse({ description: 'The grid.', example: CHEF_TIER_GRID_EXAMPLE })
+  @ApiAdminAuthResponses()
+  chefTierGrid() {
+    return this.settings.chefTierGrid();
+  }
+
+  @Put('admin/settings/chef-tier-grid')
+  @ApiTags(TAGS.adminChefs)
+  @ApiBearerAuth()
+  @UseGuards(ClerkAuthGuard, AdminGuard)
+  @ApiOperation({
+    summary: 'Change the price grid of the chef tiers',
+    description:
+      'The whole grid, every time. Applies to what is booked or priced from now on: ' +
+      'an offer already sent and a prestation already booked keep their rate. A ' +
+      'commission is 5 % at least, and a month without commitment costs at least the ' +
+      'committed one (`422`). A subscription already running keeps its price, and the ' +
+      'grid cannot be switched off while one is (`409 GRID_HAS_SUBSCRIBERS`). Recorded ' +
+      'in the audit log.',
+  })
+  @ApiOkResponse({ description: 'The new grid.', example: CHEF_TIER_GRID_EXAMPLE })
+  @ApiAdminAuthResponses()
+  async setChefTierGrid(
+    @CurrentClerkUser() user: ClerkUser,
+    @Body() body: ChefTierGridDto,
+    @Req() req: { id?: unknown },
+  ) {
+    const admin =
+      (await this.users.findByClerkId(user.userId)) ??
+      (await this.users.ensurePersistedFromClerk(user.userId));
+    return this.settings.setChefTierGrid(body, admin.id, reqId(req));
   }
 
   @Put('admin/settings/chef-tiers')

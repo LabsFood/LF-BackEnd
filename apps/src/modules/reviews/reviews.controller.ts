@@ -23,7 +23,7 @@ import {
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
-import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';
 
 import { AdminGuard } from '../../auth/admin.guard';
 import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
@@ -34,6 +34,7 @@ import {
   ApiClerkAuthResponses,
 } from '../../common/swagger/auth-responses';
 import { TAGS } from '../../common/swagger/tags';
+import { browseTracker } from '../../common/throttling/caller-tracker';
 import {
   AdminReviewsQueryDto,
   CreateReviewDto,
@@ -221,9 +222,11 @@ export class MeReviewsController {
 /** Anyone reads a batch cooker's published reviews. */
 @ApiTags(TAGS.reviews)
 @Controller('chefs/:id/reviews')
-// Public and unauthenticated, so rate-limited per route and IP, like the vitrine.
+// Public and unauthenticated, so rate-limited per route, and per account or IP.
 @UseGuards(ThrottlerGuard)
-@Throttle({ register: { limit: 60, ttl: 60_000 } })
+@Throttle({ register: { limit: 60, ttl: 60_000, getTracker: browseTracker } })
+// `ThrottlerGuard` applies every named limit: without this, `payments` (20 a minute) wins.
+@SkipThrottle({ payments: true })
 export class PublicReviewsController {
   constructor(private readonly reviews: ReviewsService) {}
 

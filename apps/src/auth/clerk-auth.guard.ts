@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 
 import { currentRequest } from '../common/logging/request-context';
+import { assertNotBlocked } from './blocked-accounts';
 
 export interface ClerkUser {
   userId: string;
@@ -23,6 +24,12 @@ interface JwtClaims {
   [key: string]: unknown;
 }
 
+/** What the auth guard reads and writes on a request. */
+export interface ClerkRequest {
+  headers: Record<string, string | undefined>;
+  clerkUser?: ClerkUser;
+}
+
 /** Local placeholder from AGENTS.md — skips JWKS verification. */
 // nosemgrep: ajinabraham.njsscan.generic.hardcoded_secrets.node_secret -- public placeholder, not a key
 const CLERK_LOCAL_STUB_SECRET = 'sk_test_placeholder';
@@ -35,24 +42,47 @@ export class ClerkAuthGuard implements CanActivate {
   constructor(private readonly config: ConfigService) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const req = context.switchToHttp().getRequest<{
-      headers: Record<string, string | undefined>;
-      clerkUser?: ClerkUser;
-    }>();
+    const req = context.switchToHttp().getRequest<ClerkRequest>();
 
     assertClerkConfigured(this.config);
 
-    const header = req.headers['authorization'];
-    if (!header || !header.toLowerCase().startsWith('bearer ')) {
+    if (!bearerTokenOf(req)) {
       throw new UnauthorizedException('Missing or invalid Authorization header.');
     }
 
-    req.clerkUser = await resolveClerkUser(header.slice(7).trim(), this.config);
+    req.clerkUser = await clerkUserOf(req, this.config);
     const request = currentRequest();
     if (request) request.userId = req.clerkUser.userId;
     return true;
   }
 }
+
+export function bearerTokenOf(req: ClerkRequest): string | null {
+  const header = req.headers['authorization'];
+  return header?.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : null;
+}
+
+const resolved = new WeakMap<ClerkRequest, Promise<ClerkUser>>();
+
+/**
+ * The verified caller of a request that carries a token. Verified once: the rate limit
+ * asks first, then the guard.
+ */
+export function clerkUserOf(
+  req: ClerkRequest,
+  config: ConfigService,
+): Promise<ClerkUser> {
+  let user = resolved.get(req);
+  if (!user) {
+    user = resolveClerkUser(bearerTokenOf(req) ?? '', config);
+    resolved.set(req, user);
+  }
+  return user;
+}
+
+/** The caller, when `clerkUserOf` has already verified their token on this request. */
+export const knownClerkUserOf = (req: ClerkRequest): Promise<ClerkUser> | undefined =>
+  resolved.get(req);
 
 function assertClerkConfigured(config: ConfigService): string {
   const secret = config.get<string>('clerk.secretKey');
@@ -79,6 +109,7 @@ export async function resolveClerkUser(
   if (!claims?.sub) {
     throw new UnauthorizedException('Token missing subject claim.');
   }
+  assertNotBlocked(claims.sub);
 
   return {
     userId: claims.sub,

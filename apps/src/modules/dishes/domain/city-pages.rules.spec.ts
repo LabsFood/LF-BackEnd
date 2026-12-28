@@ -4,6 +4,7 @@ import {
   homeCityPage,
   namesOf,
   onCityPage,
+  pageArea,
   slugify,
 } from './city-pages.rules';
 
@@ -72,5 +73,80 @@ describe('city pages', () => {
     const chef = { city: 'Lyon', zones: towns('69123') };
     expect(onCityPage('batch-cooker-a-lyon', chef)).toBe(true);
     expect(onCityPage('batch-cooker-a-paris', chef)).toBe(false);
+  });
+
+  describe('the area of a page', () => {
+    const chef = (
+      city: string,
+      regionCode: string,
+      cities: [string, string][],
+      serviceRadiusKm: number | null = null,
+    ) => ({
+      city,
+      serviceRadiusKm,
+      zones: [
+        {
+          regionCode,
+          scope: 'cities' as const,
+          cities: cities.map(([insee, name]) => ({ insee, name })),
+        },
+      ],
+    });
+    const ivy = chef('Nice', '93', [
+      ['06004', 'Antibes'],
+      ['83061', 'Fréjus'],
+      ['99138', 'Monaco'],
+      ['06088', 'Nice'],
+    ]);
+    const sarah = chef('Fréjus', '93', [
+      ['83061', 'Fréjus'],
+      ['83118', 'Saint-Raphaël'],
+    ]);
+
+    it('lists the declared towns once, the ones they live in first', () => {
+      const page = { slug: 'batch-cooker-sur-la-cote-d-azur', name: 'Côte d’Azur' };
+      expect(pageArea(page, [ivy, sarah])).toEqual({
+        regionCode: '93',
+        regionLabel: "Provence-Alpes-Côte d'Azur",
+        wholeRegion: false,
+        cities: ['Fréjus', 'Nice', 'Antibes', 'Saint-Raphaël'],
+        radiusKm: null,
+      });
+    });
+
+    it('keeps Monaco out of the French regions', () => {
+      const page = { slug: 'batch-cooker-a-monaco', name: 'Monaco' };
+      expect(pageArea(page, [ivy])).toMatchObject({
+        regionCode: null,
+        regionLabel: null,
+        cities: ['Monaco'],
+      });
+    });
+
+    it('gives the widest radius of those based in the town', () => {
+      const page = { slug: 'batch-cooker-a-bordeaux', name: 'Bordeaux' };
+      const bordeaux: [string, string][] = [['33063', 'Bordeaux']];
+      expect(
+        pageArea(page, [
+          chef('Bordeaux', '75', bordeaux, 20),
+          chef('BORDEAUX', '75', bordeaux, 35),
+          chef('Pau', '75', bordeaux, 200),
+        ]),
+      ).toMatchObject({ regionCode: '75', cities: ['Bordeaux'], radiusKm: 35 });
+    });
+
+    it('says when one of them covers the whole region', () => {
+      const page = { slug: 'batch-cooker-a-lyon', name: 'Lyon' };
+      const lyon = {
+        city: 'Lyon',
+        serviceRadiusKm: null,
+        zones: [{ regionCode: '84', scope: 'region' as const, cities: [] }],
+      };
+      expect(pageArea(page, [lyon])).toMatchObject({
+        regionLabel: 'Auvergne-Rhône-Alpes',
+        wholeRegion: true,
+        cities: [],
+      });
+    });
   });
 });

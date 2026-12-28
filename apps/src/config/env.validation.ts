@@ -21,10 +21,28 @@ export const envValidationSchema = Joi.object({
   /** Injected by Railway and similar hosts when API_PORT is unset. */
   PORT: Joi.number().port().optional(),
 
+  /**
+   * Serves `/docs` and `/openapi.json`. Unset: on, except where ENVIRONMENT=production.
+   * The develop service runs with ENVIRONMENT=production, so it sets `true`.
+   */
+  API_DOCS_ENABLED: Joi.string().valid('true', 'false').allow('').optional(),
+
   SUPABASE_DB_URL: Joi.string().uri({ scheme: ['postgres', 'postgresql'] }),
+  /**
+   * Per replica. Supabase caps the clients of its pooler (200 on the smallest size):
+   * keep replicas × this under it, with room for a deploy, which doubles them.
+   */
+  DB_POOL_MAX: Joi.number().integer().min(1).max(100).default(30),
   /** Direct Postgres (5432) for `npm run migration:*`. Falls back to SUPABASE_DB_URL locally. */
   SUPABASE_DB_MIGRATION_URL: Joi.string()
     .uri({ scheme: ['postgres', 'postgresql'] })
+    .optional(),
+
+  /** Notifications on the phone. Both keys or none; unset, they are off. */
+  VAPID_PUBLIC_KEY: Joi.string().allow('').optional(),
+  VAPID_PRIVATE_KEY: Joi.string().allow('').optional(),
+  VAPID_SUBJECT: Joi.string()
+    .uri({ scheme: ['mailto', 'https'] })
     .optional(),
 
   /** Optional: messaging falls back to in-process rate limiting and fan-out. */
@@ -47,8 +65,6 @@ export const envValidationSchema = Joi.object({
       then: Joi.string().pattern(CLERK_SECRET_KEY_PATTERN).required(),
     }),
   CLERK_WEBHOOK_SIGNING_SECRET: Joi.string().allow('').optional(),
-  /** Sign-in ticket handed to the frontend after `POST /auth/register`. Keep it short. */
-  CLERK_SIGN_IN_TOKEN_TTL_SECONDS: Joi.number().min(600).max(6000).default(3600),
 
   /** Rate limit for the public registration endpoint. */
   REGISTER_THROTTLE_TTL_MS: Joi.number().min(1000).default(3_600_000),
@@ -207,6 +223,8 @@ export const envValidationSchema = Joi.object({
   SAS_LEGAL_NAME: Joi.string().trim().max(255).allow('').optional(),
   SAS_SIREN: Joi.string().trim().max(14).allow('').optional(),
   SAS_ADDRESS: Joi.string().trim().max(255).allow('').optional(),
+  /** Printed on the batch cookers' subscription invoices. */
+  SAS_VAT_NUMBER: Joi.string().trim().max(20).allow('').optional(),
   /**
    * E-invoicing through a platform approved by the DGFiP (plateforme agréée). `none`
    * (default): nothing is sent. `b2brouter`: needs the key and account below.
@@ -235,6 +253,7 @@ export const envValidationSchema = Joi.object({
   BREVO_TPL_APPLICATION_REJECTED: Joi.number().optional(),
   BREVO_TPL_APPLICATION_APPROVED: Joi.number().optional(),
   BREVO_TPL_SIGN_IN_LINK: Joi.number().optional(),
+  BREVO_TPL_CLIENT_SIGN_IN_LINK: Joi.number().optional(),
   BREVO_TPL_DOCUMENT_EXPIRING: Joi.number().optional(),
   BREVO_TPL_CHEF_SUSPENDED: Joi.number().optional(),
   BREVO_TPL_SOURCE_CHANGED: Joi.number().optional(),
@@ -247,6 +266,7 @@ export const envValidationSchema = Joi.object({
   // Budget IA: one key per poste (`<PROVIDER>_API_KEY_<POSTE>`), the bare key as fallback.
   MISTRAL_API_KEY: Joi.string().allow('').optional(),
   MISTRAL_API_KEY_RECETTES: Joi.string().allow('').optional(),
+  MISTRAL_API_KEY_PLANIFICATEUR: Joi.string().allow('').optional(),
   ANTHROPIC_API_KEY: Joi.string().allow('').optional(),
   ANTHROPIC_API_KEY_RECETTES: Joi.string().allow('').optional(),
   BREVO_WEBHOOK_TOKEN: Joi.string().min(24).optional(),
@@ -268,6 +288,7 @@ export const envValidationSchema = Joi.object({
   BREVO_TPL_BOOKING_WITHDRAWAL_ADMIN: Joi.number().optional(),
   BREVO_TPL_BOOKING_REQUEST_CHEF: Joi.number().optional(),
   BREVO_TPL_BOOKING_REQUEST_DECLINED: Joi.number().optional(),
+  BREVO_TPL_BOOKING_CARD_NOT_SAVED: Joi.number().optional(),
   BREVO_TPL_BOOKING_CHARGE_FAILED: Joi.number().optional(),
   BREVO_TPL_BOOKING_CESU_REMINDER: Joi.number().optional(),
   BREVO_TPL_REVIEW_INVITE: Joi.number().optional(),

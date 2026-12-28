@@ -15,7 +15,7 @@ Monolithic **NestJS** API (REST + OpenAPI/Swagger), containerised with Docker, s
 | Repo path        | [`apps/`](./apps/) — NestJS source (`apps/src/`)                       |
 
 > **Node version.** Every stage of [`apps/Dockerfile`](./apps/Dockerfile), `.nvmrc` and `apps/.nvmrc`
-> pin the same Node (24.23.0), so nvm, the CI lint and test job and the image all run it. CI fails
+> pin the same Node (24.24.0), so nvm, the CI lint and test job and the image all run it. CI fails
 > if they disagree, and Dependabot opens the PR for each new `node:24` image.
 
 ## Authentication & roles
@@ -45,7 +45,7 @@ Monolithic **NestJS** API (REST + OpenAPI/Swagger), containerised with Docker, s
 | ----------------------- | -------------------------------------------------------------------- |
 | `Reservation` (spec)    | Keep **`bookings`** table/module naming                              |
 | `provider` (legacy)     | Migrated to **`chef`** (E1)                                          |
-| Spec email/password JWT | **Clerk** remains the auth source; the API owns sign-up (`POST /auth/register`), never sign-in |
+| Spec email/password JWT | **Clerk** remains the auth source; Clerk owns sign-up and sign-in; the API creates batch cooker accounts from a candidature |
 | Spec Prisma examples    | **Prisma** is the ORM (TypeORM removed)                              |
 
 ## Runtime flow

@@ -9,18 +9,27 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { CARD_ONLY_OUTSIDE_FRANCE } from '../../common/commune.rules';
 import { cardOnlyForClient } from '../users/french-tax-resident';
 import { AuditService } from '../../common/audit/audit.service';
+import { withJobLease } from '../../common/jobs/job-lease';
+import { MonitoredCron } from '../../common/jobs/monitored-cron';
+import { parisToday, ymd } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { TAX_CREDIT_BPS } from '../platform-settings/pricing.constants';
 import { UsersService } from '../users/users.service';
 import { CommissionDebitsService } from './commission-debits.service';
 import { cesuCollector } from './cesu-collector';
-import { advanceAccepted, cesuAccepted, sasCollects, sasSapSet } from './chef-cesu-info';
+import {
+  advanceAccepted,
+  cardAccepted,
+  cesuAccepted,
+  sasCollects,
+  sasSapSet,
+} from './chef-cesu-info';
+import { discountShare } from '../codes/domain/codes.rules';
 import { commissionForPayment } from './commission-policy';
 import { commissionDueAutomatically } from './domain/urssaf-mode.rules';
 import {
@@ -39,11 +48,16 @@ import { UrssafPaymentRequestsService } from './urssaf-payment-requests.service'
 import { UrssafRegistrationService } from './urssaf-registration.service';
 import { invoicesUploaded } from './legacy-invoicing';
 import { assertMethodCombinable } from './payment-mix';
+import { PaymentIncidentsService } from './payment-incidents.service';
 import { PaymentsService } from './payments.service';
-import { htOf, SERVICE_VAT_RATE_BPS, withheldCommission } from './payouts/net-price';
+import { htOf, withheldCommission } from './payouts/net-price';
+import { serviceVatRateBps } from './payouts/service-vat';
 import { sasIdentity } from './sas-identity';
 
 const BPS = 10_000;
+
+/** Under the 30 minutes between two runs, above the longest one. */
+const URSSAF_LEASE_MS = 25 * 60_000;
 
 const BOOKING_PAY_INCLUDE = {
   chefProfile: {
@@ -153,6 +167,7 @@ export class BookingPaymentsService {
     private readonly registration: UrssafRegistrationService,
     private readonly requests: UrssafPaymentRequestsService,
     private readonly payments: PaymentsService,
+    private readonly incidents: PaymentIncidentsService,
   ) {}
 
   /**
@@ -210,7 +225,7 @@ export class BookingPaymentsService {
           where: {
             bookingId: booking.id,
             purpose: 'service',
-            method: { not: 'avance_immediate' },
+            method: { notIn: ['avance_immediate', 'carte_cadeau'] },
             status: { not: 'failed' },
             NOT: { method: 'cb', status: 'pending' },
           },
@@ -244,7 +259,7 @@ export class BookingPaymentsService {
         debitedLaterCents: afterTaxCredit(remaining),
       });
     }
-    if (chef.stripeAccountId && chef.stripeChargesEnabled && chef.stripePayoutsEnabled) {
+    if (cardAccepted(chef)) {
       methods.push({
         id: 'card',
         available: !cesuPending,
@@ -266,6 +281,8 @@ export class BookingPaymentsService {
       });
     }
 
+    const vatRateBps = serviceVatRateBps();
+    const htCents = htOf(coverage.amountTtcCents, vatRateBps);
     return {
       bookingId: booking.id,
       reference: booking.reference,
@@ -274,7 +291,7 @@ export class BookingPaymentsService {
       startsAt: booking.startsAt,
       status: await this.state(booking, coverage.fullyCovered),
       // The day the prestation ends is the day its payment falls due.
-      dueAt: booking.endsAt.toISOString().slice(0, 10),
+      dueAt: ymd(parisToday(booking.endsAt)),
       amounts: {
         totalCents: coverage.amountTtcCents,
         paidCents: coverage.coveredAmountCents,
@@ -284,11 +301,9 @@ export class BookingPaymentsService {
           : coverage.amountTtcCents - afterTaxCredit(coverage.amountTtcCents),
         // The HT / VAT split of the total, made as the invoice will make it (`htOf`,
         // rate in force): the screen shows it before payment and never computes it.
-        htCents: htOf(coverage.amountTtcCents, SERVICE_VAT_RATE_BPS),
-        vatCents:
-          Math.max(0, coverage.amountTtcCents) -
-          htOf(coverage.amountTtcCents, SERVICE_VAT_RATE_BPS),
-        vatRateBps: SERVICE_VAT_RATE_BPS,
+        htCents,
+        vatCents: Math.max(0, coverage.amountTtcCents) - htCents,
+        vatRateBps,
         currency: booking.currency.toLowerCase(),
       },
       methods,
@@ -452,7 +467,11 @@ export class BookingPaymentsService {
               chefProfileId: chef.id,
               // « Prix net »: the SAS receives this money and keeps its part when it
               // pays the batch cooker, so nothing is invoiced to them or debited.
-              ...withheldCommission(amountTtc, commission.rateBps),
+              ...withheldCommission(
+                amountTtc,
+                commission.rateBps,
+                discountShare(booking, amountTtc),
+              ),
               status: 'pending',
             },
           },
@@ -601,16 +620,25 @@ export class BookingPaymentsService {
 
   /** Every 30 min, with the API: sends the deferred requests and settles the answers. */
   @Cron(CronExpression.EVERY_30_MINUTES, { name: 'urssaf-payments-refresh' })
-  @SentryCron('urssaf-payments-refresh', {
+  @MonitoredCron('urssaf-payments-refresh', {
     checkinMargin: 10,
     maxRuntime: 10,
     failureIssueThreshold: 2,
   })
-  refreshUrssafPayments(): Promise<Record<string, number>> {
-    return this.requests.refreshPending((paymentId, outcome, reason) =>
-      this.recordUrssafOutcome(paymentId, outcome, reason),
+  async refreshUrssafPayments(): Promise<Record<string, number>> {
+    // One replica at a time: a request goes to URSSAF before its reference is written.
+    const counts = await withJobLease(
+      this.prisma,
+      'urssaf-payments-refresh',
+      URSSAF_LEASE_MS,
+      () =>
+        this.requests.refreshPending((paymentId, outcome, reason) =>
+          this.recordUrssafOutcome(paymentId, outcome, reason),
+        ),
     );
+    return counts ?? { skipped: 1 };
   }
+
   /**
    * After a session invoice is uploaded: its immediate-advance request, held for it,
    * goes to URSSAF now rather than at the next run of the job. Never throws.
@@ -749,7 +777,6 @@ export class BookingPaymentsService {
         client: { select: { id: true, fullName: true, email: true } },
       },
       orderBy: [{ status: 'asc' }, { requestedAt: 'desc' }],
-      take: 200,
     });
     return links.map((link) => ({
       ...this.linkView(link),
@@ -839,6 +866,8 @@ export class BookingPaymentsService {
         message: 'Only a request URSSAF paid can be taken back.',
       });
     }
+    // The prestation is due again and will be paid out again: this net goes back.
+    await this.incidents.recordReprise(payment, reason.trim());
     const credit = payment.commission
       ? await this.commissionDebits.creditCommission(payment.commission.id, reason.trim())
       : null;
@@ -899,7 +928,6 @@ export class BookingPaymentsService {
         },
       },
       orderBy: { createdAt: 'desc' },
-      take: 200,
     });
     const uploaded = invoicesUploaded(this.config);
     return payments.map((payment) => {

@@ -63,7 +63,7 @@ const CIRCUIT_NOTE =
 /**
  * Public route, deliberately without `ClerkAuthGuard` at class level. Adding it here
  * would force the guard onto every other method individually, where one missed decorator
- * silently exposes a protected route — the same split as `PublicUsersController`.
+ * silently exposes a protected route.
  */
 @ApiTags('Payments')
 @Controller('chefs')

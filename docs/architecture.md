@@ -21,7 +21,7 @@ Frontend apps (`batchcooking-web`, `labsfood-web`, the admin console) consume th
 | Topic             | Decision                                                                                             | Notes                                                                                      |
 | ----------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | ORM               | **Prisma**                                                                                           | `PrismaService` + `apps/prisma/schema.prisma`                                              |
-| Auth              | **Clerk**                                                                                            | Sign-up via `POST /auth/register`; no password login routes; Clerk JWT on protected routes |
+| Auth              | **Clerk**                                                                                            | Sign-up and sign-in at Clerk; no password routes here; Clerk JWT on protected routes |
 | Booking aggregate | **`bookings`**                                                                                       | Spec “reservation” maps to existing booking module/table naming                            |
 | Chef role         | **`chef`** replaces `provider`                                                                       | E1 migration landed; `provider_id` columns kept for compatibility                          |
 | Calendar / chat   | **In-house calendar** (`modules/calendar`), no external provider; chat is in-house (`modules/messaging`), Stream dropped | One thread per client and chef pair, plus support; see AGENTS.md                           |
@@ -54,7 +54,7 @@ apps/src/
 ├── redis/                     # optional connection (REDIS_URL), in-process fallback
 └── modules/
     ├── health/                # GET /health, GET /ready
-    ├── users/                 # /auth/register, /me, /me/profile, /me/chef-profile, /me/avatar, /admin/users, /admin/clients, /admin/chefs
+    ├── users/                 # /me, /me/profile, /me/chef-profile, /me/avatar, /admin/users, /admin/clients, /admin/chefs
     ├── chef-onboarding/       # candidatures, KYC documents, referentials, daily dossier job (FLOW-01)
     ├── dishes/                # chef dishes and menus, public vitrine, moderation, recipe sheet and shopping list (FLOW-02)
     ├── catalog/               # admin meals/menu-weeks/formules (Lab's Food content)
@@ -77,7 +77,7 @@ Modules below are the NestJS boundaries the specs call for, with where each one 
 
 | Module           | Responsibility                                        | Status / primary routes                                                          |
 | ---------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `auth`           | Clerk session bridge, role resolution                 | **Done** — Clerk + `UsersService` upsert; `POST /auth/register`                  |
+| `auth`           | Clerk session bridge, role resolution                 | **Done** — Clerk + `UsersService` upsert                                          |
 | `users`          | User row + **client profile** (CRM fields)            | **Done** — `GET/PATCH /me/profile`, `/admin/clients`, account deletion (`DELETE /me`, `DELETE /admin/users/:id`); GDPR export and account settings to do |
 | `catalog`        | Meals, weekly menu, formules                          | **Done** — admin meals/menu-weeks/formules                                       |
 | `bookings`       | Session lifecycle, reference `LF-…`, meals on booking | **Done** — creation (`pending`) and follow-up on `/me/bookings`, `/chef/bookings`, `/admin/bookings` |
@@ -156,7 +156,7 @@ A `confirmed` booking moves when one side proposes a new start with a reason (`P
   when proposed and when confirmed. Bells: `booking.reschedule_proposed[_late]`, `_accepted`, `_declined`, `_expired`.
 - Accepted: the time fields change, the price and the payments stay; the list and groceries reminders run again; the
   « à manger avant » dates set by hand go; a menu already frozen stays frozen (`bookings.menu_frozen_at`); a groceries
-  hold not yet spent is released and placed again at the new lock (`GroceriesService.realignMoved`, via
+  hold not yet spent is released and placed again at the new lock (`GroceryHoldsService.realignMoved`, via
   `grocery_runs.hold_starts_at`), bought groceries are captured as planned.
 - **The team moves it as often as needed** (MajorD 17/12): `PATCH /admin/bookings/:id` with a new `startsAt`
   (and `rescheduleReason`, `rescheduleReasonNote`) on a pending or confirmed booking applies at once, with the same
@@ -300,7 +300,7 @@ flowchart TB
 
 ```
 
-Every route needs a Clerk bearer token unless listed as public; `/admin/*` additionally requires the persisted `admin` role. Public: `/health`, `/ready`, `POST /auth/register`, `POST /chef-applications`, `POST /contact-messages`, `GET /referentials/*`, `GET /menus/week`, `GET /chefs/:id`, `GET /chefs/:id/showcase`, `GET /chefs/:id/availability`, `GET /chefs/:chefProfileId/cesu-info`, `GET /calendar/feed/:token.ics` (the token is the secret), and the two webhooks.
+Every route needs a Clerk bearer token unless listed as public; `/admin/*` additionally requires the persisted `admin` role. Public: `/health`, `/ready`, `POST /chef-applications`, `POST /contact-messages`, `GET /referentials/*`, `GET /menus/week`, `GET /chefs/:id`, `GET /chefs/:id/showcase`, `GET /chefs/:id/availability`, `GET /chefs/:chefProfileId/cesu-info`, `GET /calendar/feed/:token.ics` (the token is the secret), and the two webhooks.
 
 `POST /webhooks/clerk` and `POST /webhooks/stripe` are public but **signature-verified** against the raw request bytes (Svix and Stripe respectively). The Fastify `preParsing` hook in `apps/src/main.ts` captures the raw body for the paths listed in `apps/src/auth/fastify-raw-body.ts` — a re-serialised JSON body would fail verification.
 
@@ -328,7 +328,7 @@ Swagger (`/docs`) is the complete, current list. By area:
 | Area                    | Routes                                                                                                   | Auth                    |
 | ----------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------- |
 | Health                  | `GET /health`, `GET /ready`                                                                              | public                  |
-| Account                 | `POST /auth/register`; `GET /thisUser`, `GET\|DELETE /me`, `/me/profile`, `/me/chef-profile`, `/me/avatar` | public; Clerk           |
+| Account                 | `GET /thisUser`, `GET\|DELETE /me`, `/me/profile`, `/me/chef-profile`, `/me/avatar` | public; Clerk           |
 | Chef onboarding         | `/chef-applications`, `/me/chef-application`, `/me/chef-documents`, `/referentials/*`                    | public; Clerk           |
 | Dishes & menus          | `/me/dishes`, `/me/menus`, `/me/showcase`, `/me/suggestions`, `/me/offers`, `/menus/week`, `/chefs/:id`  | Clerk; public           |
 | Missions                | `/chef-missions/:id/*`, `GET /me/culinary-map`                                                           | Clerk                   |

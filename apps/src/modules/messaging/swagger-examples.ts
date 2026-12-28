@@ -56,6 +56,10 @@ export const CONVERSATION_DETAIL_EXAMPLE = {
     allergies: ['gluten'],
     dietaryPreferences: ['végétarien'],
     kitchenNotes: 'Four à chaleur tournante, pas de robot.',
+    kitchen: [
+      { code: 'oven', label: 'Four', available: true },
+      { code: 'blender', label: 'Robot ou mixeur', available: false },
+    ],
   },
 };
 

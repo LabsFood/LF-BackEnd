@@ -1,3 +1,5 @@
+import { lockNumbering } from '../../common/numbering';
+import { parisYear } from '../../common/paris-time';
 import {
   ConflictException,
   Injectable,
@@ -791,7 +793,10 @@ export class CommissionDebitsService {
    * authoritative record.
    */
   private async createInvoice(
-    tx: Pick<Prisma.TransactionClient, 'commissionInvoice' | 'commission'>,
+    tx: Pick<
+      Prisma.TransactionClient,
+      'commissionInvoice' | 'commission' | '$executeRaw'
+    >,
     chefProfileId: string,
     lines: CommissionForInvoice[],
     period?: { start: Date; end: Date },
@@ -825,7 +830,7 @@ export class CommissionDebitsService {
    * nothing is debited.
    */
   private async deductCredits(
-    tx: Pick<Prisma.TransactionClient, 'commissionInvoice'>,
+    tx: Pick<Prisma.TransactionClient, 'commissionInvoice' | '$executeRaw'>,
     invoice: CommissionInvoice,
   ): Promise<CommissionInvoice> {
     const open = await tx.commissionInvoice.findMany({
@@ -927,9 +932,10 @@ export class CommissionDebitsService {
 
   /** `LF-COM-<year>-NNNN`, the one numbering scheme for facture B. */
   private async nextInvoiceNumber(
-    tx: Pick<Prisma.TransactionClient, 'commissionInvoice'>,
+    tx: Pick<Prisma.TransactionClient, 'commissionInvoice' | '$executeRaw'>,
   ): Promise<string> {
-    const prefix = `${this.invoicePrefix}-${new Date().getUTCFullYear()}-`;
+    await lockNumbering(tx, 'commission-invoice');
+    const prefix = `${this.invoicePrefix}-${parisYear()}-`;
     const count = await tx.commissionInvoice.count({
       where: { invoiceNumber: { startsWith: prefix } },
     });
@@ -937,9 +943,8 @@ export class CommissionDebitsService {
   }
 
   /**
-   * Counting invoices to number the next one races with a concurrent issue. The unique
-   * index is what actually enforces the sequence; this retries the loser rather than
-   * failing a legitimate invoice.
+   * `lockNumbering` makes concurrent issues wait for each other; the unique index is what
+   * enforces the sequence, and this retries rather than fail a legitimate invoice.
    */
   private async withInvoiceNumberRetry<T>(run: () => Promise<T>): Promise<T> {
     for (let attempt = 0; attempt < 3; attempt += 1) {

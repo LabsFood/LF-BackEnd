@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { PushModule } from '../push/push.module';
 import { UsersModule } from '../users/users.module';
 import { AdminConversationsController } from './admin-conversations.controller';
 import { MeConversationsController } from './me-conversations.controller';
@@ -16,7 +17,7 @@ import { MessagingService } from './services/messaging.service';
  * REST to read and write, a listen-only WebSocket for what arrives meanwhile.
  */
 @Module({
-  imports: [UsersModule],
+  imports: [UsersModule, PushModule],
   controllers: [MeConversationsController, AdminConversationsController],
   providers: [
     MessagingService,

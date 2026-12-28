@@ -138,7 +138,9 @@ export class AdminUrssafTrackingController {
     description:
       '`state`: `to_register`, `registration_failed` (last method 010 failed), ' +
       '`pending` (registered, the client has not accepted URSSAF’s email), `active`, ' +
-      '`blocked`. `counts` gives every state for the filter. 20 rows a page.',
+      '`blocked`. With `withMissing=true`, also `form_missing`: the clients who have not ' +
+      'filled the form (`dossierFilledAt` null). `askedAt`: the last reminder the team ' +
+      'sent. `counts` gives every state for the filter. 20 rows a page.',
   })
   @ApiOkResponse({
     example: {
@@ -166,6 +168,8 @@ export class AdminUrssafTrackingController {
             httpStatus: 500,
             outcome: 'failed',
           },
+          askedAt: null,
+          registrationRequestedAt: null,
         },
       ],
       total: 12,
@@ -173,6 +177,7 @@ export class AdminUrssafTrackingController {
       pageSize: 20,
       counts: {
         all: 12,
+        form_missing: 0,
         to_register: 1,
         registration_failed: 1,
         pending: 2,

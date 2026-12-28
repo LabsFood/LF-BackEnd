@@ -1,8 +1,10 @@
-import { netPrice, SERVICE_VAT_RATE_BPS } from '../../payments/payouts/net-price';
+import { netPrice } from '../../payments/payouts/net-price';
+import { serviceVatRateBps } from '../../payments/payouts/service-vat';
 import {
   expressDecisionBlock,
   offerDishLines,
   parisToday,
+  priceFromClient,
   priceOffer,
   slotWindow,
 } from './quote.rules';
@@ -34,10 +36,10 @@ describe('quote rules', () => {
     it('is the exact inverse of the payout, to the cent', () => {
       for (const rate of [0, 1000, 1500, 2000]) {
         for (let net = 1_000; net <= 60_000; net += 7) {
-          const { clientPriceCents } = priceOffer(net, rate, SERVICE_VAT_RATE_BPS);
+          const { clientPriceCents } = priceOffer(net, rate, serviceVatRateBps());
           const paid = netPrice({
             amountTtcCents: clientPriceCents,
-            vatRateBps: SERVICE_VAT_RATE_BPS,
+            vatRateBps: serviceVatRateBps(),
             commissionRateBps: rate,
             cesuFeeBps: 0,
           });
@@ -58,6 +60,29 @@ describe('quote rules', () => {
         clientPriceCents: 12_345,
         commissionCents: 0,
       });
+    });
+  });
+
+  describe('priceFromClient', () => {
+    it('takes VAT, then the Lab’s Food part, out of what the client pays', () => {
+      expect(priceFromClient(16_500, 1500, 1000)).toEqual({
+        netCents: 12_750,
+        clientPriceCents: 16_500,
+        vatRateBps: 1000,
+        vatCents: 1_500,
+        commissionCents: 2_250,
+        afterTaxCreditCents: 8_250,
+      });
+    });
+
+    it('keeps the price typed, to the cent, and agrees with the other way', () => {
+      for (let ttc = 1_000; ttc < 40_000; ttc += 13) {
+        const price = priceFromClient(ttc, 1500, serviceVatRateBps());
+        expect(price.clientPriceCents).toBe(ttc);
+        expect(price.netCents + price.commissionCents + price.vatCents).toBe(ttc);
+        const back = priceOffer(price.netCents, 1500, serviceVatRateBps());
+        expect(Math.abs(back.clientPriceCents - ttc)).toBeLessThanOrEqual(1);
+      }
     });
   });
 

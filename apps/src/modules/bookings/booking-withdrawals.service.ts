@@ -6,7 +6,8 @@ import { DAY_MS } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { changedMeanwhile } from '../dishes/dishes.service';
-import { coveredAmount } from '../payments/payment-settlement';
+import { COVERING_PAYMENT, netReceivedCents } from '../payments/payment-settlement';
+import { BookingCodesService } from '../codes/booking-codes.service';
 import { UsersService } from '../users/users.service';
 import { BookingAlertsService } from './booking-alerts.service';
 import { BookingsMailer } from './bookings.mailer';
@@ -31,7 +32,10 @@ const WITHDRAWAL_SELECT = {
   // How the money came in, for the refund by hand.
   payments: {
     // The prestation's: a courses hold is released when the booking is cancelled.
-    where: { status: { in: ['pending', 'succeeded'] }, purpose: 'service' },
+    where: {
+      purpose: 'service',
+      OR: [{ status: 'pending' }, ...COVERING_PAYMENT.OR],
+    },
     select: { method: true },
   },
 } satisfies Prisma.BookingSelect;
@@ -52,6 +56,7 @@ export class BookingWithdrawalsService {
     private readonly mailer: BookingsMailer,
     private readonly audit: AuditService,
     private readonly alerts: BookingAlertsService,
+    private readonly bookingCodes: BookingCodesService,
   ) {}
 
   /** `POST /me/bookings/{id}/withdrawal`: the « Confirmer la rétractation » step. */
@@ -69,7 +74,7 @@ export class BookingWithdrawalsService {
     }
 
     const now = new Date();
-    const paidCents = await coveredAmount(this.prisma, id);
+    const paidCents = await netReceivedCents(this.prisma, id);
     const withdrawal = withdrawalFor(booking, paidCents, now);
     if (withdrawal.refusal) throw withdrawalRefused(withdrawal.refusal);
 
@@ -85,6 +90,7 @@ export class BookingWithdrawalsService {
         },
       })
       .catch(changedMeanwhile);
+    await this.bookingCodes.onCancelled(id);
 
     const facts = {
       paidCents,

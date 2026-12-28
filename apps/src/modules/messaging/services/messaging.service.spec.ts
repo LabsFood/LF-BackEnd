@@ -9,6 +9,7 @@ import { BrevoService } from '../../../integrations/brevo.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { UsersService } from '../../users/users.service';
 import { CONTACT_MASK } from '../domain/contact-detector';
+import { PushService } from '../../push/push.service';
 import { MessagingEventsService } from './messaging-events.service';
 import { MessagingRateLimiter } from './messaging-rate-limiter';
 import { MessagingStorageService } from './messaging-storage.service';
@@ -93,7 +94,11 @@ describe('MessagingService', () => {
     conversationParticipant: { updateMany: jest.Mock };
   };
   let prisma: {
-    conversationParticipant: { findUnique: jest.Mock; update: jest.Mock };
+    conversationParticipant: {
+      findUnique: jest.Mock;
+      findMany: jest.Mock;
+      update: jest.Mock;
+    };
     booking: { findMany: jest.Mock };
     quote: { findMany: jest.Mock };
     message: { findFirst: jest.Mock; findMany: jest.Mock };
@@ -101,6 +106,7 @@ describe('MessagingService', () => {
     $transaction: jest.Mock;
   };
   let storage: { pathFor: jest.Mock; statObject: jest.Mock; createUploadUrl: jest.Mock };
+  let push: { enabled: boolean; send: jest.Mock; tellTeam: jest.Mock };
   let rateLimiter: { assertCanSend: jest.Mock };
   let events: { publish: jest.Mock };
   let brevo: { sendTemplate: jest.Mock; templates: Record<string, number> };
@@ -129,7 +135,11 @@ describe('MessagingService', () => {
       conversationParticipant: { updateMany: jest.fn() },
     };
     prisma = {
-      conversationParticipant: { findUnique: jest.fn(), update: jest.fn() },
+      conversationParticipant: {
+        findUnique: jest.fn(),
+        findMany: jest.fn().mockResolvedValue([]),
+        update: jest.fn(),
+      },
       booking: { findMany: jest.fn().mockResolvedValue([booking('confirmed', 100)]) },
       quote: { findMany: jest.fn().mockResolvedValue([]) },
       message: {
@@ -165,6 +175,11 @@ describe('MessagingService', () => {
       get: jest.fn((key: string, fallback?: string) => settings[key] ?? fallback),
     };
 
+    push = {
+      enabled: false,
+      send: jest.fn().mockResolvedValue(undefined),
+      tellTeam: jest.fn(),
+    };
     service = new MessagingService(
       prisma as unknown as PrismaService,
       users as unknown as UsersService,
@@ -173,6 +188,7 @@ describe('MessagingService', () => {
       events as unknown as MessagingEventsService,
       brevo as unknown as BrevoService,
       config as unknown as ConfigService,
+      push as unknown as PushService,
     );
   });
 
@@ -436,6 +452,27 @@ describe('MessagingService', () => {
           mimeType: 'image/jpeg',
         },
       ]);
+    });
+  });
+
+  describe('on the phone of the other person', () => {
+    it('says who wrote, never what', async () => {
+      asParticipant(conversation(), 'client');
+      push.enabled = true;
+      prisma.conversationParticipant.findMany.mockResolvedValue([
+        { userId: CHEF_USER, user: { role: 'chef' } },
+      ]);
+
+      await service.sendMessage('clerk_1', CONVERSATION, { body: 'Je suis allergique' });
+      await new Promise((r) => setImmediate(r));
+
+      expect(push.send).toHaveBeenCalledTimes(1);
+      const [userId, topic, notice] = push.send.mock.calls[0];
+      expect(userId).toBe(CHEF_USER);
+      expect(topic).toBe('messages');
+      expect(notice.url).toBe(`/espace-chef/messagerie?c=${CONVERSATION}`);
+      expect(notice.body).toMatch(/vous a écrit\.$/);
+      expect(JSON.stringify(notice)).not.toContain('allergique');
     });
   });
 

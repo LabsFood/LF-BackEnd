@@ -31,12 +31,18 @@ function setup(attempts: object[]) {
     {} as PaymentInvoicesService,
     {} as ChefPayoutsService,
     {} as unknown as CancellationFeesService,
+    {
+      recordRefund: jest.fn(),
+      recordReprise: jest.fn(),
+      lostToDisputes: jest.fn().mockResolvedValue(0),
+    } as never,
   );
   return { service, client, tx };
 }
 
 const page = {
   id: 'p1',
+  status: 'pending',
   stripePaymentIntentId: null,
   metadata: { checkoutSessionId: 'cs_1' },
 };
@@ -86,7 +92,12 @@ describe('PaymentsService.closeOpenCardAttempts', () => {
   });
 
   it('cancels an unconfirmed intent, refuses one being paid', async () => {
-    const intentRow = { id: 'p2', stripePaymentIntentId: 'pi_1', metadata: null };
+    const intentRow = {
+      id: 'p2',
+      status: 'pending',
+      stripePaymentIntentId: 'pi_1',
+      metadata: null,
+    };
 
     const open = setup([intentRow]);
     open.client.paymentIntents.retrieve.mockResolvedValue({

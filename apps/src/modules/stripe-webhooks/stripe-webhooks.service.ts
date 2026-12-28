@@ -8,9 +8,14 @@ import type Stripe from 'stripe';
 
 import { StripeService } from '../../integrations/stripe.service';
 import { BookingRequestsService } from '../bookings/booking-requests.service';
-import { GroceriesService } from '../groceries/groceries.service';
+import { SubscriptionBillingService } from '../chef-subscriptions/subscription-billing.service';
+import { GiftCardSalesService } from '../codes/gift-card-sales.service';
+import { GroceryHoldsService } from '../groceries/grocery-holds.service';
+import { GroceryDisputesService } from '../groceries/grocery-disputes.service';
+import { GroceryCardService } from '../groceries/grocery-card.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CommissionDebitsService } from '../payments/commission-debits.service';
+import { PaymentIncidentsService } from '../payments/payment-incidents.service';
 import { idOf, PaymentsService } from '../payments/payments.service';
 import { SepaMandatesService } from '../payments/sepa-mandates.service';
 import { StripeConnectService } from '../payments/stripe-connect.service';
@@ -18,8 +23,8 @@ import { StripeConnectService } from '../payments/stripe-connect.service';
 /**
  * Subscribed on the endpoint, nothing to record: intermediate states whose outcome arrives
  * as its own event (`…succeeded`, `…payment_failed`, `…setup_failed`), or Stripe Billing,
- * which this platform does not use — facture B is numbered by the API, not by Stripe
- * invoices. Acknowledged with a 200 so Stripe does not retry them.
+ * which this platform does not use: facture B and the batch cookers' subscriptions are
+ * charged and numbered by the API, not by Stripe invoices. Acknowledged with a 200 so Stripe does not retry them.
  */
 const ACKNOWLEDGED_TYPES = new Set<string>([
   // A service card intent has nothing to record here; a courses one is routed above.
@@ -44,8 +49,13 @@ export class StripeWebhooksService {
     private readonly sepaMandates: SepaMandatesService,
     private readonly commissionDebits: CommissionDebitsService,
     private readonly prisma: PrismaService,
-    private readonly groceries: GroceriesService,
+    private readonly holds: GroceryHoldsService,
+    private readonly disputes: GroceryDisputesService,
+    private readonly cards: GroceryCardService,
     private readonly bookingRequests: BookingRequestsService,
+    private readonly subscriptions: SubscriptionBillingService,
+    private readonly giftCards: GiftCardSalesService,
+    private readonly incidents: PaymentIncidentsService,
   ) {}
 
   /**
@@ -63,15 +73,19 @@ export class StripeWebhooksService {
     // grocery flow, told apart by its payment row — never by metadata.
     if (
       event.type.startsWith('payment_intent.') &&
-      (await this.groceries.isCoursesIntent(
-        (event.data.object as Stripe.PaymentIntent).id,
-      ))
+      (await this.holds.isCoursesIntent((event.data.object as Stripe.PaymentIntent).id))
     ) {
-      await this.groceries.handleCoursesIntent(
+      await this.holds.handleCoursesIntent(
         event.type,
         event.data.object as Stripe.PaymentIntent,
       );
       return;
+    }
+    // A subscription or a gift card: their intents always carry their purpose.
+    if (event.type.startsWith('payment_intent.')) {
+      const intent = event.data.object as Stripe.PaymentIntent;
+      if (await this.subscriptions.handleIntent(event.type, intent)) return;
+      if (await this.giftCards.handleIntent(event.type, intent)) return;
     }
     switch (event.type) {
       case 'payment_intent.processing':
@@ -100,7 +114,9 @@ export class StripeWebhooksService {
         return;
       }
       case 'charge.dispute.created': {
-        if (await this.groceries.handleDispute('created', event.data.object)) return;
+        if (await this.disputes.handleDispute('created', event.data.object)) return;
+        if (await this.giftCards.handleDispute(event.data.object)) return;
+        if (await this.incidents.handleDispute('created', event.data.object)) return;
         const debit = await this.debitForDispute(event.data.object);
         if (debit) {
           await this.commissionDebits.handleDebitDisputed(debit);
@@ -108,7 +124,8 @@ export class StripeWebhooksService {
         return;
       }
       case 'charge.dispute.closed': {
-        if (await this.groceries.handleDispute('closed', event.data.object)) return;
+        if (await this.disputes.handleDispute('closed', event.data.object)) return;
+        if (await this.incidents.handleDispute('closed', event.data.object)) return;
         const debit = await this.debitForDispute(event.data.object);
         if (debit) {
           await this.commissionDebits.handleDebitDisputeClosed(debit, event.data.object);
@@ -125,14 +142,15 @@ export class StripeWebhooksService {
         // A booking's card (CGV 7.2), a client's grocery card (lot 6), else a SEPA mandate.
         if (await this.bookingRequests.handleSetupIntentSucceeded(event.data.object))
           return;
-        if (await this.groceries.handleSetupIntentSucceeded(event.data.object)) return;
+        if (await this.cards.handleSetupIntentSucceeded(event.data.object)) return;
         await this.sepaMandates.handleSetupIntentSucceeded(event.data.object);
         return;
       case 'mandate.updated':
         await this.commissionDebits.handleMandateUpdated(event.data.object);
         return;
       case 'setup_intent.setup_failed': {
-        // The chef saw the error on the Stripe page and can sign again; the mandate row
+        if (await this.bookingRequests.handleSetupIntentFailed(event.data.object)) return;
+        // A chef's mandate: they saw the error on the Stripe page and can sign again; the mandate row
         // is left as it was. Logged so repeated failures for one chef show up.
         const intent = event.data.object;
         this.logger.warn({

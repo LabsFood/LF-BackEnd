@@ -63,6 +63,8 @@ function lists(
     },
     // No saved aisle list: the defaults, in store order.
     platformSetting: { findUnique: jest.fn(async () => null) },
+    // The menu the booking came from, when it came from one.
+    mealPlan: { findUnique: jest.fn(async (): Promise<unknown> => null) },
     shoppingList: {
       createMany: jest.fn(async () => ({ count: 0 })),
       update: jest.fn(async () => ({})),
@@ -566,6 +568,23 @@ describe('ShoppingListsService (FLOW-02 §7)', () => {
       });
     });
 
+    it('first carries what the client said was at home when they made the menu', async () => {
+      const { service, prisma } = lists([], [garlicItem, saltItem]);
+      prisma.mealPlan.findUnique.mockResolvedValue({
+        pantry: [{ name: 'Sel', unit: 'g', have: true, qty: null, source: 'client' }],
+      });
+
+      await service.send('b1');
+
+      expect(prisma.shoppingList.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            clientMarks: [expect.objectContaining({ name: 'Sel', alreadyHave: true })],
+          }),
+        }),
+      );
+    });
+
     it('carries the marks of unchanged lines to the new version, and drops the others', async () => {
       const marks = [
         { name: 'Ail', unit: 'gousse', qty: 4, alreadyHave: true, comment: null },
@@ -826,6 +845,40 @@ describe('ShoppingListsService (FLOW-02 §7)', () => {
       // Nothing changed since the last send: same version, frozen now.
       expect(data.version).toBe(1);
       expect(data.finalSentAt).toBeInstanceOf(Date);
+    });
+
+    it('keeps what the client said was at home when no version was sent before', async () => {
+      const { prisma, service } = lists([], [garlicItem]);
+      prisma.mealPlan.findUnique.mockResolvedValue({
+        pantry: [
+          { name: 'Ail', unit: 'gousse', have: true, qty: null, source: 'client' },
+        ],
+      });
+
+      await service.finalize('b1');
+
+      expect(prisma.shoppingList.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            version: 1,
+            marksVersion: 1,
+            clientMarks: [expect.objectContaining({ name: 'Ail', alreadyHave: true })],
+          }),
+        }),
+      );
+    });
+
+    it('shows the chef what the client said was at home before the first send', async () => {
+      const { prisma, service } = lists([], [garlicItem]);
+      prisma.mealPlan.findUnique.mockResolvedValue({
+        pantry: [
+          { name: 'Ail', unit: 'gousse', have: true, qty: null, source: 'client' },
+        ],
+      });
+
+      const view = await service.view('b1');
+
+      expect(view.groups[0].lines[0]).toMatchObject({ alreadyHave: true, toBuyQty: 0 });
     });
 
     it('refuses any change once the final version is sent', async () => {

@@ -44,6 +44,7 @@ export class AgendaService {
    * - the requests assigned to this batch cooker, at the time the active offer
    *   proposes, else the time asked
    * - the blocks
+   * - the slots kept for regular clients who have not confirmed yet
    */
   async read(clerkUserId: string, { from, to }: AgendaQueryDto) {
     const started = Date.now();
@@ -55,7 +56,7 @@ export class AgendaService {
     const chefProfileId = chef.chefProfileId;
     const overlapping = { chefProfileId, startsAt: { lt: to }, endsAt: { gt: from } };
 
-    const [schedule, exceptions, bookings, quotes, blocks] = await Promise.all([
+    const [schedule, exceptions, bookings, quotes, blocks, held] = await Promise.all([
       this.availability.scheduleOf(chefProfileId),
       this.prisma.chefAvailabilityException.findMany({
         where: { chefProfileId, date: { gte: parisToday(from), lte: parisToday(to) } },
@@ -110,6 +111,22 @@ export class AgendaService {
         where: overlapping,
         orderBy: { startsAt: 'asc' },
         select: BLOCK_SELECT,
+      }),
+      this.prisma.bookingSeriesDate.findMany({
+        where: { ...overlapping, status: 'held' },
+        orderBy: { startsAt: 'asc' },
+        select: {
+          id: true,
+          startsAt: true,
+          endsAt: true,
+          series: {
+            select: {
+              id: true,
+              everyWeeks: true,
+              client: { select: { fullName: true } },
+            },
+          },
+        },
       }),
     ]);
 
@@ -169,6 +186,15 @@ export class AgendaService {
       })),
       requests,
       blocks,
+      /** Kept without commitment: freed by itself when the client does not confirm. */
+      held: held.map((h) => ({
+        id: h.id,
+        seriesId: h.series.id,
+        everyWeeks: h.series.everyWeeks,
+        startsAt: h.startsAt,
+        endsAt: h.endsAt,
+        client: { name: shortName(h.series.client.fullName) },
+      })),
     };
   }
 

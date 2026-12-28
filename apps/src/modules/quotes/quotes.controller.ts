@@ -382,8 +382,8 @@ export class ChefQuotesController {
       'The batch cooker proposes a prestation without a request from the client, ' +
       'and without one of their offers (MajorD, 14/12): what a client writes in a ' +
       'custom request (title, day, slot, persons, dishes, cuisine, brief) and the ' +
-      'price, as in `POST …/:id/offers` (`netCents`, 10 € at least, commission and ' +
-      'VAT added by the API). It is a request with `proposedByChef: true` and its ' +
+      'price, as in `POST …/:id/offers` (`clientPriceCents` or `netCents`, 10 € net ' +
+      'at least). It is a request with `proposedByChef: true` and its ' +
       'offer already on it: the client reads it in `GET /me/quotes` and accepts or ' +
       'declines it like any offer.\n\n' +
       'For a client the batch cooker knows: a booking, a conversation, or a request ' +
@@ -420,11 +420,11 @@ export class ChefQuotesController {
   @ApiOperation({
     summary: 'Send an offer',
     description:
-      'The batch cooker says what they want to earn (`netCents`). The API adds the ' +
-      'platform commission of the day to get the client price, and what is left to ' +
-      'the client after the 50 % tax credit. The three amounts are stored on the ' +
-      'offer and never recomputed. `GET /pricing-rules` gives the rates for a ' +
-      'preview while typing.\n\n' +
+      'The batch cooker says what the client pays, VAT included (`clientPriceCents`), ' +
+      'or what they want to earn (`netCents`). The API gets the other one with the VAT ' +
+      'and the platform commission of the day, and what is left to the client after ' +
+      'the 50 % tax credit. The amounts are stored on the offer and never recomputed. ' +
+      '`GET /pricing-rules` gives the rates for a preview while typing.\n\n' +
       'The request becomes `quoted` and the client is emailed. One offer at a time: ' +
       'withdraw the open one before sending another. After `validityDays` (7 by ' +
       'default) with no answer, the offer expires and the request comes back.\n\n' +

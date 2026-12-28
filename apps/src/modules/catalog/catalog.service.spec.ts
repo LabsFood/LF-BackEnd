@@ -650,6 +650,65 @@ describe('CatalogService', () => {
     });
   });
 
+  describe('listMealSummaries', () => {
+    const saved = (id: string, at: string, overrides = {}) =>
+      readyDishRow({ id, chefProfileId: null, updatedAt: new Date(at), ...overrides });
+
+    /** Answers the light read, then the full one, from the same rows. */
+    const store = (rows: ReturnType<typeof saved>[]) =>
+      meal.findMany.mockImplementation(
+        async (args: { where: { id?: { in: string[] } } }) =>
+          args.where.id ? rows.filter((r) => args.where.id!.in.includes(r.id)) : rows,
+      );
+    const fullReads = () =>
+      meal.findMany.mock.calls
+        .map(([args]) => args.where.id?.in as string[] | undefined)
+        .filter(Boolean);
+
+    it("reads Lab's Food rows without the recipe, and says whether each is ready", async () => {
+      store([
+        saved('a', '2026-12-01T10:00:00Z'),
+        saved('b', '2026-12-01T10:00:00Z', { ingredients: [] }),
+      ]);
+
+      const list = await service.listMealSummaries();
+
+      expect(list.map((m) => m.readiness.ready)).toEqual([true, false]);
+      const { where, select } = meal.findMany.mock.calls[0][0];
+      expect(where).toEqual({ chefProfileId: null });
+      for (const heavy of ['ingredients', 'steps', 'storage', 'reheating']) {
+        expect(select).not.toHaveProperty(heavy);
+      }
+    });
+
+    it('reads again in full only the meals saved since', async () => {
+      store([saved('a', '2026-12-01T10:00:00Z'), saved('b', '2026-12-01T10:00:00Z')]);
+      await service.listMealSummaries();
+      await service.listMealSummaries();
+      expect(fullReads()).toEqual([['a', 'b']]);
+
+      store([
+        saved('a', '2026-12-01T10:00:00Z'),
+        saved('b', '2026-12-02T10:00:00Z', { ingredients: [] }),
+      ]);
+      const list = await service.listMealSummaries();
+
+      expect(fullReads()).toEqual([['a', 'b'], ['b']]);
+      expect(list.map((m) => m.readiness.ready)).toEqual([true, false]);
+    });
+  });
+
+  describe('getMeal', () => {
+    it('refuses a batch cooker’s dish and an unknown id', async () => {
+      meal.findUnique.mockResolvedValueOnce({ chefProfileId: 'chef-1', lockVersion: 0 });
+      await expect(service.getMeal('meal-1')).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.getMeal('meal-2')).rejects.toBeInstanceOf(NotFoundException);
+      expect(meal.findFirst).toHaveBeenCalledWith({
+        where: { id: 'meal-1', chefProfileId: null },
+      });
+    });
+  });
+
   describe('publishing needs a ready recipe (Recettes §4.11)', () => {
     it('refuses to create a published meal that is not ready, and writes nothing', async () => {
       await expect(

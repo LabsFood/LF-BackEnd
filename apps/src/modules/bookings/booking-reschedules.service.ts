@@ -1,3 +1,4 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import {
   ConflictException,
   Injectable,
@@ -6,7 +7,6 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { stackOf } from '../../common/logging/app-logger';
 import { Prisma } from '../../generated/prisma/client';
@@ -16,7 +16,7 @@ import { shortName } from '../messaging/domain/messaging.rules';
 import { NotificationsService } from '../notifications/notifications.service';
 import { UsersService } from '../users/users.service';
 import { BookingsMailer } from './bookings.mailer';
-import { schedule } from './bookings.service';
+import { schedule } from './bookings.shared';
 import { RESCHEDULE_VIEW, RescheduleRow, toRescheduleView } from './bookings.views';
 import { overlapOrChangedMeanwhile } from './domain/booking-overlap';
 import { clearHandSetDates, moveEffects } from './domain/move-effects';
@@ -318,7 +318,7 @@ export class BookingReschedulesService {
   /** Proposals nobody answered in time lapse; the prestation keeps its time. */
   // Every 10 minutes: a late move has 12 h to be answered, never past 2 h before.
   @Cron(CronExpression.EVERY_10_MINUTES, { name: 'booking-reschedules-expiry' })
-  @SentryCron('booking-reschedules-expiry', {
+  @MonitoredCron('booking-reschedules-expiry', {
     checkinMargin: 10,
     maxRuntime: 10,
     failureIssueThreshold: 2,
@@ -370,6 +370,7 @@ export class BookingReschedulesService {
       });
       return count;
     } catch (error) {
+      jobFailed(error);
       this.logger.error({ event: 'job.reschedules_expired_failed' }, stackOf(error));
       return 0;
     }

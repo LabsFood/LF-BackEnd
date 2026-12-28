@@ -6,7 +6,8 @@ import {
   CLIENT_STATUS_HELP,
   CLIENT_STATUSES,
 } from './admin-client.dto';
-import { USER_ROLES } from './admin-user.dto';
+
+const USER_ROLES = ['client', 'chef', 'admin'] as const;
 
 /** Claims extracted from the Clerk session JWT (no database lookup). */
 export class ClerkJwtClaimsDto {
@@ -35,7 +36,7 @@ export class CurrentUserDto {
   @ApiProperty({
     format: 'uuid',
     description:
-      'Postgres primary key (`users.id`). Use this id for `PATCH /admin/users/:id/role`.',
+      'Postgres primary key (`users.id`). The id every `/admin/users/:id` route takes.',
     example: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
   })
   id!: string;
@@ -344,14 +345,16 @@ export class ChefProfileDto {
 
   @ApiProperty({
     enum: ['tier_1', 'tier_2', 'tier_3', 'tier_4'],
-    description: 'The tier an admin set (`tier_1` until then). No billing depends on it.',
+    description:
+      'The tier: `tier_1` until they subscribe or an admin sets one. The subscription is ' +
+      'at `GET /me/chef/subscription`.',
     example: 'tier_1',
   })
   tier!: string;
 
   @ApiPropertyOptional({
     description: 'The name of the tier, as an admin set it. On `GET /me/profile`.',
-    example: 'Palier 1',
+    example: 'Pilote',
   })
   tierLabel?: string;
 }
@@ -493,6 +496,17 @@ export class AdminClientUserDto extends CurrentUserDto {
     example: null,
   })
   anonymisedAt!: Date | null;
+
+  @ApiProperty({
+    nullable: true,
+    format: 'date-time',
+    description: 'When the team blocked the account: every request is refused since.',
+    example: null,
+  })
+  blockedAt!: Date | null;
+
+  @ApiProperty({ nullable: true, type: String, description: 'Why, for the team.' })
+  blockedReason!: string | null;
 }
 
 /** Admin client detail item — profile with nested user. */

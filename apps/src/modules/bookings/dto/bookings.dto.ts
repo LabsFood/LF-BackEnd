@@ -13,6 +13,7 @@ import {
   IsString,
   IsUUID,
   Length,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -22,10 +23,15 @@ import {
 } from 'class-validator';
 
 import { PaginationQueryDto } from '../../../common/dto/pagination.dto';
-import type { BookingStatus, PaymentMethod } from '../../../generated/prisma/client';
+import type { BookingStatus } from '../../../generated/prisma/client';
 import { PhotoConfirmDto } from '../../dishes/dto/photo.dto';
-import { REQUEST_STATES, type RequestState } from '../domain/booking-request.rules';
+import {
+  REQUEST_STATES,
+  type ChosenMethod,
+  type RequestState,
+} from '../domain/booking-request.rules';
 import { RESCHEDULE_REASONS, type RescheduleReason } from '../domain/reschedule.rules';
+import { SERIES_RHYTHMS, type SeriesRhythm } from '../domain/series.rules';
 import { BOOKING_STATUSES } from '../domain/booking-status';
 
 export class BookingsQueryDto extends PaginationQueryDto {
@@ -88,6 +94,23 @@ export class AdminBookingsQueryDto extends ChefBookingsQueryDto {
   @IsOptional()
   @IsIn(['pending', 'late'])
   reschedule?: 'pending' | 'late';
+
+  @ApiPropertyOptional({
+    enum: ['asc', 'desc'],
+    default: 'desc',
+    description: 'By start time. `asc` with `from`: the next prestations first.',
+  })
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  order?: 'asc' | 'desc';
+
+  @ApiPropertyOptional({
+    enum: ['regular', 'single'],
+    description: 'Sessions of a series (« Sessions régulières »), or the others.',
+  })
+  @IsOptional()
+  @IsIn(['regular', 'single'])
+  series?: 'regular' | 'single';
 
   @ApiPropertyOptional({
     minLength: 2,
@@ -163,6 +186,41 @@ export class ContractConsentsDto {
   @IsOptional()
   @IsBoolean()
   earlyExecution?: boolean;
+}
+
+/** One date of a new series, held on another day than the rhythm gives. */
+export class MovedSeriesDateDto {
+  @ApiProperty({
+    format: 'date',
+    description: 'The day the rhythm gives (`plannedOn` of the preview).',
+    example: '2027-01-27',
+  })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  plannedOn!: string;
+
+  @ApiProperty({ type: String, format: 'date-time', example: '2027-01-28T08:00:00.000Z' })
+  @Type(() => Date)
+  @IsDate()
+  startsAt!: Date;
+}
+
+/** « Régulièrement »: this booking is the first session of a series (27/12/2026). */
+export class RepeatBookingDto {
+  @ApiProperty({ enum: SERIES_RHYTHMS, description: 'Every 1, 2 or 4 weeks.' })
+  @IsIn(SERIES_RHYTHMS)
+  everyWeeks!: SeriesRhythm;
+
+  @ApiPropertyOptional({
+    type: [MovedSeriesDateDto],
+    description: 'The dates the client moved because the batch cooker was not free.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(12)
+  @ArrayUnique((date: MovedSeriesDateDto) => date.plannedOn)
+  @ValidateNested({ each: true })
+  @Type(() => MovedSeriesDateDto)
+  moved?: MovedSeriesDateDto[];
 }
 
 export class NewBookingDto {
@@ -289,6 +347,18 @@ export class NewBookingDto {
   consents?: ContractConsentsDto;
 
   @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'The menu this booking comes from (`GET /me/meal-plan`): it stops being a draft, ' +
+      'and what the client said is at home is ticked on the list the batch cooker sends. ' +
+      'The dishes and the price are still the ones sent here. Ignored when a batch cooker ' +
+      'or an admin books.',
+  })
+  @IsOptional()
+  @IsUUID()
+  mealPlanId?: string;
+
+  @ApiPropertyOptional({
     enum: ['cb', 'avance_immediate', 'cesu'],
     description:
       'CGV V1 5.1 (decision of 2026-11-19): how the client will pay, chosen now, paid ' +
@@ -301,7 +371,66 @@ export class NewBookingDto {
   })
   @IsOptional()
   @IsIn(['cb', 'avance_immediate', 'cesu'])
-  paymentMethod?: PaymentMethod;
+  paymentMethod?: ChosenMethod;
+
+  @ApiPropertyOptional({
+    maxLength: 40,
+    example: 'NOEL10',
+    description:
+      'A promo code or someone’s referral code (23/12). One per booking, on top of a gift ' +
+      'card. 422 `CODE_FORMAT`, `CODE_NOT_VALID`, `CODE_IS_YOURS`, `CODE_MIN_ORDER` ' +
+      '(`minOrderCents`), `CODE_NEW_CLIENTS_ONLY`, `CODE_NOT_HERE`, `CODE_OWN_CLIENT`; ' +
+      '429 `CODE_ATTEMPTS_BLOCKED` (`blockedUntil`). Ignored when a batch cooker or an ' +
+      'admin books, as the two below.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  promoCode?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'True: leave the reduction waiting for the client (`GET /me/codes`) for a later ' +
+      'booking. Without it, it applies when no `promoCode` is sent.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  skipReduction?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'True: the gift cards of the account pay first, the rest is due by ' +
+      '`paymentMethod`. Ignored without a `paymentMethod`.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  useGiftCard?: boolean;
+
+  @ApiPropertyOptional({
+    type: RepeatBookingDto,
+    description:
+      'Start a series with this booking: the same slot is held every 1, 2 or 4 weeks, ' +
+      'without commitment, and each session is confirmed on its own ' +
+      '(`POST /me/booking-series/dates/{id}/confirm`). Only the first session is booked ' +
+      'here. Needs a `paymentMethod` (422 `SERIES_NEEDS_PAYMENT_METHOD`); 409 ' +
+      '`SERIES_DISABLED` while the team keeps it off. Ignored when a batch cooker or an ' +
+      'admin books.',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => RepeatBookingDto)
+  repeat?: RepeatBookingDto;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'An id the screen makes for this booking and sends again with the same body when ' +
+      'the answer was lost: the booking already created is answered, never a second one ' +
+      'nor `SLOT_UNAVAILABLE`. A changed body needs a new id.',
+  })
+  @IsOptional()
+  @IsUUID()
+  requestId?: string;
 }
 
 export class NewBookingForClientDto extends NewBookingDto {
@@ -312,7 +441,13 @@ export class NewBookingForClientDto extends NewBookingDto {
 
 /** What a client may change: the details while `pending`, and two statuses. */
 export class UpdateBookingDto extends PartialType(
-  OmitType(NewBookingDto, ['serviceOfferId', 'consents', 'paymentMethod'] as const),
+  OmitType(NewBookingDto, [
+    'serviceOfferId',
+    'consents',
+    'paymentMethod',
+    'repeat',
+    'requestId',
+  ] as const),
 ) {
   @ApiPropertyOptional({
     enum: ['cancelled', 'completed'],
@@ -383,7 +518,13 @@ export class ChefBookingMealsDto {
 }
 
 export class AdminUpdateBookingDto extends PartialType(
-  OmitType(NewBookingDto, ['serviceOfferId', 'consents', 'paymentMethod'] as const),
+  OmitType(NewBookingDto, [
+    'serviceOfferId',
+    'consents',
+    'paymentMethod',
+    'repeat',
+    'requestId',
+  ] as const),
 ) {
   @ApiPropertyOptional({
     enum: BOOKING_STATUSES,

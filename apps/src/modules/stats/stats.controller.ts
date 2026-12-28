@@ -9,13 +9,17 @@ import { AdminGuard } from '../../auth/admin.guard';
 import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
 import { CurrentClerkUser } from '../../auth/current-clerk-user.decorator';
 import { TAGS } from '../../common/swagger/tags';
+import { AdminAttentionService } from './admin-attention.service';
 import { StatsService } from './stats.service';
 
 @ApiBearerAuth()
 @Controller()
 @UseGuards(ClerkAuthGuard)
 export class StatsController {
-  constructor(private readonly stats: StatsService) {}
+  constructor(
+    private readonly stats: StatsService,
+    private readonly attention: AdminAttentionService,
+  ) {}
 
   @Get('me/dashboard')
   @ApiTags(TAGS.dashboards)
@@ -67,13 +71,43 @@ export class StatsController {
     return this.stats.getMyStats(user.userId);
   }
 
+  @Get('admin/attention')
+  @ApiTags(TAGS.adminDashboard)
+  @UseGuards(AdminGuard)
+  @ApiOperation({
+    summary: 'What waits for the team',
+    description:
+      'Counts only, for the bell of the console: problems reported on a prestation, ' +
+      'custom requests without a batch cooker, contested grocery lines, bank disputes on ' +
+      'groceries, prestations URSSAF refused and still owed, registrations URSSAF ' +
+      'refused, and CESU whose receipt nobody confirmed.',
+  })
+  @ApiOkResponse({
+    description: 'One number per queue.',
+    example: {
+      openIssues: 1,
+      quotesNeedingChef: 2,
+      contestedGroceryLines: 1,
+      groceryDisputes: 0,
+      urssafRefused: 1,
+      urssafRegistrationsFailed: 0,
+      cesuToConfirm: 3,
+    },
+  })
+  @ApiAdminAuthResponses()
+  adminAttention() {
+    return this.attention.read();
+  }
+
   @Get('admin/dashboard')
   @ApiTags(TAGS.adminDashboard)
   @UseGuards(AdminGuard)
   @ApiOperation({
     summary: 'Back-office figures',
     description:
-      'Across all bookings: `revenue` (sums in cents, before and after the tax credit), ' +
+      '`revenue`, in cents: `amountTtc`, `amountHt` and `amountVat` are the money received ' +
+      'for prestations and late cancellations, refunds off, per VAT rate in `vat`; ' +
+      '`priceCents` and `amountAfterTax` sum the bookings agreed. ' +
       '`sessionsByStatus` (bookings per status), `serviceOfferSplit` (bookings per batch ' +
       'cooker offer, custom prestations together, most booked first) ' +
       'and `topMeals` (the 5 meals with the most portions booked).',
@@ -81,7 +115,14 @@ export class StatsController {
   @ApiOkResponse({
     description: 'The figures.',
     example: {
-      revenue: { amountTtc: 594000, amountAfterTax: 297000, priceCents: 594000 },
+      revenue: {
+        amountTtc: 594000,
+        amountHt: 540000,
+        amountVat: 54000,
+        vat: [{ rateBps: 1000, amountTtc: 594000, amountHt: 540000, amountVat: 54000 }],
+        amountAfterTax: 320000,
+        priceCents: 640000,
+      },
       sessionsByStatus: [
         { status: 'confirmed', _count: { _all: 42 } },
         { status: 'completed', _count: { _all: 18 } },

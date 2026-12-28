@@ -29,6 +29,7 @@ describe('StripeWebhooksService', () => {
     handleChargeRefunded: jest.Mock;
   };
   let stripeConnect: { handleAccountUpdated: jest.Mock };
+  let bookingCardFailed: jest.Mock;
   let sepaMandates: { handleSetupIntentSucceeded: jest.Mock };
   let commissionDebits: {
     findDebitByPaymentIntentId: jest.Mock;
@@ -46,8 +47,11 @@ describe('StripeWebhooksService', () => {
     handleDispute: jest.Mock;
     handleSetupIntentSucceeded: jest.Mock;
   };
+  let subscriptions: { handleIntent: jest.Mock };
+  let giftCards: { handleIntent: jest.Mock; handleDispute: jest.Mock };
   let constructEvent: jest.Mock;
   let stripe: { configured: boolean; webhookSecrets: string[]; getClient: jest.Mock };
+  let incidents: { handleDispute: jest.Mock };
   let service: StripeWebhooksService;
 
   beforeEach(() => {
@@ -57,6 +61,7 @@ describe('StripeWebhooksService', () => {
       handleChargeRefunded: jest.fn(),
     };
     stripeConnect = { handleAccountUpdated: jest.fn() };
+    bookingCardFailed = jest.fn().mockResolvedValue(false);
     sepaMandates = { handleSetupIntentSucceeded: jest.fn() };
     commissionDebits = {
       // Default: the intent is not a commission debit, so events route to the client flow.
@@ -81,6 +86,11 @@ describe('StripeWebhooksService', () => {
       handleDispute: jest.fn().mockResolvedValue(false),
       handleSetupIntentSucceeded: jest.fn().mockResolvedValue(false),
     };
+    subscriptions = { handleIntent: jest.fn().mockResolvedValue(false) };
+    giftCards = {
+      handleIntent: jest.fn().mockResolvedValue(false),
+      handleDispute: jest.fn().mockResolvedValue(false),
+    };
     constructEvent = jest.fn();
     stripe = {
       configured: true,
@@ -88,6 +98,7 @@ describe('StripeWebhooksService', () => {
       getClient: jest.fn(() => ({ webhooks: { constructEvent } })),
     };
 
+    incidents = { handleDispute: jest.fn().mockResolvedValue(false) };
     service = new StripeWebhooksService(
       stripe as unknown as StripeService,
       payments as unknown as PaymentsService,
@@ -96,8 +107,25 @@ describe('StripeWebhooksService', () => {
       commissionDebits as unknown as CommissionDebitsService,
       prisma as unknown as PrismaService,
       groceries as never,
-      { handleSetupIntentSucceeded: jest.fn().mockResolvedValue(false) } as never,
+      groceries as never,
+      groceries as never,
+      {
+        handleSetupIntentSucceeded: jest.fn().mockResolvedValue(false),
+        handleSetupIntentFailed: bookingCardFailed,
+      } as never,
+      subscriptions as never,
+      giftCards as never,
+      incidents as never,
     );
+  });
+
+  it('leaves a batch cooker subscription to its own service', async () => {
+    subscriptions.handleIntent.mockResolvedValue(true);
+    await service.handleVerifiedEvent(event('payment_intent.succeeded', { id: 'pi_s' }));
+    expect(subscriptions.handleIntent).toHaveBeenCalledWith('payment_intent.succeeded', {
+      id: 'pi_s',
+    });
+    expect(payments.handlePaymentIntentSucceeded).not.toHaveBeenCalled();
   });
 
   describe('groceries (Recettes lot 6)', () => {
@@ -328,6 +356,18 @@ describe('StripeWebhooksService', () => {
         code: 'invalid_bank_account_iban',
       });
       expect(sepaMandates.handleSetupIntentSucceeded).not.toHaveBeenCalled();
+    });
+
+    it('hands a refused booking card to the booking, not to the mandates', async () => {
+      const warn = jest.spyOn(service['logger'], 'warn');
+      bookingCardFailed.mockResolvedValue(true);
+
+      await service.handleVerifiedEvent(
+        event('setup_intent.setup_failed', { id: 'seti_1', metadata: {} }),
+      );
+
+      expect(bookingCardFailed).toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
     });
 
     it.each(['refund.failed', 'refund.updated', 'charge.refund.updated'])(

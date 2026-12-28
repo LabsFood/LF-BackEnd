@@ -16,11 +16,12 @@ import {
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 
-import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';
 
 import { PUBLIC_SHORT_CACHE } from '../../common/http/cache-headers';
 import { ApiGeoResponses } from '../../common/swagger/geo-responses';
 import { TAGS } from '../../common/swagger/tags';
+import { browseTracker } from '../../common/throttling/caller-tracker';
 import { CacheService, stableKey } from '../../redis/cache.service';
 import { VITRINE_CACHE_PREFIX } from '../../redis/invalidate-vitrine.interceptor';
 import {
@@ -121,10 +122,14 @@ const ApiChefIdParam = () =>
  * draft, a suspended dish, or a batch cooker who is not approved and online.
  */
 @Controller()
-// Public and unauthenticated, so rate-limited per route and IP. The app has one
-// throttler, sized for sign-ups (5 an hour): its limits are raised here.
+// Public, so rate-limited per route, and per account or IP. The app's throttler is sized
+// for sign-ups (5 an hour): its limits are raised here. As loose as the global limit: one
+// visitor going through the weeks was refused (95 times in production, 1-23/12), and
+// these reads come from the Redis cache.
 @UseGuards(ThrottlerGuard)
-@Throttle({ register: { limit: 60, ttl: 60_000 } })
+@Throttle({ register: { limit: 300, ttl: 60_000, getTracker: browseTracker } })
+// `ThrottlerGuard` applies every named limit: without this, `payments` (20 a minute) wins.
+@SkipThrottle({ payments: true })
 export class PublicVitrineController {
   constructor(
     private readonly vitrine: VitrineService,
@@ -243,7 +248,10 @@ export class PublicVitrineController {
       'Monaco, Montpellier) always, then one page per town where a batch cooker outside ' +
       'those zones lives. `chefCount` counts the approved, online batch cookers. Filter ' +
       'the week with `GET /menus/week?cityPage={slug}`. `showcases` gives every ' +
-      'batch cooker’s address, `/menu/{citySlug}/{slug}`, for the sitemap. Public.',
+      'batch cooker’s address, `/menu/{citySlug}/{slug}`, for the sitemap, and in ' +
+      '`cityPages` every page that lists them. `cities` are the towns they declared ' +
+      '(not a limit when `wholeRegion`), `radiusKm` the widest radius around the ' +
+      'page’s own town, `regionCode` is null for Monaco. Public.',
   })
   @ApiOkResponse({
     description: 'The city pages.',
@@ -254,10 +262,32 @@ export class PublicVitrineController {
           name: 'Côte d’Azur',
           zone: true,
           chefCount: 4,
+          regionCode: '93',
+          regionLabel: "Provence-Alpes-Côte d'Azur",
+          wholeRegion: false,
+          cities: ['Nice', 'Antibes', 'Cannes'],
+          radiusKm: null,
         },
-        { slug: 'batch-cooker-a-lyon', name: 'Lyon', zone: false, chefCount: 1 },
+        {
+          slug: 'batch-cooker-a-lyon',
+          name: 'Lyon',
+          zone: false,
+          chefCount: 1,
+          regionCode: '84',
+          regionLabel: 'Auvergne-Rhône-Alpes',
+          wholeRegion: false,
+          cities: ['Lyon', 'Villeurbanne'],
+          radiusKm: 20,
+        },
       ],
-      showcases: [{ slug: 'camille-rou', citySlug: 'batch-cooker-sur-la-cote-d-azur' }],
+      showcases: [
+        {
+          slug: 'camille-rou',
+          citySlug: 'batch-cooker-sur-la-cote-d-azur',
+          displayName: 'Camille Roux',
+          cityPages: ['batch-cooker-sur-la-cote-d-azur', 'batch-cooker-a-monaco'],
+        },
+      ],
     },
   })
   listCityPages() {

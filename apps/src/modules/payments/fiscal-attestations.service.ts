@@ -1,3 +1,4 @@
+import { parisYearRange } from '../../common/paris-time';
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { POSTCODES_OUTSIDE_FRANCE } from '../../common/commune.rules';
@@ -16,6 +17,7 @@ type AttestationPayment = {
   amountTtc: number;
   currency: string;
   taxCreditEligibleAmount: number | null;
+  refundedAmount?: number | null;
   method: PaymentMethod;
   cesuSettlement: { medium: 'ecesu' | 'cesu_paper' } | null;
   booking: {
@@ -42,7 +44,8 @@ type AttestationPayment = {
  * 26/11/2026). `providers` is a per-batch-cooker breakdown; the chef's own SAP/NOVA
  * stays on it for the admin's dossier check only.
  *
- * Only `succeeded` payments count, so a refunded payment drops out on its own.
+ * What was refunded is off: a payment refunded in full drops out, a partial refund
+ * leaves the rest.
  *
  * JSON only — the rendered PDF is a separate deliverable, still waiting on the legal
  * template. Nothing is persisted (no `FiscalAttestationDocument` table) until then.
@@ -131,7 +134,11 @@ export class FiscalAttestationsService {
 
     for (const payment of payments) {
       const chef = payment.booking.chefProfile;
-      const eligible = payment.taxCreditEligibleAmount ?? payment.amountTtc;
+      const eligible = Math.max(
+        0,
+        (payment.taxCreditEligibleAmount ?? payment.amountTtc) -
+          (payment.refundedAmount ?? 0),
+      );
       const exclusion = attestationExclusion(payment);
       const attested = exclusion === null ? eligible : 0;
       const method = payment.method;
@@ -197,15 +204,15 @@ export class FiscalAttestationsService {
   private loadPayments(year: number, clientId?: string): Promise<AttestationPayment[]> {
     return this.prisma.payment.findMany({
       where: {
-        status: 'succeeded',
+        // A partial refund leaves the rest eligible; a full one leaves nothing.
+        status: { in: ['succeeded', 'partially_refunded'] },
         // Recettes lot 6: the tax credit is on the service, never on the groceries.
         purpose: 'service',
         // `paidAt`, not `createdAt`: an intent created on 31 December and settled on
         // 1 January belongs to the later tax year.
-        paidAt: {
-          gte: new Date(Date.UTC(year, 0, 1)),
-          lt: new Date(Date.UTC(year + 1, 0, 1)),
-        },
+        // A session paid with a gift card gives no tax credit (MajorD, 23/12).
+        method: { not: 'carte_cadeau' },
+        paidAt: parisYearRange(year),
         booking: {
           ...(clientId ? { clientId } : {}),
           // A prestation in Monaco gives no French tax credit (MajorD, 2026-12-02),
@@ -219,6 +226,7 @@ export class FiscalAttestationsService {
       },
       select: {
         amountTtc: true,
+        refundedAmount: true,
         currency: true,
         taxCreditEligibleAmount: true,
         // Added for `isPlatformAttestable`: the medium is only reachable through the

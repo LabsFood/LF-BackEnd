@@ -1,3 +1,4 @@
+import { parisYear } from '../../common/paris-time';
 import { Controller, Get, Param, ParseIntPipe, Query, UseGuards } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -109,5 +110,5 @@ export class FiscalAttestationsController {
 
 function resolveYear(raw?: string): number {
   const parsed = Number(raw);
-  return Number.isInteger(parsed) ? parsed : new Date().getUTCFullYear();
+  return Number.isInteger(parsed) ? parsed : parisYear();
 }

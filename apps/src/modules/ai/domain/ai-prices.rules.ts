@@ -25,6 +25,9 @@ export const DEFAULT_AI_PRICES: AiPrices = {
   models: {
     'mistral/mistral-ocr-latest': { inputUsdPerM: 0, outputUsdPerM: 0, pageUsd: 0.005 },
     'mistral/mistral-small-latest': { inputUsdPerM: 0.15, outputUsdPerM: 0.6 },
+    // Relevés sur la page des prix de Mistral le 22/12/2026.
+    'mistral/mistral-medium-latest': { inputUsdPerM: 1.5, outputUsdPerM: 7.5 },
+    'mistral/mistral-large-latest': { inputUsdPerM: 0.5, outputUsdPerM: 1.5 },
     'anthropic/claude-haiku-5-5': { inputUsdPerM: 0.1, outputUsdPerM: 0.5 },
     'anthropic/claude-sonnet-5-5': { inputUsdPerM: 2, outputUsdPerM: 10 },
     'anthropic/claude-opus-5-5': { inputUsdPerM: 4, outputUsdPerM: 20 },

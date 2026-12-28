@@ -124,6 +124,22 @@ export function toChefCesuInfo(chef: ChefCesuInfoRow): ChefCesuInfo {
   };
 }
 
+/**
+ * The card. Under « prix net » the SAS charges it, so the batch cooker's Stripe account
+ * is not needed to pay: their net waits for it (`ChefPayoutsCron`). Only the former
+ * invoicing charges on that account, and needs it ready.
+ */
+export const cardAccepted = (
+  chef: {
+    stripeAccountId: string | null;
+    stripeChargesEnabled: boolean;
+    stripePayoutsEnabled: boolean;
+  },
+  sasSells = sasCollects(),
+) =>
+  sasSells ||
+  Boolean(chef.stripeAccountId && chef.stripeChargesEnabled && chef.stripePayoutsEnabled);
+
 /** Prisma `select` for `offeredMethods`. */
 export const OFFERED_METHODS_SELECT = {
   stripeAccountId: true,
@@ -136,8 +152,7 @@ export const OFFERED_METHODS_SELECT = {
 } as const;
 
 /**
- * Which methods a client can choose with this chef at booking (CGV V1 5.1). The card
- * needs a finished Stripe account; the advance an open URSSAF gateway (`urssaf.gateway`
+ * Which methods a client can choose with this chef at booking (CGV V1 5.1). The advance needs an open URSSAF gateway (`urssaf.gateway`
  * not `disabled`).
  */
 export const offeredMethods = (
@@ -151,9 +166,7 @@ export const offeredMethods = (
   },
   urssafMode: string,
 ) => ({
-  cb: Boolean(
-    chef.stripeAccountId && chef.stripeChargesEnabled && chef.stripePayoutsEnabled,
-  ),
+  cb: cardAccepted(chef),
   avance_immediate:
     urssafMode !== 'disabled' && advanceAccepted(chef.sapProfile, chef.sepaMandate, chef),
   cesu: cesuAccepted(chef.sapProfile, chef.sepaMandate, chef),

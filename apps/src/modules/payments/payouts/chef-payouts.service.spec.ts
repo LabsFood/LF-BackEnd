@@ -15,6 +15,9 @@ function setup() {
       createMany: jest.fn().mockResolvedValue({ count: 0 }),
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue(null),
+      findUnique: jest.fn().mockResolvedValue(null),
+      findUniqueOrThrow: jest.fn(),
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       groupBy: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
@@ -38,7 +41,10 @@ function setup() {
     archive: jest.fn(),
     transmit: jest.fn(),
   };
-  const transfers = { create: jest.fn().mockResolvedValue({ id: 'tr_1' }) };
+  const transfers = {
+    create: jest.fn().mockResolvedValue({ id: 'tr_1' }),
+    createReversal: jest.fn().mockResolvedValue({ id: 'trr_1' }),
+  };
   const stripe = { configured: true, getClient: () => ({ transfers }) };
   const invoices = { issueNow: jest.fn() };
   const service = new ChefPayoutsService(
@@ -48,6 +54,7 @@ function setup() {
     statements as never,
     stripe as never,
     invoices as never,
+    { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
   );
   return { prisma, users, audit, statements, stripe, transfers, invoices, service };
 }
@@ -75,7 +82,7 @@ describe('ChefPayoutsService', () => {
       expect(prisma.payment.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
-            status: 'succeeded',
+            status: { in: ['succeeded', 'partially_refunded'] },
             chefPayout: null,
             commission: { collectionMethod: 'payout_withholding' },
           }),
@@ -104,6 +111,84 @@ describe('ChefPayoutsService', () => {
       const { prisma, service } = setup();
       await expect(service.sync()).resolves.toBe(0);
       expect(prisma.chefPayout.createMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('takeBackShare (pro rata, MajorD 27/12)', () => {
+    // 110 € TTC at 10 % VAT and 20 %: 100 € HT, 80 € net.
+    const payout = (over: Record<string, unknown> = {}) => ({
+      id: 'po-1',
+      status: 'payable',
+      vatRateBps: 1000,
+      commissionRateBps: 2000,
+      cesuFeeBps: 0,
+      payment: {
+        purpose: 'service',
+        booking: { amountTtc: 11_000, priceCents: 11_000, discountCents: 0 },
+      },
+      ...over,
+    });
+    const half = {
+      paymentId: 'pay-1',
+      keptBeforeCents: 11_000,
+      keptAfterCents: 5500,
+      key: 'refund:ch_1:5500',
+    };
+
+    it('not paid yet: the payout is worked out on what is left', async () => {
+      const { prisma, transfers, service } = setup();
+      prisma.chefPayout.findUnique.mockResolvedValue(payout());
+      prisma.chefPayout.updateMany.mockResolvedValue({ count: 1 });
+      await expect(service.takeBackShare(half)).resolves.toEqual({
+        shareCents: 4000,
+        status: 'recovered',
+        reference: null,
+      });
+      expect(prisma.chefPayout.updateMany).toHaveBeenCalledWith({
+        where: { id: 'po-1', status: 'payable' },
+        data: expect.objectContaining({ amountTtcCents: 5500, netCents: 4000 }),
+      });
+      expect(transfers.createReversal).not.toHaveBeenCalled();
+    });
+
+    it('not paid yet, nothing left: the payout goes', async () => {
+      const { prisma, service } = setup();
+      prisma.chefPayout.findUnique.mockResolvedValue(payout());
+      await service.takeBackShare({ ...half, keptAfterCents: 0 });
+      expect(prisma.chefPayout.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'po-1', status: 'payable' },
+      });
+    });
+
+    it('paid by Stripe: the share is reversed, once per refund', async () => {
+      const { prisma, transfers, service } = setup();
+      prisma.chefPayout.findUnique.mockResolvedValue(payout({ status: 'paid' }));
+      prisma.chefPayout.findUniqueOrThrow.mockResolvedValue({ paidReference: 'tr_1' });
+      await expect(service.takeBackShare(half)).resolves.toEqual({
+        shareCents: 4000,
+        status: 'recovered',
+        reference: 'trr_1',
+      });
+      expect(transfers.createReversal).toHaveBeenCalledWith(
+        'tr_1',
+        expect.objectContaining({ amount: 4000 }),
+        { idempotencyKey: 'payout-reversal-refund:ch_1:5500' },
+      );
+    });
+
+    it('paid by bank, or refused by Stripe: left to the team', async () => {
+      const { prisma, transfers, service } = setup();
+      prisma.chefPayout.findUnique.mockResolvedValue(payout({ status: 'paid' }));
+      prisma.chefPayout.findUniqueOrThrow.mockResolvedValue({ paidReference: 'VIR 12' });
+      await expect(service.takeBackShare(half)).resolves.toMatchObject({
+        status: 'pending',
+      });
+      prisma.chefPayout.findUniqueOrThrow.mockResolvedValue({ paidReference: 'tr_1' });
+      transfers.createReversal.mockRejectedValue(new Error('insufficient funds'));
+      await expect(service.takeBackShare(half)).resolves.toMatchObject({
+        shareCents: 4000,
+        status: 'pending',
+      });
     });
   });
 
@@ -264,9 +349,11 @@ describe('ChefPayoutsService', () => {
       paymentId: 'pay-c',
       method: 'cb',
       netCents: 7650,
+      createdAt: new Date(),
       chefProfileId: 'chef-1',
       payment: {
         stripeChargeId: 'ch_1',
+        amountTtc: 9900,
         currency: 'EUR',
         bookingId: 'bk-1',
         booking: {},
@@ -308,6 +395,38 @@ describe('ChefPayoutsService', () => {
       expect(transfers.create).toHaveBeenCalledTimes(1);
       expect(audit.record).toHaveBeenCalledWith(
         expect.objectContaining({ actorType: 'system', actorUserId: null }),
+      );
+    });
+
+    it('pays later the lines that waited, without transferring one twice', async () => {
+      const { prisma, transfers, service } = setup();
+      const old = { ...CARD, createdAt: new Date(Date.now() - 48 * 3_600_000) };
+      prisma.chefPayout.findMany.mockResolvedValue([old]);
+      prisma.chefPayout.updateMany.mockResolvedValue({ count: 1 });
+      const list = jest.fn().mockResolvedValue({ data: [] });
+      Object.assign(transfers, { list });
+
+      await expect(service.payWaitingCards()).resolves.toBe(1);
+      expect(prisma.chefPayout.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            method: 'cb',
+            chefProfile: expect.objectContaining({ stripePayoutsEnabled: true }),
+          }),
+        }),
+      );
+      expect(transfers.create).toHaveBeenCalledTimes(1);
+
+      // The transfer left, but the line could not be marked paid: its id is taken up.
+      list.mockResolvedValue({
+        data: [{ id: 'tr_old', metadata: { chefPayoutId: 'po-c' } }],
+      });
+      await service.payWaitingCards();
+      expect(transfers.create).toHaveBeenCalledTimes(1);
+      expect(prisma.chefPayout.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ paidReference: 'tr_old' }),
+        }),
       );
     });
 

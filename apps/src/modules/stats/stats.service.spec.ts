@@ -6,6 +6,7 @@ describe('StatsService', () => {
   it("ranks top meals among Lab's Food meals only", async () => {
     const groupBy = jest.fn().mockResolvedValue([]);
     const prisma = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       booking: {
         aggregate: jest.fn().mockResolvedValue({ _sum: {} }),
         groupBy: jest.fn().mockResolvedValue([]),
@@ -17,12 +18,15 @@ describe('StatsService', () => {
     await service.getAdminDashboard();
 
     expect(groupBy).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { meal: { chefProfileId: null } } }),
+      expect.objectContaining({
+        where: expect.objectContaining({ meal: { chefProfileId: null } }),
+      }),
     );
   });
 
   it('splits bookings by service offer, custom prestations together', async () => {
     const prisma = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
       booking: {
         aggregate: jest.fn().mockResolvedValue({ _sum: {} }),
         groupBy: jest

@@ -1,9 +1,12 @@
+import { jobFailed, MonitoredCron } from '../../common/jobs/monitored-cron';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { SentryCron } from '@sentry/nestjs';
 
 import { stackOf } from '../../common/logging/app-logger';
-import { GroceriesService } from './groceries.service';
+import { GroceryHoldsService } from './grocery-holds.service';
+import { GroceryCardService } from './grocery-card.service';
+import { GroceryNoticeService } from './grocery-notice.service';
+import { GrocerySettlementService } from './grocery-settlement.service';
 
 /**
  * Recettes lot 6: the clock of the groceries. Each step is claimed by an UPDATE in the
@@ -16,10 +19,15 @@ import { GroceriesService } from './groceries.service';
 export class GroceriesCron {
   private readonly logger = new Logger(GroceriesCron.name);
 
-  constructor(private readonly groceries: GroceriesService) {}
+  constructor(
+    private readonly holds: GroceryHoldsService,
+    private readonly cards: GroceryCardService,
+    private readonly notices: GroceryNoticeService,
+    private readonly settlement: GrocerySettlementService,
+  ) {}
 
   @Cron(CronExpression.EVERY_MINUTE, { name: 'groceries-open' })
-  @SentryCron('groceries-open', {
+  @MonitoredCron('groceries-open', {
     checkinMargin: 2,
     maxRuntime: 2,
     failureIssueThreshold: 5,
@@ -27,24 +35,24 @@ export class GroceriesCron {
   async open(now: Date = new Date()) {
     return this.steps('groceries_open', [
       // A moved prestation first, so its new hold can be placed in the same run.
-      ['moved', () => this.groceries.realignMoved(now)],
-      ['opened', () => this.groceries.openDueRuns(now)],
-      ['holds', () => this.groceries.placeDueHolds(now)],
+      ['moved', () => this.holds.realignMoved(now)],
+      ['opened', () => this.cards.openDueRuns(now)],
+      ['holds', () => this.holds.placeDueHolds(now)],
     ]);
   }
 
   @Cron(CronExpression.EVERY_5_MINUTES, { name: 'groceries-clock' })
-  @SentryCron('groceries-clock', {
+  @MonitoredCron('groceries-clock', {
     checkinMargin: 5,
     maxRuntime: 5,
     failureIssueThreshold: 3,
   })
   async run(now: Date = new Date()) {
     return this.steps('groceries', [
-      ['deadlines', () => this.groceries.handleDeadlines(now)],
-      ['closed', () => this.groceries.closeStaleRuns(now)],
-      ['captured', () => this.groceries.captureDue(now)],
-      ['settled', () => this.groceries.settleDue(now)],
+      ['deadlines', () => this.notices.handleDeadlines(now)],
+      ['closed', () => this.notices.closeStaleRuns(now)],
+      ['captured', () => this.settlement.captureDue(now)],
+      ['settled', () => this.settlement.settleDue(now)],
     ]);
   }
 
@@ -60,6 +68,7 @@ export class GroceriesCron {
       } catch (error) {
         // One step failing never stops the others: each is retried next run.
         done[step] = -1;
+        jobFailed(error);
         this.logger.error({ event: `job.${job}_step_failed`, step }, stackOf(error));
       }
     }

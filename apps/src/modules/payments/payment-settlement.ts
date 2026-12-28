@@ -1,5 +1,5 @@
 import { ConflictException } from '@nestjs/common';
-import type { Prisma } from '../../generated/prisma/client';
+import type { PaymentMethod, Prisma } from '../../generated/prisma/client';
 
 /**
  * The slice of Prisma these helpers need. Satisfied by `PrismaService` and by the
@@ -12,16 +12,19 @@ export interface SettleablePayment {
   id: string;
   bookingId: string;
   amountTtc: number;
+  method?: PaymentMethod;
 }
 
 export interface SettlementOutcome {
-  /** Sum of every `succeeded` payment on the booking, this one included. */
+  /** Sum of every payment that covers the booking, this one included. */
   coveredAmountCents: number;
   bookingAmountTtcCents: number;
   /** Amount the client still owes on the booking. Never negative. */
   remainingAmountCents: number;
   /** Whether this settlement is what moved the booking to `confirmed`. */
   bookingConfirmed: boolean;
+  /** Paid although cancelled: the money is to give back. */
+  bookingCancelled: boolean;
 }
 
 /**
@@ -50,8 +53,9 @@ export async function settlePayment(
       ...(options.stripeChargeId ? { stripeChargeId: options.stripeChargeId } : {}),
       failureReason: null,
       // The whole TTC amount of a home batch-cooking session is eligible for the 50 %
-      // "service à la personne" tax credit, whatever it was paid with.
-      taxCreditEligibleAmount: payment.amountTtc,
+      // "service à la personne" tax credit, whatever it was paid with. Except a gift
+      // card: URSSAF's terms leave out what a prepaid card paid.
+      taxCreditEligibleAmount: payment.method === 'carte_cadeau' ? 0 : payment.amountTtc,
     },
   });
 
@@ -64,7 +68,7 @@ export async function settlePayment(
   }
 
   const bookingAmountTtcCents = booking.amountTtc ?? booking.priceCents;
-  const coveredAmountCents = await coveredAmount(db, payment.bookingId);
+  const coveredAmountCents = await coveredOrReserved(db, payment.bookingId);
   const fullyCovered = coveredAmountCents >= bookingAmountTtcCents;
 
   // `pending` is the only status a payment may confirm out of: a cancelled booking that
@@ -83,11 +87,48 @@ export async function settlePayment(
     bookingAmountTtcCents,
     remainingAmountCents: Math.max(0, bookingAmountTtcCents - coveredAmountCents),
     bookingConfirmed,
+    bookingCancelled: booking.status === 'cancelled',
   };
 }
 
 /**
- * What a booking has actually been paid, counting **`succeeded` payments only**.
+ * Payments that settled what they covered. A refund by Lab’s Food is a gesture, or the
+ * end of a dispute: the client never owes that part again. The one exception is the
+ * immediate advance: URSSAF taking the money back (status 120) makes the prestation due.
+ */
+export const COVERING_PAYMENT = {
+  OR: [
+    { status: { in: ['succeeded', 'partially_refunded'] } },
+    { status: 'refunded', method: { not: 'avance_immediate' } },
+  ],
+} satisfies Prisma.PaymentWhereInput;
+
+/** `COVERING_PAYMENT`, for payments already read. */
+export const coversBooking = (payment: { status: string; method?: string }): boolean =>
+  payment.status === 'succeeded' ||
+  payment.status === 'partially_refunded' ||
+  (payment.status === 'refunded' && payment.method !== 'avance_immediate');
+
+/** What Lab’s Food still holds of a payment, once refunds are off. */
+export const keptCents = (payment: {
+  amountTtc: number;
+  refundedAmount?: number | null;
+}): number => Math.max(0, payment.amountTtc - (payment.refundedAmount ?? 0));
+
+/** What the client has paid and not got back: the ceiling of any further refund. */
+export async function netReceivedCents(
+  db: Pick<Prisma.TransactionClient, 'payment'>,
+  bookingId: string,
+): Promise<number> {
+  const payments = await db.payment.findMany({
+    where: { bookingId, purpose: 'service', ...COVERING_PAYMENT },
+    select: { amountTtc: true, refundedAmount: true },
+  });
+  return payments.reduce((sum, payment) => sum + keptCents(payment), 0);
+}
+
+/**
+ * What a booking has actually been paid (`COVERING_PAYMENT`).
  *
  * Deliberately not "everything that is not `failed`": `findReusableIntent` abandons a
  * `pending` row whenever `paymentIntents.retrieve` throws, and that row stays `pending`
@@ -100,7 +141,26 @@ export async function coveredAmount(
 ): Promise<number> {
   const covered = await db.payment.aggregate({
     // Recettes lot 6: what is left to pay counts the service only, never the groceries.
-    where: { bookingId, status: 'succeeded', purpose: 'service' },
+    where: { bookingId, purpose: 'service', ...COVERING_PAYMENT },
+    _sum: { amountTtc: true },
+  });
+  return covered._sum.amountTtc ?? 0;
+}
+
+/**
+ * The same, with what gift cards have set aside and not settled yet: it is off the card
+ * already, so the client owes it no more, and it settles once the session took place.
+ */
+export async function coveredOrReserved(
+  db: Pick<Prisma.TransactionClient, 'payment'>,
+  bookingId: string,
+): Promise<number> {
+  const covered = await db.payment.aggregate({
+    where: {
+      bookingId,
+      purpose: 'service',
+      OR: [...COVERING_PAYMENT.OR, { status: 'pending', method: 'carte_cadeau' }],
+    },
     _sum: { amountTtc: true },
   });
   return covered._sum.amountTtc ?? 0;
@@ -148,7 +208,7 @@ export async function bookingCoverage(
   },
 ): Promise<BookingCoverage> {
   const amountTtcCents = booking.amountTtc ?? booking.priceCents;
-  const coveredAmountCents = await coveredAmount(db, booking.id);
+  const coveredAmountCents = await coveredOrReserved(db, booking.id);
   return {
     bookingId: booking.id,
     amountTtcCents,

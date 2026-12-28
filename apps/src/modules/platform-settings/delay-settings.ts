@@ -2,6 +2,11 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 
 import { PrismaService } from '../../prisma/prisma.service';
 import {
+  SERVICE_VAT_KEY,
+  serviceVatOf,
+  setServiceVat,
+} from '../payments/payouts/service-vat';
+import {
   DEFAULT_FREEZE_DELAYS,
   FreezeDelays,
   setFreezeDelays,
@@ -21,6 +26,7 @@ import {
  * services alike, so the values are held in memory and read again every minute:
  * a change applies within a minute, on every instance. A missing row, a missing
  * field or a value out of bounds falls back to the default, field by field.
+ * The VAT rates of the prestations (`service_vat_rates`) are read the same way.
  */
 export const FREEZE_DELAYS_KEY = 'freeze_delays';
 export const PROPOSAL_DELAYS_KEY = 'proposal_delays';
@@ -72,11 +78,12 @@ export class DelaySettingsRefresher implements OnModuleInit, OnModuleDestroy {
   async refresh() {
     try {
       const rows = await this.prisma.platformSetting.findMany({
-        where: { key: { in: [FREEZE_DELAYS_KEY, PROPOSAL_DELAYS_KEY] } },
+        where: { key: { in: [FREEZE_DELAYS_KEY, PROPOSAL_DELAYS_KEY, SERVICE_VAT_KEY] } },
       });
       const valueOf = (key: string) => rows.find((r) => r.key === key)?.value;
       setFreezeDelays(freezeDelaysOf(valueOf(FREEZE_DELAYS_KEY)));
       setProposalDelays(proposalDelaysOf(valueOf(PROPOSAL_DELAYS_KEY)));
+      setServiceVat(serviceVatOf(valueOf(SERVICE_VAT_KEY)));
     } catch (error) {
       // Keep the values in force: a database hiccup never changes a deadline.
       this.logger.warn({ event: 'settings.delays_not_read', error: String(error) });

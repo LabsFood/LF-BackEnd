@@ -155,8 +155,21 @@ describe('commissionForPayment', () => {
   // Net 170 € priced at 15 %: the client pays 200 €, Lab's Food keeps 30 €.
   const OFFER = { netCents: 17_000, clientPriceCents: 20_000, commissionBps: 1500 };
 
+  const BOOKING = { id: 'b1', commissionBps: null };
+
+  it('keeps the rate of the booking, whatever the platform charges now', async () => {
+    const booked = { ...BOOKING, commissionBps: 800 };
+
+    const commission = await commissionForPayment(db(null, 4000), booked, 10_000, RATES);
+    expect(commission.rateBps).toBe(800);
+
+    // An accepted offer still wins: its net was shown to the batch cooker.
+    const offered = await commissionForPayment(db(OFFER), booked, 20_000, RATES);
+    expect(offered.amountTtcCents).toBe(3_000);
+  });
+
   it('keeps the deal of the accepted offer: the cook gets their net', async () => {
-    const commission = await commissionForPayment(db(OFFER), { id: 'b1' }, 20_000, RATES);
+    const commission = await commissionForPayment(db(OFFER), BOOKING, 20_000, RATES);
 
     expect(commission.amountTtcCents).toBe(3_000);
     expect(20_000 - commission.amountTtcCents).toBe(OFFER.netCents);
@@ -168,7 +181,7 @@ describe('commissionForPayment', () => {
   it('ignores a rate changed since the offer', async () => {
     const commission = await commissionForPayment(
       db(OFFER, 4000),
-      { id: 'b1' },
+      BOOKING,
       20_000,
       RATES,
     );
@@ -178,25 +191,20 @@ describe('commissionForPayment', () => {
   });
 
   it('takes its share of a partial payment', async () => {
-    const commission = await commissionForPayment(db(OFFER), { id: 'b1' }, 5_000, RATES);
+    const commission = await commissionForPayment(db(OFFER), BOOKING, 5_000, RATES);
 
     expect(commission.amountTtcCents).toBe(750);
   });
 
   it('charges the admin’s rate on a booking with no offer', async () => {
-    const commission = await commissionForPayment(
-      db(null, 1000),
-      { id: 'b1' },
-      10_000,
-      RATES,
-    );
+    const commission = await commissionForPayment(db(null, 1000), BOOKING, 10_000, RATES);
 
     expect(commission.rateBps).toBe(1000);
     expect(commission.amountHtCents).toBe(1_000);
   });
 
   it('falls back to the environment rate while none was saved', async () => {
-    const commission = await commissionForPayment(db(null), { id: 'b1' }, 10_000, RATES);
+    const commission = await commissionForPayment(db(null), BOOKING, 10_000, RATES);
 
     expect(commission.rateBps).toBe(1500);
   });

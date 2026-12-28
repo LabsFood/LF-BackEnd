@@ -4,8 +4,14 @@ import {
   toCancellationChargeView,
 } from './booking-cancellations.service';
 import { chefShops } from './domain/contract.rules';
-import { chargeDueAt, requestState } from './domain/booking-request.rules';
-import { ymd } from '../../common/paris-time';
+import {
+  cardDeadline,
+  cardFailureReason,
+  chargeDueAt,
+  neverSent,
+  requestState,
+} from './domain/booking-request.rules';
+import { weekdayOf, ymd } from '../../common/paris-time';
 import type { Prisma } from '../../generated/prisma/client';
 import {
   allergyCheck,
@@ -16,8 +22,15 @@ import {
 } from '../allergies/domain/allergies.rules';
 import { shortName } from '../messaging/domain/messaging.rules';
 import { CHEF_CESU_INFO_SELECT, toChefCesuInfo } from '../payments/chef-cesu-info';
+import { afterTaxCredit } from '../quotes/domain/quote.rules';
 import { ACCEPTED_OFFER } from '../payments/commission-policy';
+import {
+  COVERING_PAYMENT,
+  coversBooking,
+  keptCents,
+} from '../payments/payment-settlement';
 import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.views';
+import { kitchenView } from '../users/domain/kitchen.rules';
 import { bookingEarnings, type EarningsRates } from './domain/earnings';
 import { menuFreeze } from './domain/menu-freeze.rules';
 import {
@@ -63,13 +76,24 @@ export const BOOKING_LIST_INCLUDE = {
   // Money that came in, or a declaration waiting for its answer.
   // Recettes lot 6: the service only; groceries are paid apart.
   payments: {
-    where: { status: { in: ['pending', 'succeeded'] }, purpose: 'service' },
+    where: {
+      purpose: 'service',
+      OR: [{ status: 'pending' }, ...COVERING_PAYMENT.OR],
+    },
     select: {
       method: true,
       status: true,
       amountTtc: true,
+      refundedAmount: true,
+      giftCard: { select: { codeLast4: true, balanceCents: true } },
       commission: { select: { amountTtcCents: true, rateBps: true } },
     },
+  },
+  // The promo or referral reduction (MajorD, 23/12): one live per booking at most.
+  discounts: {
+    where: { side: 'client', releasedAt: null },
+    take: 1,
+    select: { source: true, kind: true, value: true, code: true, amountCents: true },
   },
   quote: { select: { allergies: true, diet: true, offers: ACCEPTED_OFFER } },
   // Recettes lot 6: where the groceries stand; the detail is at …/groceries.
@@ -84,6 +108,14 @@ export const BOOKING_LIST_INCLUDE = {
     },
   },
   _count: { select: { bookingMeals: true } },
+  // « Sessions régulières »: the rhythm this session belongs to.
+  seriesDate: {
+    select: {
+      series: {
+        select: { id: true, everyWeeks: true, startsOn: true },
+      },
+    },
+  },
   // The dishes ride on every row: a list that says "dishes to define" for a booking
   // that has three is wrong, and the names are cheap (a page is at most a few dozen).
   // The recipe stays off the booking (FLOW-02 §8): it is on the recipe sheet.
@@ -155,10 +187,24 @@ export const BOOKING_DETAIL_INCLUDE = {
   client: {
     select: {
       ...BOOKING_LIST_INCLUDE.client.select,
-      clientProfile: { select: { ...CLIENT_ALLERGY_SELECT, dietaryPreferences: true } },
+      clientProfile: {
+        select: {
+          ...CLIENT_ALLERGY_SELECT,
+          dietaryPreferences: true,
+          kitchenEquipment: true,
+          kitchenEquipmentAt: true,
+          kitchenNotes: true,
+        },
+      },
     },
   },
   photos: { orderBy: { takenAt: 'asc' } },
+  // « À prévoir pour la prochaine session »: the notes this prestation took along.
+  clientMemos: {
+    orderBy: { createdAt: 'asc' },
+    take: 20,
+    select: { id: true, body: true, createdAt: true },
+  },
   // A new time waiting for an answer: one at most.
   // Every move asked for, newest first: the pending one, the history, the limits.
   reschedules: { orderBy: { createdAt: 'desc' }, take: 20, select: RESCHEDULE_VIEW },
@@ -201,13 +247,40 @@ const checkOf = (booking: ListRow) =>
     booking.quote?.allergies ?? [],
   );
 
+/**
+ * What came off the price (MajorD, 23/12). `amountTtc` is the total with the reduction
+ * already off; `toPayCents` is what is left of it for a card, a CESU or the immediate
+ * advance once the gift cards have paid, and the tax credit is on that part only.
+ */
+function reductionsOf(booking: ListRow, audience: Audience) {
+  const total = booking.amountTtc ?? booking.priceCents;
+  const cards = booking.payments.filter((payment) => payment.method === 'carte_cadeau');
+  const giftCents = cards.reduce((sum, payment) => sum + payment.amountTtc, 0);
+  const toPayCents = total - giftCents;
+  return {
+    /** Offered by Lab’s Food: the batch cooker's net does not move. */
+    reduction: booking.discounts?.[0] ?? null,
+    grossTtcCents: total + booking.discountCents,
+    ...(audience !== 'chef' && {
+      giftCards: cards.map((payment) => ({
+        last4: payment.giftCard?.codeLast4 ?? '',
+        amountCents: payment.amountTtc,
+        balanceCents: payment.giftCard?.balanceCents ?? 0,
+      })),
+      giftCents,
+      toPayCents,
+      taxCreditCents: toPayCents - afterTaxCredit(toPayCents),
+    }),
+  };
+}
+
 /** A row of "Mes prestations", of a client's bookings, or of the admin list. */
 export function toBookingListItem(
   booking: ListRow,
   audience: Audience,
   rates: EarningsRates | null,
 ) {
-  const paid = booking.payments.filter((payment) => payment.status === 'succeeded');
+  const paid = booking.payments.filter(coversBooking);
   const check = checkOf(booking);
   const move = booking.reschedules.find((row) => row.status === 'pending');
   return {
@@ -240,10 +313,19 @@ export function toBookingListItem(
     groceriesAmountCents: booking.groceriesAmountCents,
     amountTtc: booking.amountTtc,
     amountAfterTax: booking.amountAfterTax,
+    ...reductionsOf(booking, audience),
     currency: booking.currency,
     arrivedAt: booking.arrivedAt,
     createdAt: booking.createdAt,
     mealsCount: booking._count.bookingMeals,
+    /** The series this session belongs to (`weekday`: 0 is Monday); null for a single one. */
+    series: booking.seriesDate
+      ? {
+          id: booking.seriesDate.series.id,
+          everyWeeks: booking.seriesDate.series.everyWeeks,
+          weekday: weekdayOf(booking.seriesDate.series.startsOn),
+        }
+      : null,
     /** `verified` only when nothing is left to check by hand; the reasons say what is. */
     allergyCheck: check.allergyCheck,
     allergyCheckReasons: check.allergyCheckReasons,
@@ -286,7 +368,7 @@ export function toBookingListItem(
     // in, or a CESU or URSSAF answer awaited, says how the booking is paid.
     paymentMethods: unique(
       booking.payments
-        .filter((payment) => payment.status === 'succeeded' || payment.method !== 'cb')
+        .filter((payment) => coversBooking(payment) || payment.method !== 'cb')
         .map((payment) => payment.method),
     ),
     paidCents: paid.reduce((sum, payment) => sum + payment.amountTtc, 0),
@@ -314,6 +396,22 @@ export function toBookingListItem(
       ? {
           paymentMethod: booking.paymentMethod,
           state: requestState(booking),
+          /**
+           * `state` reads `refused` for a request cancelled before its card was saved:
+           * true here says the batch cooker never received it.
+           */
+          neverSent: neverSent(booking),
+          /** Until when the card can be saved; null once saved or closed. */
+          cardDeadline:
+            requestState(booking) === 'awaiting_card' ? cardDeadline(booking) : null,
+          /** The bank's last refusal while no card is saved. Not for the batch cooker. */
+          cardFailure:
+            audience !== 'chef' && booking.cardFailedAt && !booking.cardSavedAt
+              ? {
+                  at: booking.cardFailedAt,
+                  reason: cardFailureReason(booking.cardFailureCode),
+                }
+              : null,
           card: booking.cardLast4
             ? { brand: booking.cardBrand, last4: booking.cardLast4 }
             : null,
@@ -381,6 +479,16 @@ export function toBookingDetail(
         ...(profile?.dietaryPreferences ?? []),
         ...(booking.quote?.diet ?? []),
       ]),
+      /** « Votre cuisine »: `equipment` is null while the client never answered. */
+      kitchen: {
+        equipment: profile ? kitchenView(profile) : null,
+        notes: profile?.kitchenNotes ?? null,
+      },
+      clientNotes: booking.clientMemos.map((memo) => ({
+        id: memo.id,
+        text: memo.body,
+        createdAt: memo.createdAt,
+      })),
     }),
     /**
      * The batch cooker's last report (« Signaler un problème »), null when none: the
@@ -446,10 +554,11 @@ function issueView(issue: DetailRow['issues'][number] | undefined) {
   };
 }
 
+/** Refunds off: what a withdrawal still has to give back. */
 const paidOf = (booking: ListRow) =>
   booking.payments
-    .filter((payment) => payment.status === 'succeeded')
-    .reduce((sum, payment) => sum + payment.amountTtc, 0);
+    .filter(coversBooking)
+    .reduce((sum, payment) => sum + keptCents(payment), 0);
 
 /**
  * The « Se rétracter » button (CGV art. 15.2): offered while `open`, until

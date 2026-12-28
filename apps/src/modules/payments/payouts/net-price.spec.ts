@@ -1,10 +1,11 @@
-import { htOf, isLate, netPrice, payoutDueBy, SERVICE_VAT_RATE_BPS } from './net-price';
+import { htOf, isLate, netPrice, payoutDueBy } from './net-price';
+import { serviceVatRateBps } from './service-vat';
 
 describe('netPrice', () => {
   it('splits a 100 € CESU payment at 10 % VAT, 15 % part and 10 % CESU fee', () => {
     const p = netPrice({
       amountTtcCents: 10_000,
-      vatRateBps: SERVICE_VAT_RATE_BPS,
+      vatRateBps: serviceVatRateBps(),
       commissionRateBps: 1500,
       cesuFeeBps: 1000,
     });
@@ -87,5 +88,14 @@ describe('payoutDueBy', () => {
     const due = payoutDueBy(received);
     expect(isLate(received, due)).toBe(false);
     expect(isLate(received, new Date(due.getTime() + 86_400_000))).toBe(true);
+  });
+});
+
+describe('working days', () => {
+  it('skips French public holidays: paid on 24/12, due on 29/12', () => {
+    const received = new Date('2026-12-24T10:00:00.000Z'); // Thursday, Christmas on Friday.
+    expect(payoutDueBy(received)).toEqual(new Date('2026-12-29T10:00:00.000Z'));
+    expect(isLate(received, new Date('2026-12-29T18:00:00.000Z'))).toBe(false);
+    expect(isLate(received, new Date('2026-12-30T18:00:00.000Z'))).toBe(true);
   });
 });

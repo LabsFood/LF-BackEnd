@@ -67,3 +67,23 @@ const HHMM = new Intl.DateTimeFormat('fr-FR', {
 
 /** `09:30`, Paris time. */
 export const parisHhmm = (at: Date) => HHMM.format(at);
+
+/** The Paris calendar year an instant falls in. */
+export const parisYear = (at: Date = new Date()): number =>
+  parisToday(at).getUTCFullYear();
+
+/** From 1 January 00:00 to the next one, Paris time: `gte` and `lt`. */
+export const parisYearRange = (year: number) => ({
+  gte: parisMinute(new Date(Date.UTC(year, 0, 1)), 0),
+  lt: parisMinute(new Date(Date.UTC(year + 1, 0, 1)), 0),
+});
+
+/** The first instant of a Paris month; `offset` moves it, over the year end too. */
+export const parisMonthStart = (year: number, month: number, offset = 0): Date =>
+  parisMinute(new Date(Date.UTC(year, month - 1 + offset, 1)), 0);
+
+/** The first instant of the Paris month `at` falls in, or of one `offset` months away. */
+export const parisMonthOf = (at: Date, offset = 0): Date => {
+  const day = parisToday(at);
+  return parisMonthStart(day.getUTCFullYear(), day.getUTCMonth() + 1, offset);
+};

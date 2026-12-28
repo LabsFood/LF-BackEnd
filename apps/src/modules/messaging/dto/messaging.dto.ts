@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -185,4 +185,17 @@ export class AdminListConversationsQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(ADMIN_CONVERSATION_FILTERS)
   filter?: (typeof ADMIN_CONVERSATION_FILTERS)[number];
+
+  @ApiPropertyOptional({
+    description:
+      'Searches the names and emails of the people in the thread, and the references ' +
+      'of their prestations. Case-insensitive.',
+    example: 'sophie',
+    maxLength: 120,
+  })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(120)
+  q?: string;
 }

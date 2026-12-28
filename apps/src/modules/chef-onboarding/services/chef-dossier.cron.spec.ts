@@ -22,8 +22,11 @@ describe('ChefDossierCron', () => {
   let cron: ChefDossierCron;
   let prisma: {
     chefDocument: { findMany: jest.Mock; update: jest.Mock; deleteMany: jest.Mock };
-    chefProfile: { update: jest.Mock; findUnique: jest.Mock };
+    chefProfile: { update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock };
+    $transaction: jest.Mock;
     chefApplication: { findMany: jest.Mock; deleteMany: jest.Mock };
+    $queryRaw: jest.Mock;
+    $executeRaw: jest.Mock;
   };
   let mailer: { documentExpiring: jest.Mock; chefSuspended: jest.Mock };
   let storage: { removeObjects: jest.Mock };
@@ -35,12 +38,20 @@ describe('ChefDossierCron', () => {
 
   beforeEach(() => {
     prisma = {
+      // The job's lease (`withJobLease`) is free.
+      $queryRaw: jest.fn().mockResolvedValue([{ name: 'job' }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
       chefDocument: {
         findMany: jest.fn().mockResolvedValue([]),
         update: jest.fn(),
         deleteMany: jest.fn(),
       },
-      chefProfile: { update: jest.fn(), findUnique: jest.fn() },
+      chefProfile: {
+        update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn(),
+      },
+      $transaction: jest.fn((work: (tx: unknown) => unknown) => work(prisma)),
       chefApplication: {
         findMany: jest.fn().mockResolvedValue([]),
         deleteMany: jest.fn(),
@@ -63,7 +74,14 @@ describe('ChefDossierCron', () => {
       storage as unknown as KycStorageService,
       mailer as unknown as ChefOnboardingMailer,
       { record: jest.fn(), failed: jest.fn() } as unknown as AuditService,
+      { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
+  });
+
+  it('leaves the run to the replica that already has it', async () => {
+    prisma.$queryRaw.mockResolvedValue([]);
+    await cron.runDaily();
+    expect(prisma.chefDocument.findMany).not.toHaveBeenCalled();
   });
 
   describe('expiry warnings', () => {
@@ -136,7 +154,7 @@ describe('ChefDossierCron', () => {
         .mockResolvedValueOnce([lapsed(ChefDocumentType.identity)]);
       await cron.runDaily();
 
-      expect(prisma.chefProfile.update).toHaveBeenCalledWith(
+      expect(prisma.chefProfile.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: { isActive: false, autoSuspendedAt: expect.any(Date) },
         }),
@@ -150,8 +168,21 @@ describe('ChefDossierCron', () => {
         .mockResolvedValueOnce([lapsed(ChefDocumentType.rc_pro)]);
       await cron.runDaily();
 
-      expect(prisma.chefProfile.update).not.toHaveBeenCalled();
+      expect(prisma.chefProfile.updateMany).not.toHaveBeenCalled();
       expect(mailer.chefSuspended).not.toHaveBeenCalled();
+    });
+
+    it('goes on with the next dossier when one is in error', async () => {
+      prisma.chefDocument.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { ...lapsed(ChefDocumentType.identity), id: 'broken' },
+          lapsed(ChefDocumentType.identity),
+        ]);
+      prisma.chefDocument.update.mockRejectedValueOnce(new Error('database'));
+      await cron.runDaily();
+      expect(prisma.chefProfile.updateMany).toHaveBeenCalledTimes(1);
+      expect(mailer.chefSuspended).toHaveBeenCalledTimes(1);
     });
 
     it('does not re-suspend a chef who is already offline', async () => {
@@ -161,7 +192,7 @@ describe('ChefDossierCron', () => {
           lapsed(ChefDocumentType.identity, chefProfile({ isActive: false })),
         ]);
       await cron.runDaily();
-      expect(prisma.chefProfile.update).not.toHaveBeenCalled();
+      expect(prisma.chefProfile.updateMany).not.toHaveBeenCalled();
     });
   });
 

@@ -1,3 +1,4 @@
+import { parisYear } from '../../../common/paris-time';
 import {
   ConflictException,
   Injectable,
@@ -20,6 +21,7 @@ import {
 import { AuditService } from '../../../common/audit/audit.service';
 import { countryOfPostcode } from '../../../common/commune.rules';
 import { ClerkService } from '../../../integrations/clerk.service';
+import { CodesService } from '../../codes/codes.service';
 import { GeoService } from '../../../integrations/geo.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
@@ -71,6 +73,7 @@ export class ChefApplicationsService {
     private readonly clerk: ClerkService,
     private readonly documents: ChefDocumentsService,
     private readonly geo: GeoService,
+    private readonly codes: CodesService,
   ) {}
 
   /**
@@ -87,6 +90,19 @@ export class ChefApplicationsService {
   async submit(payload: CreateChefApplicationDto, requestId?: string) {
     this.assertConsent(payload);
     return this.open(payload, undefined, requestId);
+  }
+
+  /** Every refusal of {@link submit} that costs nothing; returns the address, normalised. */
+  async assertSubmittable(payload: CreateChefApplicationDto): Promise<string> {
+    this.assertConsent(payload);
+    this.assertValid(payload);
+    await this.assertPlaces(payload);
+    const email = payload.identity.email.trim().toLowerCase();
+    await this.assertEmailFree(email);
+    if (payload.referralCode?.trim()) {
+      await this.codes.checkChefCode(payload.referralCode);
+    }
+    return email;
   }
 
   /**
@@ -134,6 +150,9 @@ export class ChefApplicationsService {
 
     const email = payload.identity.email.trim().toLowerCase();
     await this.assertEmailFree(email);
+    const referralCode = payload.referralCode?.trim()
+      ? await this.codes.checkChefCode(payload.referralCode)
+      : null;
 
     const answers = this.answers(payload, email);
     const fullName = `${answers.firstName} ${answers.lastName}`;
@@ -186,8 +205,10 @@ export class ChefApplicationsService {
               ...answers,
               reference: await this.nextReference(tx),
               chefProfileId: profile.id,
+              referralCode,
             },
           });
+          if (referralCode) await this.codes.redeemChefCode(tx, user.id, referralCode);
           return { userId: user.id, application };
         }),
       );
@@ -755,7 +776,7 @@ export class ChefApplicationsService {
    * unique index fails the second, which `createWithReference` runs again.
    */
   private async nextReference(tx: Prisma.TransactionClient): Promise<string> {
-    const year = new Date().getUTCFullYear();
+    const year = parisYear();
     const rows = await tx.chefApplication.findMany({
       where: { reference: { startsWith: `APP-${year}-` } },
       select: { reference: true },

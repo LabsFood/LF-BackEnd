@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 
 import { AuditService } from '../../../common/audit/audit.service';
+import { eachDue } from '../../../common/jobs/each-due';
 import type { ChefTier, PaymentMethod, Prisma } from '../../../generated/prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { chefTierLabels } from '../../platform-settings/chef-tiers';
@@ -11,16 +12,14 @@ import {
 } from '../../platform-settings/cesu-fee';
 import { StripeService } from '../../../integrations/stripe.service';
 import { UsersService } from '../../users/users.service';
+import { discountShare } from '../../codes/domain/codes.rules';
 import { bankFeedConfig } from '../cesu-reconciliation/bank-feed';
+import { keptCents } from '../payment-settlement';
 import { PaymentInvoicesService } from '../payment-invoices.service';
 import { PayoutStatementsService } from './payout-statements.service';
-import {
-  isLate,
-  netPrice,
-  payoutDueBy,
-  SERVICE_VAT_RATE_BPS,
-  type NetPrice,
-} from './net-price';
+import { isLate, netPrice, payoutDueBy, type NetPrice } from './net-price';
+import { serviceVatRateBps } from './service-vat';
+import { PushService } from '../../push/push.service';
 
 /** Money the SAS collects itself and pays out at the net price. */
 /** Paid into the SAS's bank account: awaited until the bank shows the credit. */
@@ -30,7 +29,14 @@ const BANK_METHODS: PaymentMethod[] = ['cesu', 'avance_immediate'];
  * 26/11/2026 (« carte au prix net »): charged on the SAS's own Stripe account, its net
  * is transferred to the batch cooker's connected account.
  */
-const PAYOUT_METHODS: PaymentMethod[] = [...BANK_METHODS, 'cb'];
+const PAYOUT_METHODS: PaymentMethod[] = [...BANK_METHODS, 'cb', 'carte_cadeau'];
+/** Paid out by Stripe transfer; a gift card from the balance, since it has no charge. */
+const TRANSFER_METHODS: PaymentMethod[] = ['cb', 'carte_cadeau'];
+
+/** Left to the webhook that is paying it. */
+const CARD_RETRY_AFTER_MS = 30 * 60_000;
+/** Stripe forgets an idempotency key after 24 h: past this, its transfers are read. */
+const KEY_LIFE_MS = 20 * 3_600_000;
 
 type PayoutActor = { type: 'admin'; userId: string } | { type: 'system' };
 
@@ -109,7 +115,15 @@ const AWAITED_SELECT = {
   method: true,
   amountTtc: true,
   createdAt: true,
-  booking: { select: { reference: true, chefProfile: { select: { tier: true } } } },
+  booking: {
+    select: {
+      reference: true,
+      amountTtc: true,
+      priceCents: true,
+      discountCents: true,
+      chefProfile: { select: { tier: true } },
+    },
+  },
   commission: { select: { rateBps: true } },
 } satisfies Prisma.PaymentSelect;
 
@@ -129,6 +143,7 @@ export class ChefPayoutsService {
     private readonly statements: PayoutStatementsService,
     private readonly stripe: StripeService,
     private readonly invoices: PaymentInvoicesService,
+    private readonly push: PushService,
   ) {}
 
   /**
@@ -147,7 +162,6 @@ export class ChefPayoutsService {
       },
       select: { id: true, paidAt: true, updatedAt: true },
       orderBy: { paidAt: 'asc' },
-      take: 100,
     });
     for (const p of missing) {
       try {
@@ -171,7 +185,8 @@ export class ChefPayoutsService {
       where: {
         // A late cancellation fee is paid out like a prestation (MajorD, 16/12).
         purpose: { in: ['service', 'cancellation_fee'] },
-        status: 'succeeded',
+        // Refunded in part before its payout existed: paid out on what is left.
+        status: { in: ['succeeded', 'partially_refunded'] },
         method: { in: PAYOUT_METHODS },
         chefPayout: null,
         commission: WITHHELD,
@@ -179,11 +194,19 @@ export class ChefPayoutsService {
       select: {
         id: true,
         method: true,
+        purpose: true,
         amountTtc: true,
+        refundedAmount: true,
         paidAt: true,
         updatedAt: true,
         booking: {
-          select: { chefProfileId: true, chefProfile: { select: { tier: true } } },
+          select: {
+            chefProfileId: true,
+            amountTtc: true,
+            priceCents: true,
+            discountCents: true,
+            chefProfile: { select: { tier: true } },
+          },
         },
         commission: { select: { rateBps: true } },
       },
@@ -197,12 +220,15 @@ export class ChefPayoutsService {
     const feeRules = await cesuFeeRulesInForce(this.prisma);
     const created = await this.prisma.chefPayout.createMany({
       data: received.map((p) => {
+        const kept = keptCents(p);
         const price = this.priceOf(
           p.method,
-          p.amountTtc,
+          kept,
           p.commission?.rateBps ?? 0,
           p.booking.chefProfile.tier,
           feeRules,
+          // A late cancellation fee is a share of the reduced price: nothing to offer.
+          p.purpose === 'service' ? discountShare(p.booking, kept) : 0,
         );
         return {
           paymentId: p.id,
@@ -298,7 +324,6 @@ export class ChefPayoutsService {
       this.prisma.chefProfile.findMany({
         where,
         select: { id: true, displayName: true, city: true, tier: true },
-        take: 100,
       }),
       chefTierLabels(this.prisma),
     ]);
@@ -488,7 +513,7 @@ export class ChefPayoutsService {
   async payCardNow(paymentId: string): Promise<void> {
     await this.sync();
     const payout = await this.prisma.chefPayout.findFirst({
-      where: { paymentId, method: 'cb', status: 'payable' },
+      where: { paymentId, method: { in: TRANSFER_METHODS }, status: 'payable' },
       select: { id: true, chefProfileId: true },
     });
     if (!payout) return;
@@ -509,6 +534,134 @@ export class ChefPayoutsService {
         paymentId,
         reason: error instanceof Error ? error.message : 'unknown error',
       });
+    }
+  }
+
+  /**
+   * The card payments whose net could not leave: the client paid before the batch
+   * cooker's Stripe account was ready, their legal identity was missing, Stripe was
+   * silent. Paid as soon as nothing stands in the way. Card lines only: a gift card line
+   * may already have been paid by bank transfer.
+   */
+  payWaitingCards(now = new Date()): Promise<number> {
+    if (!this.stripe.configured) return Promise.resolve(0);
+    return eachDue(
+      ({ after, take }) =>
+        this.prisma.chefPayout.findMany({
+          where: {
+            id: after,
+            status: 'payable',
+            method: 'cb',
+            createdAt: { lte: new Date(now.getTime() - CARD_RETRY_AFTER_MS) },
+            chefProfile: {
+              stripeAccountId: { not: null },
+              stripeChargesEnabled: true,
+              stripePayoutsEnabled: true,
+            },
+          },
+          select: { id: true, chefProfileId: true, paymentId: true },
+          orderBy: { id: 'asc' },
+          take,
+        }),
+      async (payout) => {
+        if ((await this.statements.blockers(payout.chefProfileId)).length > 0) {
+          return false;
+        }
+        await this.settle({ type: 'system' }, payout.chefProfileId, [payout.id]);
+        return true;
+      },
+      (error, payout) =>
+        this.logger.error({
+          event: 'payout.card_transfer_failed',
+          paymentId: payout.paymentId,
+          reason: error instanceof Error ? error.message : 'unknown error',
+        }),
+    );
+  }
+
+  /**
+   * A refund takes the same share off the batch cooker's net (MajorD, 27/12), at the
+   * rates frozen on the payout. Not paid yet: the payout is worked out again on what is
+   * left, or dropped when nothing is. Paid by Stripe: the share is taken back from that
+   * transfer. Paid by bank transfer: `pending`, the team takes it back by hand.
+   */
+  async takeBackShare(input: {
+    paymentId: string;
+    keptBeforeCents: number;
+    keptAfterCents: number;
+    /** Seeds the Stripe idempotency key: one event is never taken back twice. */
+    key: string;
+  }): Promise<{
+    shareCents: number;
+    status: 'none' | 'recovered' | 'pending';
+    reference: string | null;
+  }> {
+    const nothing = { shareCents: 0, status: 'none' as const, reference: null };
+    const payout = await this.prisma.chefPayout.findUnique({
+      where: { paymentId: input.paymentId },
+      include: {
+        payment: {
+          select: {
+            purpose: true,
+            booking: {
+              select: { amountTtc: true, priceCents: true, discountCents: true },
+            },
+          },
+        },
+      },
+    });
+    if (!payout) return nothing;
+    const { purpose, booking } = payout.payment;
+    const priceAt = (amountTtcCents: number) =>
+      netPrice({
+        amountTtcCents,
+        vatRateBps: payout.vatRateBps,
+        commissionRateBps: payout.commissionRateBps,
+        cesuFeeBps: payout.cesuFeeBps,
+        discountTtcCents:
+          purpose === 'service' ? discountShare(booking, amountTtcCents) : 0,
+      });
+    const after = priceAt(input.keptAfterCents);
+    const shareCents = Math.max(
+      0,
+      priceAt(input.keptBeforeCents).netCents - after.netCents,
+    );
+    if (shareCents === 0) return nothing;
+
+    if (payout.status === 'payable') {
+      const where = { id: payout.id, status: 'payable' as const };
+      const { count } =
+        input.keptAfterCents > 0
+          ? await this.prisma.chefPayout.updateMany({ where, data: after })
+          : await this.prisma.chefPayout.deleteMany({ where });
+      if (count === 1) return { shareCents, status: 'recovered', reference: null };
+      // Paid in the same instant: the share is taken back below, or by hand.
+    }
+    const { paidReference } = await this.prisma.chefPayout.findUniqueOrThrow({
+      where: { id: payout.id },
+      select: { paidReference: true },
+    });
+    if (!paidReference?.startsWith('tr_')) {
+      return { shareCents, status: 'pending', reference: null };
+    }
+    try {
+      const reversal = await this.stripe
+        .getClient()
+        .transfers.createReversal(
+          paidReference,
+          { amount: shareCents, metadata: { chefPayoutId: payout.id } },
+          { idempotencyKey: `payout-reversal-${input.key}` },
+        );
+      return { shareCents, status: 'recovered', reference: reversal.id };
+    } catch (error) {
+      // Not enough left on the connected account, or Stripe unreachable.
+      this.logger.error({
+        event: 'payout.reversal_failed',
+        payoutId: payout.id,
+        shareCents,
+        reason: error instanceof Error ? error.message : 'unknown error',
+      });
+      return { shareCents, status: 'pending', reference: null };
     }
   }
 
@@ -594,6 +747,12 @@ export class ChefPayoutsService {
       }),
     );
 
+    this.push.tellChef(chefProfileId, 'money', {
+      title: 'Versement effectué',
+      body: 'Un versement est parti vers votre compte.',
+      url: '/espace-chef/revenus',
+      tag: 'payout',
+    });
     await this.statements.archive(result.statement.id);
     await this.statements.transmit(result.statement.id);
     await this.audit.record({
@@ -629,19 +788,33 @@ export class ChefPayoutsService {
     payoutIds: string[],
   ): Promise<Map<string, string>> {
     const cards = await this.prisma.chefPayout.findMany({
-      where: { id: { in: payoutIds }, chefProfileId, status: 'payable', method: 'cb' },
+      where: {
+        id: { in: payoutIds },
+        chefProfileId,
+        status: 'payable',
+        method: { in: TRANSFER_METHODS },
+      },
       select: {
         id: true,
         method: true,
         netCents: true,
-        payment: { select: { stripeChargeId: true, currency: true, bookingId: true } },
+        createdAt: true,
+        payment: {
+          select: {
+            stripeChargeId: true,
+            amountTtc: true,
+            currency: true,
+            bookingId: true,
+          },
+        },
         chefProfile: { select: { stripeAccountId: true } },
       },
     });
     const transfers = new Map<string, string>();
-    const cardLines = cards.filter((c) => c.method === 'cb');
+    const destination = cards[0]?.chefProfile?.stripeAccountId;
+    // Without a Stripe account, a gift card line is a bank transfer the admin made.
+    const cardLines = cards.filter((c) => c.method === 'cb' || destination);
     if (cardLines.length === 0) return transfers;
-    const destination = cardLines[0].chefProfile.stripeAccountId;
     if (!destination || !this.stripe.configured) {
       throw new ConflictException({
         code: 'PAYOUT_STRIPE_ACCOUNT_MISSING',
@@ -651,13 +824,20 @@ export class ChefPayoutsService {
     }
     for (const card of cardLines) {
       if (card.netCents <= 0) continue;
+      const already = await this.formerTransfer(card);
+      if (already) {
+        transfers.set(card.id, already);
+        continue;
+      }
       const transfer = await this.stripe.getClient().transfers.create(
         {
           amount: card.netCents,
           currency: card.payment.currency.toLowerCase(),
           destination,
           transfer_group: card.payment.bookingId,
-          ...(card.payment.stripeChargeId
+          // A transfer tied to a charge cannot pass its amount: a large reduction makes
+          // the net exceed it, and the platform's balance pays instead.
+          ...(card.payment.stripeChargeId && card.netCents <= card.payment.amountTtc
             ? { source_transaction: card.payment.stripeChargeId }
             : {}),
           metadata: { chefPayoutId: card.id },
@@ -669,13 +849,25 @@ export class ChefPayoutsService {
     return transfers;
   }
 
+  /** A transfer already made for an old line, whose payout could not be marked paid. */
+  private async formerTransfer(card: {
+    id: string;
+    createdAt: Date;
+    payment: { bookingId: string };
+  }): Promise<string | null> {
+    if (Date.now() - card.createdAt.getTime() < KEY_LIFE_MS) return null;
+    const { data } = await this.stripe
+      .getClient()
+      .transfers.list({ transfer_group: card.payment.bookingId, limit: 100 });
+    return data.find((t) => t.metadata?.chefPayoutId === card.id)?.id ?? null;
+  }
+
   /** Every line still to pay, all batch cookers, for the day's export. */
   async payableLines(now = new Date()) {
     await this.sync();
     const rows = await this.prisma.chefPayout.findMany({
       where: { status: 'payable' },
       orderBy: [{ chefProfileId: 'asc' }, { receivedAt: 'asc' }],
-      take: 2000,
       include: {
         chefProfile: { select: { displayName: true } },
         payment: { select: { booking: { select: { reference: true } } } },
@@ -729,7 +921,6 @@ export class ChefPayoutsService {
     const rows = await this.prisma.chefPayout.findMany({
       where,
       orderBy: { receivedAt: 'asc' },
-      take: 200,
       include: { payment: { select: { booking: { select: { reference: true } } } } },
     });
     return rows.map((r) => ({
@@ -745,6 +936,7 @@ export class ChefPayoutsService {
       commissionCents: r.commissionCents,
       cesuFeeBps: r.cesuFeeBps,
       cesuFeeCents: r.cesuFeeCents,
+      discountHtCents: r.discountHtCents,
       netCents: r.netCents,
       receivedAt: r.receivedAt.toISOString(),
       paidAt: r.paidAt?.toISOString() ?? null,
@@ -765,7 +957,6 @@ export class ChefPayoutsService {
         where,
         select: AWAITED_SELECT,
         orderBy: { createdAt: 'asc' },
-        take: 200,
       }),
       cesuFeeRulesInForce(this.prisma),
     ]);
@@ -774,7 +965,14 @@ export class ChefPayoutsService {
       paymentId: p.id,
       method: p.method,
       bookingReference: p.booking.reference,
-      ...this.priceOf(p.method, p.amountTtc, p.commission?.rateBps ?? 0, tier, feeRules),
+      ...this.priceOf(
+        p.method,
+        p.amountTtc,
+        p.commission?.rateBps ?? 0,
+        tier,
+        feeRules,
+        discountShare(p.booking, p.amountTtc),
+      ),
       receivedAt: null,
       paidAt: null,
       paidReference: null,
@@ -790,12 +988,14 @@ export class ChefPayoutsService {
     commissionRateBps: number,
     tier: ChefTier,
     feeRules: CesuFeeRules,
+    discountTtcCents: number,
   ): NetPrice {
     return netPrice({
       amountTtcCents,
-      vatRateBps: SERVICE_VAT_RATE_BPS,
+      vatRateBps: serviceVatRateBps(),
       commissionRateBps,
       cesuFeeBps: method === 'cesu' ? cesuFeeBpsFor(feeRules, tier) : 0,
+      discountTtcCents,
     });
   }
 }

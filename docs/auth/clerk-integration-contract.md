@@ -4,46 +4,20 @@
 
 | Layer                      | Owns                                                                                                                                         | Does not own                            |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
-| **Next.js frontend**       | Sign-**in**, session UI via `@clerk/nextjs` + Clerk FAPI; redeeming sign-up tickets                                                          | Postgres `users.role`, LF business data |
-| **NestJS API (this repo)** | Sign-**up** (`POST /auth/register`), JWT verification, webhooks, `GET /me` upsert, onboarding profiles, admin provisioning, RBAC in Postgres | Password **login**, refresh, FAPI proxy |
+| **Next.js frontend**       | Sign-**up** and sign-**in**, session UI via `@clerk/nextjs` + Clerk FAPI                                                                     | Postgres `users.role`, LF business data |
+| **NestJS API (this repo)** | Batch cooker accounts (`POST /chef-applications`), JWT verification, webhooks, `GET /me` upsert, onboarding profiles, admin provisioning, RBAC in Postgres | Password **login**, refresh, FAPI proxy |
 
-Frontends **never** POST email/password to this API to _authenticate_. Registration is the one exception — `POST /auth/register` accepts a password to create the account, then hands back a sign-in ticket. After Clerk establishes a session, the client calls `getToken()` and sends `Authorization: Bearer <jwt>` on protected routes.
+Frontends **never** POST email/password to this API to _authenticate_. Client sign-up is Clerk's too: it turns robots away and checks the address. `POST /auth/register` did neither and was removed on 2026-12-28. After Clerk establishes a session, the client calls `getToken()` and sends `Authorization: Bearer <jwt>` on protected routes.
 
-## Public sign-up (two forms)
-
-`POST /auth/register` is the only unauthenticated write endpoint on the API. It is IP rate-limited (`REGISTER_THROTTLE_LIMIT`, default 5 per hour).
-
-```mermaid
-sequenceDiagram
-  participant UI as NextJS
-  participant API as LF_API
-  participant BAPI as Clerk_BAPI
-  participant Clerk as Clerk_FAPI
-  participant DB as Postgres
-
-  UI->>API: POST /auth/register (email, password)
-  API->>BAPI: users.createUser (auto-verified email)
-  API->>DB: users row, role=client
-  API->>BAPI: signInTokens.createSignInToken (60s)
-  API-->>UI: user + signInToken
-  UI->>Clerk: signIn.create({ strategy ticket })
-  Clerk-->>UI: active session
-  UI->>API: PATCH /me/profile (Bearer JWT)
-  API->>DB: upsert profile + users identity fields
-  API-->>UI: saved profile
-```
+## Public sign-up
 
 | Form               | Endpoint                  | Guard            | Notes                                                                                                                                                                |
 | ------------------ | ------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 — credentials    | `POST /auth/register`     | none             | `email` + `password` only. Always creates `role: client`. Returns `{ user, signInToken, expiresInSeconds }`                                                          |
+| 1 — credentials    | Clerk `<SignUp>`          | none             | On the site. The `users` row comes from the `user.created` webhook or the first `GET /me`, always `role: client` |
 | 2 — client profile | `PATCH /me/profile`       | `ClerkAuthGuard` | Taste prefs, address, household, plus `firstName` / `lastName` / `phone`                                                                                             |
 | Batch cooker       | `POST /chef-applications` | none             | The candidature form. Creates the account (`role: chef`, unverified, browse-only) and emails a sign-in link; never returns one. See _Chef onboarding_ in `AGENTS.md` |
 
-**The route selects the role — never the request body.** `role` is absent from every DTO on this path, so a submitted `role` is rejected with `400 property role should not exist`. A sign-up form may show a client/chef choice, but it must map to the endpoint, not to a body field. `admin` is not reachable from any public route; promote via SQL or `PATCH /admin/users/:id/role`.
-
-### `signInToken` handling
-
-Single-use, 60s TTL (`CLERK_SIGN_IN_TOKEN_TTL_SECONDS`). Treat it as a credential: redeem immediately, never log it, never persist it, never put it in a URL or query string.
+**The route selects the role — never the request body.** `role` is absent from every DTO on this path, so a submitted `role` is rejected with `400 property role should not exist`. A sign-up form may show a client/chef choice, but it must map to the endpoint, not to a body field. `admin` is not reachable from any public route; promote via SQL.
 
 ### Chef vetting
 
@@ -145,35 +119,27 @@ Use returned `role` from `/me` for routing and feature flags—not Clerk `public
 
 Admins with `users.role = admin` (see bootstrap below) can:
 
-| Method  | Path                    | Body                                                     | Notes                                                                                                    |
-| ------- | ----------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `POST`  | `/admin/users`          | `email`, `password?`, `firstName?`, `lastName?`, `role?` | Creates Clerk user via BAPI + Postgres row                                                               |
-| `PATCH` | `/admin/users/:id/role` | `{ role: 'client' \| 'chef' \| 'admin' }`                | Re-syncs profile from Clerk BAPI, then updates Postgres role; optional Clerk `publicMetadata.role` merge |
+| Method | Path                            | Body                             | Notes                                                                                                                            |
+| ------ | ------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `POST` | `/admin/users`                  | `email`, `firstName`, `lastName` | Pre-registers a **client**: Clerk user via BAPI without a password + Postgres row, then a 7-day single-use sign-in link by email |
+| `POST` | `/admin/users/:id/sign-in-link` | none                             | Emails a client a new link                                                                                                       |
+
+The link is never in the response: `delivered: false` says the email did not leave. A `role` or a `password` in the body is a `400`. A batch cooker is pre-registered with `POST /admin/chef-applications`.
+
+**No route changes a role.** Each role has its own onboarding (client profile, candidature and dossier), which a switched account would skip.
 
 **Requires a real `CLERK_SECRET_KEY`** (`sk_test_…` / `sk_live_…`). Returns `503` when `sk_test_placeholder` is set (local JWT-decode-only mode).
 
-`PATCH /admin/users/:id/role` calls `ensurePersistedFromClerk` **before** changing role so email, full name, and phone from the Clerk Dashboard are in Postgres when elevating a user (e.g. to `admin`).
-
 ### BAPI email verification note
 
-Clerk Backend API `users.createUser` **auto-verifies email addresses**. This applies to admin-driven provisioning, to public sign-up via `POST /auth/register` (since 2026-08-03), and to `POST /chef-applications`. The candidature path compensates: its account has no password and the sign-in link goes only to the submitted inbox, so the address is proven before anyone can act on the account.
-
-> **Consequence:** users created through either path skip the email-verification step your Clerk Dashboard enforces on the frontend FAPI flow. Nothing proves the address belongs to the registrant, so typo'd and disposable addresses reach `users`. The registration endpoint is IP rate-limited to blunt bulk abuse, but if you need real address ownership — before transactional booking mail or payments — the endpoint must additionally trigger a Clerk verification flow, or sign-up must move back to frontend FAPI.
-
-### Password optional
-
-- With `password`: passed to Clerk; `skipPasswordRequirement: false`
-- Without `password`: `skipPasswordRequirement: true` (passwordless account; user completes sign-in via Clerk UI)
+Clerk Backend API `users.createUser` **auto-verifies email addresses**. This applies to admin-driven provisioning and to `POST /chef-applications`. The candidature and the client pre-registration compensate: their account has no password and the sign-in link goes only to the submitted inbox, so the address is proven before anyone can act on the account.
 
 ## First admin bootstrap
 
 There is **no** self-serve “promote me to admin” endpoint.
 
 1. User completes Clerk sign-up on the Next.js app (frontend calls `GET /me` → Postgres row with `role = client`).
-2. One-time promotion — either:
-   - SQL / Prisma Studio: `UPDATE users SET role = 'admin' WHERE email = 'you@example.com';`, or
-   - An existing admin calls `PATCH /admin/users/:id/role` with `{ "role": "admin" }` (re-syncs Clerk profile first).
-3. Further role changes via `PATCH /admin/users/:id/role`.
+2. Promotion in SQL / Prisma Studio: `UPDATE users SET role = 'admin' WHERE email = 'you@example.com';`. The same goes for every other admin.
 
 ## Sync and consistency
 
@@ -232,30 +198,18 @@ There is no self-promote endpoint. One-time in Postgres:
 UPDATE users SET role = 'admin' WHERE email = 'you@example.com';
 ```
 
-### D. Elevate another user to admin
-
-```bash
-curl -s -X PATCH "http://localhost:8000/admin/users/{postgres-uuid}/role" -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{"role": "admin"}' | jq .
-```
-
-- Expected progression:
-  - 401 → token invalid (fix Clerk key / JWT)
-  - 403 → caller is not admin in Postgres
-  - 200 → elevation works
-
-### E. Admin creates a user
+### D. Admin pre-registers a client
 
 ```bash
 curl -s -X POST http://localhost:8000/admin/users -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{
     "email": "newclient@example.com",
-    "password": "StrongUniquePass123!",
     "firstName": "New",
-    "lastName": "Client",
-    "role": "client"
+    "lastName": "Client"
   }' | jq .
 ```
 
-- Requires a real `CLERK_SECRET_KEY` (not `sk_test_placeholder`).
+- Requires a real `CLERK_SECRET_KEY` (not `sk_test_placeholder`), and Brevo for the email (`delivered: false` otherwise).
+- 401 → token invalid; 403 → caller is not admin in Postgres; 409 → the address has an account.
 
 ## Code map
 

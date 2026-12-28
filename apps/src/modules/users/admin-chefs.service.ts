@@ -6,6 +6,7 @@ import {
   buildPaginationMeta,
   resolvePageBounds,
 } from '../../common/dto/pagination.dto';
+import { containsWord, searchWords } from '../../common/search-words';
 import { GeoService } from '../../integrations/geo.service';
 import { ChefTier, Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -21,6 +22,7 @@ import {
   ChefState,
   ChefStateFilter,
   ListAdminChefsQueryDto,
+  UpdateChefTierDto,
 } from './dto/admin-chefs.dto';
 import { CHEF_LEGAL_SELECT, chefLegalIdentity } from './chef-legal.views';
 import { assertInterventionZones } from './intervention-zones.check';
@@ -28,6 +30,12 @@ import { assertInterventionZones } from './intervention-zones.check';
 const REGION_LABEL = new Map<string, string>(
   METROPOLITAN_REGIONS.map((r) => [r.code, r.label]),
 );
+
+const chefNotFound = () =>
+  new NotFoundException({
+    code: 'CHEF_NOT_FOUND',
+    message: 'No batch cooker with this id.',
+  });
 
 /** The storefront counts, without loading the rows behind them. */
 const CONTENT_COUNTS = {
@@ -48,6 +56,8 @@ const CHEF_SELECT = {
   isVerified: true,
   autoSuspendedAt: true,
   tier: true,
+  pausedAt: true,
+  subscription: { select: { plan: true, billed: true } },
   interventionZones: true,
   sapPath: true,
   // `sapDeclarationNumber` comes with the legal fields below.
@@ -63,7 +73,14 @@ const CHEF_SELECT = {
   calendarFeed: { select: { lastFetchedAt: true } },
   createdAt: true,
   user: {
-    select: { fullName: true, email: true, phone: true, avatarUrl: true },
+    select: {
+      fullName: true,
+      email: true,
+      phone: true,
+      avatarUrl: true,
+      blockedAt: true,
+      blockedReason: true,
+    },
   },
   application: {
     select: {
@@ -294,14 +311,18 @@ export class AdminChefsService {
   }
 
   /**
-   * `PATCH /admin/chefs/{id}/tier` (Recettes R34). Only a label for now: no billing,
-   * and publishing does not depend on it until product decides which tiers publish.
+   * `PATCH /admin/chefs/{id}/tier` (Recettes R34). The plan is recorded, not charged: a
+   * batch cooker who pays a subscription changes it themselves.
    */
-  async setTier(id: string, tier: ChefTier, adminClerkUserId: string) {
+  async setTier(id: string, { tier, plan }: UpdateChefTierDto, adminClerkUserId: string) {
     const [chef, admin] = await Promise.all([
       this.prisma.chefProfile.findFirst({
         where: { AND: [LIVE_ACCOUNT, { id }] },
-        select: { tier: true },
+        select: {
+          tier: true,
+          pausedAt: true,
+          subscription: { select: { plan: true, billed: true } },
+        },
       }),
       this.prisma.user.findUnique({
         where: { clerkUserId: adminClerkUserId },
@@ -315,7 +336,29 @@ export class AdminChefsService {
       });
     }
 
-    await this.prisma.chefProfile.update({ where: { id }, data: { tier } });
+    if (chef.pausedAt) {
+      throw new ConflictException({
+        code: 'CHEF_PAUSED',
+        message: 'This batch cooker paused their activity.',
+      });
+    }
+    if (chef.subscription?.billed) {
+      throw new ConflictException({
+        code: 'SUBSCRIPTION_BILLED',
+        message: 'This batch cooker pays a subscription: they change it themselves.',
+      });
+    }
+
+    const recorded = tier === 'tier_2' || tier === 'tier_3' ? (plan ?? null) : null;
+    await this.prisma.chefProfile.update({
+      where: { id },
+      data: {
+        tier,
+        subscription: {
+          upsert: { create: { plan: recorded }, update: { plan: recorded } },
+        },
+      },
+    });
     this.logger.log({
       event: 'chef.tier_changed',
       chefProfileId: id,
@@ -329,18 +372,110 @@ export class AdminChefsService {
       action: 'chef.tier_changed',
       subjectType: 'chef_profile',
       subjectId: id,
-      metadata: { before: chef.tier, after: tier },
+      metadata: {
+        before: chef.tier,
+        after: tier,
+        planBefore: chef.subscription?.plan ?? null,
+        planAfter: recorded,
+      },
     });
 
     return this.get(id);
+  }
+
+  /** The clients this batch cooker has dealt with, and those marked as theirs. */
+  async ownClients(id: string) {
+    const chef = await this.prisma.chefProfile.findFirst({
+      where: { AND: [LIVE_ACCOUNT, { id }] },
+      select: { userId: true },
+    });
+    if (!chef) throw chefNotFound();
+
+    const clients = await this.prisma.user.findMany({
+      where: {
+        deletedAt: null,
+        OR: [
+          { ownClientOf: { some: { chefProfileId: id } } },
+          { bookingsAsClient: { some: { chefProfileId: id } } },
+          { quotes: { some: { assignedChefUserId: chef.userId } } },
+        ],
+      },
+      orderBy: [{ fullName: 'asc' }, { email: 'asc' }],
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        ownClientOf: { where: { chefProfileId: id }, select: { createdAt: true } },
+      },
+    });
+    return clients.map((client) => ({
+      clientId: client.id,
+      fullName: client.fullName,
+      email: client.email,
+      ownClient: client.ownClientOf.length > 0,
+      since: client.ownClientOf[0]?.createdAt ?? null,
+    }));
+  }
+
+  /**
+   * Whether the batch cooker brought this client. Only what is booked or priced from
+   * now on takes the new rate: a booking and an offer keep theirs.
+   */
+  async setOwnClient(
+    id: string,
+    clientId: string,
+    ownClient: boolean,
+    adminClerkUserId: string,
+  ) {
+    const [chef, client, admin] = await Promise.all([
+      this.prisma.chefProfile.findFirst({
+        where: { AND: [LIVE_ACCOUNT, { id }] },
+        select: { userId: true },
+      }),
+      this.prisma.user.findFirst({
+        where: { id: clientId, deletedAt: null },
+        select: { id: true },
+      }),
+      this.prisma.user.findUnique({
+        where: { clerkUserId: adminClerkUserId },
+        select: { id: true },
+      }),
+    ]);
+    if (!chef) throw chefNotFound();
+    if (!client || client.id === chef.userId) {
+      throw new NotFoundException({
+        code: 'CLIENT_NOT_FOUND',
+        message: 'No client with this id.',
+      });
+    }
+
+    const { count } = ownClient
+      ? await this.prisma.chefOwnClient.createMany({
+          data: [{ chefProfileId: id, clientId, createdByUserId: admin?.id ?? null }],
+          skipDuplicates: true,
+        })
+      : await this.prisma.chefOwnClient.deleteMany({
+          where: { chefProfileId: id, clientId },
+        });
+    if (count > 0) {
+      await this.audit.record({
+        actorType: 'admin',
+        actorUserId: admin?.id ?? null,
+        action: ownClient ? 'chef.own_client_added' : 'chef.own_client_removed',
+        subjectType: 'chef_profile',
+        subjectId: id,
+        metadata: { clientId },
+      });
+    }
+    return this.ownClients(id);
   }
 
   private where(query: ListAdminChefsQueryDto): Prisma.ChefProfileWhereInput {
     const and: Prisma.ChefProfileWhereInput[] = [LIVE_ACCOUNT];
     if (query.state) and.push(STATE_WHERE[query.state]);
 
-    if (query.q) {
-      const contains = { contains: query.q, mode: 'insensitive' as const };
+    for (const word of searchWords(query.q)) {
+      const contains = containsWord(word);
       and.push({
         OR: [
           { displayName: contains },
@@ -445,9 +580,18 @@ function toItem(
     isVerified: row.isVerified,
     isActive: row.isActive,
     autoSuspendedAt: row.autoSuspendedAt,
+    /** The account is blocked: every request is refused, whatever `state` says. */
+    blockedAt: row.user.blockedAt,
+    blockedReason: row.user.blockedReason,
     /** Recettes R34: the code, and the name an admin gave it. */
     tier: row.tier,
     tierLabel: tierLabels[row.tier],
+    /** Off by their own choice; `state` then reads `offline`. */
+    pausedAt: row.pausedAt,
+    subscription: {
+      plan: row.subscription?.plan ?? null,
+      billed: row.subscription?.billed ?? false,
+    },
     // Back online on a replacement document nobody has reviewed yet.
     reactivatedPendingReview: Boolean(row.autoSuspendedAt && row.isActive),
     // Sent and not looked at yet. Once approved, a batch cooker leaves the

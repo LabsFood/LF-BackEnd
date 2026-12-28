@@ -54,6 +54,34 @@ export class AllergiesService {
     return this.users.getProfileByClerkUserId(clerkUserId);
   }
 
+  /**
+   * Adds to what is already declared and takes nothing away: an allergy the client
+   * named to the assistant, then confirmed. Same consent, same recheck.
+   */
+  async add(
+    clerkUserId: string,
+    input: { codes: string[]; custom: string[]; consentVersion: string },
+  ) {
+    const user = await this.users.ensurePersistedFromClerk(clerkUserId);
+    // Read then written: two adds at once must not lose the first one's allergy.
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`allergies:${user.id}`}))`;
+        const known = await this.prisma.clientProfile.findUnique({
+          where: { userId: user.id },
+          select: CLIENT_ALLERGY_SELECT,
+        });
+        return this.declare(clerkUserId, {
+          allergies: [...(known?.allergies ?? []), ...input.codes],
+          customAllergies: [...(known?.customAllergies ?? []), ...input.custom],
+          consent: true,
+          consentVersion: input.consentVersion,
+        });
+      },
+      { timeout: 15_000 },
+    );
+  }
+
   /** `DELETE /me/profile/health-consent`: the allergies go with it, and the question comes back. */
   async withdraw(clerkUserId: string) {
     const user = await this.users.ensurePersistedFromClerk(clerkUserId);

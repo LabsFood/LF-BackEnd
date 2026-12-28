@@ -1,6 +1,8 @@
+import { discountShare, relievedBps } from '../../codes/domain/codes.rules';
 import { commissionFor, type OfferDeal } from '../../payments/commission-policy';
 import type { CommissionRates } from '../../payments/commission.util';
 import { netPrice } from '../../payments/payouts/net-price';
+import { coversBooking } from '../../payments/payment-settlement';
 
 /**
  * The rates a net is shown with: the commission in force, and the VAT the seller
@@ -14,12 +16,18 @@ export interface EarningsRates extends CommissionRates {
 export interface EarningsInput {
   amountTtc: number | null;
   priceCents: number;
-  /** The booking's `pending` and `succeeded` payments. */
+  /** The booking's `pending` payments and those that cover it. */
   payments: {
     status: string;
+    method?: string;
     amountTtc: number;
     commission: { amountTtcCents: number; rateBps?: number } | null;
   }[];
+  /** The rate agreed at booking under the tier grid; null: the platform's. */
+  commissionBps: number | null;
+  /** Lab’s Food's reductions (23/12): neither the code nor the relief costs the cook. */
+  discountCents?: number;
+  commissionReliefBps?: number;
   /** The accepted offer, for a booking born from a custom request. */
   offer: OfferDeal | null;
 }
@@ -29,13 +37,15 @@ export interface EarningsInput {
  *
  * The paid part keeps the commission frozen when each payment was taken. The rest
  * is priced as the next payment would be: a custom request keeps its offer's deal,
- * any other booking the rate in force (`rates.rateBps`). `commissionEstimated`
+ * any other booking the rate agreed at
+ * booking, or else the rate in force (`rates.rateBps`). `commissionEstimated`
  * stays true until the booking is fully paid.
  */
-export function bookingEarnings(booking: EarningsInput, rates: EarningsRates) {
+export function bookingEarnings(booking: EarningsInput, inForce: EarningsRates) {
+  const rates = { ...inForce, rateBps: booking.commissionBps ?? inForce.rateBps };
   if (rates.saleVatRateBps > 0) return saleEarnings(booking, rates);
   const amount = booking.amountTtc ?? booking.priceCents;
-  const paid = booking.payments.filter((payment) => payment.status === 'succeeded');
+  const paid = booking.payments.filter(coversBooking);
   const paidCents = paid.reduce((sum, payment) => sum + payment.amountTtc, 0);
   const remaining = Math.max(0, amount - paidCents);
 
@@ -66,10 +76,13 @@ export function bookingEarnings(booking: EarningsInput, rates: EarningsRates) {
  */
 function saleEarnings(booking: EarningsInput, rates: EarningsRates) {
   const amount = booking.amountTtc ?? booking.priceCents;
-  const paid = booking.payments.filter((payment) => payment.status === 'succeeded');
+  const paid = booking.payments.filter(coversBooking);
   const paidCents = paid.reduce((sum, payment) => sum + payment.amountTtc, 0);
   const remaining = Math.max(0, amount - paidCents);
-  const rateAhead = booking.offer?.commissionBps ?? rates.rateBps;
+  const rateAhead = relievedBps(
+    booking.offer?.commissionBps ?? rates.rateBps,
+    booking.commissionReliefBps,
+  );
 
   const price = (amountTtcCents: number, commissionRateBps: number) =>
     netPrice({
@@ -77,6 +90,7 @@ function saleEarnings(booking: EarningsInput, rates: EarningsRates) {
       vatRateBps: rates.saleVatRateBps,
       commissionRateBps,
       cesuFeeBps: 0,
+      discountTtcCents: discountShare(booking, amountTtcCents),
     });
   const parts = [
     ...paid.map((payment) =>

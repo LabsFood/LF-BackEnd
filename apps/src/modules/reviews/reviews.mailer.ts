@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { BrevoService } from '../../integrations/brevo.service';
 import { REASON_LABEL, type HideReason, type ReportReason } from './domain/review.rules';
+import { PushService } from '../push/push.service';
 
 const DAY = new Intl.DateTimeFormat('fr-FR', {
   timeZone: 'Europe/Paris',
@@ -25,6 +26,7 @@ export class ReviewsMailer {
   constructor(
     private readonly brevo: BrevoService,
     config: ConfigService,
+    private readonly push: PushService,
   ) {
     this.site = config
       .get<string>('chefOnboarding.publicSiteUrl', 'https://batchcooking.labsfood.fr')
@@ -70,6 +72,12 @@ export class ReviewsMailer {
     reason: ReportReason;
     detail: string;
   }) {
+    this.push.tellTeam('todo', {
+      title: 'À traiter',
+      body: 'Un batch cooker a signalé un avis.',
+      url: '/avis?etat=reported',
+      tag: `review-${input.reviewId}`,
+    });
     if (!this.adminEmail) return Promise.resolve({ sent: false });
     return this.brevo.sendTemplate({
       templateId: this.brevo.templates.reviewReportedAdmin,
@@ -79,7 +87,7 @@ export class ReviewsMailer {
         chefName: input.chefName,
         reason: REASON_LABEL[input.reason],
         detail: input.detail,
-        adminUrl: `${this.adminSite}/avis?filtre=signales`,
+        adminUrl: `${this.adminSite}/avis?etat=reported`,
       },
     });
   }

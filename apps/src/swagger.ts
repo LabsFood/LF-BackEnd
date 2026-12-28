@@ -29,8 +29,8 @@ The role is stored by this API (\`users.role\`), not in the token. \`GET /me\` r
 ## Main flows
 
 **A client signs up**
-1. \`POST /auth/register\` with an email and a password. The answer holds a one-time sign-in ticket.
-2. The web app opens a session with it: \`signIn.create({ strategy: 'ticket', ticket })\`.
+1. The web app creates the account with Clerk, which checks the address and turns robots away.
+2. \`GET /me\` creates the account here on the first call.
 3. \`PATCH /me/profile\` saves tastes, address and household.
 
 **Someone becomes a batch cooker**

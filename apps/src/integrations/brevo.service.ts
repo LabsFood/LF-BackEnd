@@ -1,9 +1,16 @@
+import { trackWork } from '../common/background';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 const BREVO_BASE_URL = 'https://api.brevo.com/v3';
 /** Startup must not hang on Brevo: past this, the ids from the env alone are used. */
 const LOOKUP_TIMEOUT_MS = 10_000;
+/** A send that gets no answer is a send that failed: a job must go on to the next one. */
+const SEND_TIMEOUT_MS = 20_000;
+
+/** Brevo may quote the address it refuses: the logs never keep it. */
+const withoutAddresses = (text: string) =>
+  text.replace(/[^\s"'<>(),;:]+@[^\s"'<>(),;:]+/g, '[email]');
 
 /**
  * `BREVO_TPL_BOOKING_REQUEST_CHEF` → `bookingRequestChef`: the repo names each Brevo
@@ -27,6 +34,8 @@ export type ChefOnboardingEmail =
   | 'applicationRejected'
   | 'applicationApproved'
   | 'signInLink'
+  // A client an admin pre-registered: the only way into the account.
+  | 'clientSignInLink'
   | 'documentExpiring'
   | 'chefSuspended'
   // FLOW-02: a Lab's Food suggestion a chef adopted changed on a safety field, and
@@ -65,6 +74,7 @@ export type ChefOnboardingEmail =
   // its refusal or expiry, the charge after the session refused, the CESU reminder.
   | 'bookingRequestChef'
   | 'bookingRequestDeclined'
+  | 'bookingCardNotSaved'
   | 'bookingChargeFailed'
   | 'bookingCesuReminder'
   // Recettes lot 6, art. 8: the message before the groceries (the one double-channel
@@ -87,7 +97,24 @@ export type ChefOnboardingEmail =
   | 'reviewDecisionChef'
   | 'reviewDecisionAuthor'
   // The invoice an admin uploaded for a session (INVOICING_MODE=upload, 08/12/2026).
-  | 'sessionInvoiceClient';
+  | 'sessionInvoiceClient'
+  // The monthly statement of a batch cooker is ready (MajorD 22/12).
+  | 'chefMonthlyStatement'
+  | 'giftCard'
+  | 'giftCardBuyer'
+  | 'giftCardExpiring';
+
+export interface TemplateEmail {
+  templateId?: number;
+  to: { email: string; name?: string };
+  params?: Record<string, unknown>;
+  /** Where "Reply" goes, when it must not be the sender address. */
+  replyTo?: { email: string; name?: string };
+  /** Surfaces in the log line and in the audit row. */
+  label: string;
+  /** Files sent with it, base64. The contract documents (CGV art. 2.4). */
+  attachment?: { name: string; content: string }[];
+}
 
 @Injectable()
 export class BrevoService implements OnModuleInit {
@@ -189,20 +216,16 @@ export class BrevoService implements OnModuleInit {
    * throw — a missing email must never fail the business operation that triggered
    * it, and local development has no Brevo account.
    */
-  async sendTemplate(input: {
-    templateId?: number;
-    to: { email: string; name?: string };
-    params?: Record<string, unknown>;
-    /** Where "Reply" goes, when it must not be the sender address. */
-    replyTo?: { email: string; name?: string };
-    /** Surfaces in the log line and in the audit row. */
-    label: string;
-    /** Files sent with it, base64. The contract documents (CGV art. 2.4). */
-    attachment?: { name: string; content: string }[];
-  }): Promise<{ sent: boolean; messageId?: string }> {
+  sendTemplate(input: TemplateEmail): Promise<{ sent: boolean; messageId?: string }> {
+    return trackWork(this.send(input));
+  }
+
+  private async send(
+    input: TemplateEmail,
+  ): Promise<{ sent: boolean; messageId?: string }> {
     if (!this.configured || !input.templateId) {
       this.logger.warn(
-        `Email "${input.label}" not sent to ${input.to.email}: ` +
+        `Email "${input.label}" not sent: ` +
           `${!this.configured ? 'BREVO_API_KEY missing' : 'template id not configured'}.`,
       );
       return { sent: false };
@@ -220,23 +243,24 @@ export class BrevoService implements OnModuleInit {
           ...(input.attachment?.length ? { attachment: input.attachment } : {}),
           params: { ...this.layoutParams, ...input.params },
         }),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
       });
 
       if (!response.ok) {
         const body = await response.text();
         this.logger.error(
-          `Brevo rejected "${input.label}" for ${input.to.email}: ${response.status} ${body}`,
+          `Brevo rejected "${input.label}": ${response.status} ${withoutAddresses(body)}`,
         );
         return { sent: false };
       }
 
       const payload = (await response.json()) as { messageId?: string };
-      this.logger.log(`Email "${input.label}" sent to ${input.to.email}`);
+      this.logger.log(`Email "${input.label}" sent (${payload.messageId ?? 'no id'})`);
       return { sent: true, messageId: payload.messageId };
     } catch (error) {
       // Brevo being down must not roll back an approval or a document decision.
       this.logger.error(
-        `Brevo call failed for "${input.label}" to ${input.to.email}`,
+        `Brevo call failed for "${input.label}"`,
         error instanceof Error ? error.stack : String(error),
       );
       return { sent: false };

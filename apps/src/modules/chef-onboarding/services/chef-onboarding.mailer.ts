@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { BrevoService } from '../../../integrations/brevo.service';
+import { PushService } from '../../push/push.service';
 
 /**
  * The FLOW-01 transactional emails.
@@ -18,6 +19,7 @@ export class ChefOnboardingMailer {
   constructor(
     private readonly brevo: BrevoService,
     config: ConfigService,
+    private readonly push: PushService,
   ) {
     this.publicSiteUrl = config
       .get<string>('chefOnboarding.publicSiteUrl', 'https://batchcooking.labsfood.fr')
@@ -71,6 +73,12 @@ export class ChefOnboardingMailer {
     name: string;
     city: string;
   }) {
+    this.push.tellTeam('todo', {
+      title: 'À traiter',
+      body: 'Une candidature de batch cooker est à examiner.',
+      url: `/batchcookers/${input.applicationId}`,
+      tag: `application-${input.applicationId}`,
+    });
     if (!this.adminEmail) return Promise.resolve({ sent: false });
     return this.brevo.sendTemplate({
       templateId: this.brevo.templates.applicationReceivedAdmin,

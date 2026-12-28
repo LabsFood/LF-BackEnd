@@ -43,7 +43,12 @@ import {
 } from './dto/vitrine.dto';
 import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.views';
 import { ensureChefSlugs } from './chef-slugs';
-import { homeCityPage, onCityPage, ZONE_PAGES } from './domain/city-pages.rules';
+import {
+  homeCityPage,
+  onCityPage,
+  pageArea,
+  ZONE_PAGES,
+} from './domain/city-pages.rules';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_SHOWCASE_WEEKS = 26;
@@ -167,10 +172,10 @@ export class VitrineService {
    * chefs; move the area and diet filters into SQL when the list grows past that.
    */
   /**
-   * `only`: one listed chef, kept even when fully booked: his showcase
+   * `only` (`?chef=`): one listed chef, kept even when fully booked: his showcase
    * (`GET /chefs/by-slug/{slug}`) shows his card whatever the week holds.
    */
-  async week(query: WeekMenusQueryDto, only?: string) {
+  async week(query: WeekMenusQueryDto, only = query.chef) {
     const week = weekOf(query.week ?? parisDay(new Date()));
     // The showcase is keyed by a DATE; slots are instants, bounded by Paris midnights.
     const start = toDate(week.start);
@@ -306,45 +311,50 @@ export class VitrineService {
         publicSlug: true,
         city: true,
         interventionZones: true,
+        serviceRadiusKm: true,
       },
     });
     const slugs = await ensureChefSlugs(this.prisma, rows);
     const chefs = rows.map((chef) => ({
       slug: slugs.get(chef.id) ?? null,
+      displayName: chef.displayName,
       city: chef.city,
       zones: zonesOf(chef),
+      serviceRadiusKm: chef.serviceRadiusKm,
     }));
-    const zones = ZONE_PAGES.map((page) => ({
-      slug: page.slug,
-      name: page.name,
-      zone: true,
-      chefCount: chefs.filter((chef) => page.covers(chef.zones)).length,
-    }));
-    const towns = new Map<
-      string,
-      { slug: string; name: string; zone: false; chefCount: number }
-    >();
+    const towns = new Map<string, string>();
     for (const chef of chefs) {
       const slug = homeCityPage(chef);
-      if (!slug || ZONE_PAGES.some((page) => page.slug === slug)) continue;
-      const town = towns.get(slug) ?? {
-        slug,
-        name: chef.city?.trim() || slug.replace(/^batch-cooker-a-/, ''),
-        zone: false as const,
-        chefCount: 0,
-      };
-      town.chefCount += 1;
-      towns.set(slug, town);
+      if (!slug || towns.has(slug) || ZONE_PAGES.some((page) => page.slug === slug)) {
+        continue;
+      }
+      towns.set(slug, chef.city?.trim() || slug.replace(/^batch-cooker-a-/, ''));
     }
+    const pages = [
+      ...ZONE_PAGES.map(({ slug, name }) => ({ slug, name, zone: true })),
+      ...[...towns]
+        .map(([slug, name]) => ({ slug, name, zone: false }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'fr')),
+    ];
     return {
-      data: [
-        ...zones,
-        ...[...towns.values()].sort((a, b) => a.name.localeCompare(b.name, 'fr')),
-      ],
-      // Every showcase address, for the site's sitemap.
+      data: pages.map((page) => {
+        const here = chefs.filter((chef) => onCityPage(page.slug, chef));
+        return { ...page, chefCount: here.length, ...pageArea(page, here) };
+      }),
+      // Every showcase address, for the site's sitemap, and the pages that list it.
       showcases: chefs.flatMap((chef) => {
         const citySlug = homeCityPage(chef);
-        return chef.slug && citySlug ? [{ slug: chef.slug, citySlug }] : [];
+        if (!chef.slug || !citySlug) return [];
+        return [
+          {
+            slug: chef.slug,
+            citySlug,
+            displayName: chef.displayName,
+            cityPages: pages
+              .filter((page) => onCityPage(page.slug, chef))
+              .map((page) => page.slug),
+          },
+        ];
       }),
     };
   }

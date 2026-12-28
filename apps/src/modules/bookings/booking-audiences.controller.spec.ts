@@ -15,6 +15,7 @@ import { BookingDocumentsService } from './booking-documents.service';
 import { BookingIssuesService } from './booking-issues.service';
 import { BookingWithdrawalsService } from './booking-withdrawals.service';
 import { BookingsService } from './bookings.service';
+import { BookingSeriesService } from './series/booking-series.service';
 import { ChefBookingsController } from './chef-bookings.controller';
 import { MeBookingsController } from './me-bookings.controller';
 
@@ -61,6 +62,7 @@ describe('Bookings by audience (routes)', () => {
         { provide: BookingDocumentsService, useValue: {} },
         { provide: BookingIssuesService, useValue: {} },
         { provide: BookingRequestsService, useValue: {} },
+        { provide: BookingSeriesService, useValue: {} },
         { provide: ShoppingListsService, useValue: {} },
         { provide: PrismaService, useValue: { user: { findUnique: findUser } } },
       ],

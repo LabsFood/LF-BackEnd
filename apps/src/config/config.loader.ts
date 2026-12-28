@@ -34,10 +34,17 @@ export interface AppConfig {
    * this process, which is right for one instance and for local development.
    */
   redisUrl?: string;
+  push: {
+    vapidPublicKey?: string;
+    vapidPrivateKey?: string;
+    vapidSubject: string;
+  };
   cors: {
     origins: string[];
   };
-  /** Rate limit applied to unauthenticated public writes (`POST /auth/register`). */
+  /** `/docs` and `/openapi.json`: the whole map of the API. Never served in production. */
+  apiDocs: { enabled: boolean };
+  /** Rate limit applied to unauthenticated public writes (candidatures, contact form). */
   registerThrottle: {
     ttlMs: number;
     limit: number;
@@ -47,11 +54,13 @@ export interface AppConfig {
     ttlMs: number;
     limit: number;
   };
+  giftCards: {
+    /** Every gift card code is worked out from it: losing it loses them all. */
+    secret?: string;
+  };
   clerk: {
     secretKey?: string;
     webhookSigningSecret?: string;
-    /** Lifetime of the sign-in ticket returned by `POST /auth/register`. */
-    signInTokenTtlSeconds: number;
   };
   stripe: {
     secretKey?: string;
@@ -138,6 +147,7 @@ export interface AppConfig {
       applicationRejected?: number;
       applicationApproved?: number;
       signInLink?: number;
+      clientSignInLink?: number;
       documentExpiring?: number;
       chefSuspended?: number;
       sourceChanged?: number;
@@ -163,6 +173,7 @@ export interface AppConfig {
       bookingWithdrawalAdmin?: number;
       bookingRequestChef?: number;
       bookingRequestDeclined?: number;
+      bookingCardNotSaved?: number;
       bookingChargeFailed?: number;
       bookingCesuReminder?: number;
       groceriesNotice?: number;
@@ -179,6 +190,10 @@ export interface AppConfig {
       bankAccountToReviewAdmin?: number;
       reviewDecisionChef?: number;
       sessionInvoiceClient?: number;
+      chefMonthlyStatement?: number;
+      giftCard?: number;
+      giftCardBuyer?: number;
+      giftCardExpiring?: number;
       reviewDecisionAuthor?: number;
     };
     webhookToken?: string;
@@ -212,6 +227,8 @@ export interface AppConfig {
   supabase: {
     /** Runtime app connection — Supabase pooler (6543) in cloud; direct OK locally. */
     dbUrl: string;
+    /** Connections this process keeps to Postgres (`DB_POOL_MAX`). */
+    poolMax: number;
     /** Prisma migrate — direct session (5432) on Supabase; falls back to dbUrl locally. */
     migrationDbUrl: string;
     url?: string;
@@ -248,8 +265,18 @@ export const configLoader = (): AppConfig => ({
     port: Number(process.env.API_PORT ?? process.env.PORT ?? 8000),
   },
   redisUrl: process.env.REDIS_URL || undefined,
+  push: {
+    vapidPublicKey: process.env.VAPID_PUBLIC_KEY || undefined,
+    vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || undefined,
+    vapidSubject: process.env.VAPID_SUBJECT || 'mailto:contact@labsfood.fr',
+  },
   cors: {
     origins: resolveAllowedOrigins(process.env.CORS_ORIGINS, process.env.ENVIRONMENT),
+  },
+  apiDocs: {
+    enabled: process.env.API_DOCS_ENABLED
+      ? process.env.API_DOCS_ENABLED === 'true'
+      : process.env.ENVIRONMENT !== 'production',
   },
   registerThrottle: {
     ttlMs: Number(process.env.REGISTER_THROTTLE_TTL_MS ?? 3_600_000),
@@ -260,10 +287,11 @@ export const configLoader = (): AppConfig => ({
     limit: Number(process.env.PAYMENTS_THROTTLE_LIMIT ?? 20),
   },
 
+  giftCards: { secret: process.env.GIFT_CARD_SECRET },
+
   clerk: {
     secretKey: process.env.CLERK_SECRET_KEY,
     webhookSigningSecret: process.env.CLERK_WEBHOOK_SIGNING_SECRET,
-    signInTokenTtlSeconds: Number(process.env.CLERK_SIGN_IN_TOKEN_TTL_SECONDS ?? 60),
   },
   stripe: {
     secretKey: process.env.STRIPE_SECRET_KEY,
@@ -332,6 +360,7 @@ export const configLoader = (): AppConfig => ({
       applicationRejected: optionalNumber(process.env.BREVO_TPL_APPLICATION_REJECTED),
       applicationApproved: optionalNumber(process.env.BREVO_TPL_APPLICATION_APPROVED),
       signInLink: optionalNumber(process.env.BREVO_TPL_SIGN_IN_LINK),
+      clientSignInLink: optionalNumber(process.env.BREVO_TPL_CLIENT_SIGN_IN_LINK),
       documentExpiring: optionalNumber(process.env.BREVO_TPL_DOCUMENT_EXPIRING),
       chefSuspended: optionalNumber(process.env.BREVO_TPL_CHEF_SUSPENDED),
       sourceChanged: optionalNumber(process.env.BREVO_TPL_SOURCE_CHANGED),
@@ -375,6 +404,7 @@ export const configLoader = (): AppConfig => ({
       bookingRequestDeclined: optionalNumber(
         process.env.BREVO_TPL_BOOKING_REQUEST_DECLINED,
       ),
+      bookingCardNotSaved: optionalNumber(process.env.BREVO_TPL_BOOKING_CARD_NOT_SAVED),
       bookingChargeFailed: optionalNumber(process.env.BREVO_TPL_BOOKING_CHARGE_FAILED),
       bookingCesuReminder: optionalNumber(process.env.BREVO_TPL_BOOKING_CESU_REMINDER),
       groceriesNotice: optionalNumber(process.env.BREVO_TPL_GROCERIES_NOTICE),
@@ -386,6 +416,10 @@ export const configLoader = (): AppConfig => ({
       bankAccountSaved: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_SAVED),
       bankAccountRejected: optionalNumber(process.env.BREVO_TPL_BANK_ACCOUNT_REJECTED),
       sessionInvoiceClient: optionalNumber(process.env.BREVO_TPL_SESSION_INVOICE_CLIENT),
+      chefMonthlyStatement: optionalNumber(process.env.BREVO_TPL_CHEF_MONTHLY_STATEMENT),
+      giftCard: optionalNumber(process.env.BREVO_TPL_GIFT_CARD),
+      giftCardBuyer: optionalNumber(process.env.BREVO_TPL_GIFT_CARD_BUYER),
+      giftCardExpiring: optionalNumber(process.env.BREVO_TPL_GIFT_CARD_EXPIRING),
       bankAccountToReviewAdmin: optionalNumber(
         process.env.BREVO_TPL_BANK_ACCOUNT_TO_REVIEW_ADMIN,
       ),
@@ -416,6 +450,7 @@ export const configLoader = (): AppConfig => ({
   },
   supabase: {
     dbUrl: process.env.SUPABASE_DB_URL ?? '',
+    poolMax: Number(process.env.DB_POOL_MAX ?? 30),
     migrationDbUrl:
       process.env.SUPABASE_DB_MIGRATION_URL ??
       process.env.SUPABASE_DB_URL ??

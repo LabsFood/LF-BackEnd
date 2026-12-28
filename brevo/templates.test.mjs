@@ -11,7 +11,11 @@ import { test } from 'node:test';
 import * as loaded from './templates.mjs';
 
 const { templates } = loaded;
-const SIGN_IN_EMAILS = new Set(['BREVO_TPL_APPLICATION_RECEIVED', 'BREVO_TPL_SIGN_IN_LINK']);
+const SIGN_IN_EMAILS = new Set([
+  'BREVO_TPL_APPLICATION_RECEIVED',
+  'BREVO_TPL_SIGN_IN_LINK',
+  'BREVO_TPL_CLIENT_SIGN_IN_LINK',
+]);
 /** Sent by BrevoService with every email, for the layout's images (BREVO_ASSETS_URL). */
 const LAYOUT_PARAMS = ['mascotUrl', 'mascotNavyUrl', 'brandShapeUrl'];
 const COMMENT = /\{% comment %\}([\s\S]*?)\{% endcomment %\}/g;

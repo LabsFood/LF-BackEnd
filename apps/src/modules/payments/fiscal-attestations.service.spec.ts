@@ -193,7 +193,7 @@ describe('FiscalAttestationsService', () => {
     expect(prisma.payment.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          status: 'succeeded',
+          status: { in: ['succeeded', 'partially_refunded'] },
           // Monaco gives no French tax credit: its prestations stay out, unless the
           // client declared being fiscally attached to France.
           booking: {
@@ -205,8 +205,8 @@ describe('FiscalAttestationsService', () => {
             ],
           },
           paidAt: {
-            gte: new Date('2026-01-01T00:00:00.000Z'),
-            lt: new Date('2027-01-01T00:00:00.000Z'),
+            gte: new Date('2025-12-31T23:00:00.000Z'),
+            lt: new Date('2026-12-31T23:00:00.000Z'),
           },
         }),
       }),

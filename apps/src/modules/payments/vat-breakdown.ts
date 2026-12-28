@@ -1,4 +1,5 @@
-import { htOf, SERVICE_VAT_RATE_BPS } from './payouts/net-price';
+import { htOf } from './payouts/net-price';
+import { serviceVatRateBps } from './payouts/service-vat';
 
 const euros = (cents: number) =>
   (cents / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
@@ -8,7 +9,7 @@ const euros = (cents: number) =>
  * email. Split the way the invoices split it (`htOf`, rate in force), so an email
  * never shows another figure than the invoice that follows.
  */
-export function vatBreakdown(amountTtcCents: number, vatRateBps = SERVICE_VAT_RATE_BPS) {
+export function vatBreakdown(amountTtcCents: number, vatRateBps = serviceVatRateBps()) {
   const htCents = htOf(amountTtcCents, vatRateBps);
   return {
     ht: euros(htCents),

@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { currentRequest } from '../../common/logging/request-context';
 import { PrismaService } from '../../prisma/prisma.service';
+import { AiAllowance } from '../protection/ai-allowance.service';
 import { budgetVerdict, emptySpent } from './domain/ai-budget.rules';
 import { labelsProblem, type AiLabels } from './domain/ai-labels.rules';
 import { costMicroEur, type AiProviderId } from './domain/ai-prices.rules';
@@ -54,10 +55,11 @@ type Outcome = 'ok' | 'failed' | 'invalid_output' | 'refused_budget';
 /**
  * Budget IA (DAT 6 bis) : le seul point d'entrée vers un fournisseur d'IA.
  *   1. refuse un appel aux étiquettes invalides (erreur de programmation) ;
- *   2. vérifie les budgets avant chaque essai, mode strict ou souple ;
- *   3. appelle le fournisseur, avec un délai et une sortie structurée ;
- *   4. écrit une ligne `ai_usage` par essai, échecs et refus compris ;
- *   5. déclenche la vérification des alertes, sans l'attendre.
+ *   2. vérifie ce que la personne peut encore demander aujourd'hui (`AiAllowance`) ;
+ *   3. vérifie les budgets avant chaque essai, mode strict ou souple ;
+ *   4. appelle le fournisseur, avec un délai et une sortie structurée ;
+ *   5. écrit une ligne `ai_usage` par essai, échecs et refus compris ;
+ *   6. déclenche la vérification des alertes, sans l'attendre.
  * Le contrôle de budget n'est pas atomique : deux appels simultanés peuvent dépasser
  * le plafond d'un appel. Accepté au volume prévu ; la limite chez chaque fournisseur
  * reste le garde-fou final.
@@ -73,6 +75,7 @@ export class AiGateway {
     private readonly alerts: AiAlertsService,
     private readonly config: ConfigService,
     @Optional() @Inject(AI_PROVIDERS) providers?: AiProvider[],
+    @Optional() private readonly allowance?: AiAllowance,
   ) {
     this.providers = new Map((providers ?? []).map((p) => [p.id, p]));
   }
@@ -91,6 +94,10 @@ export class AiGateway {
     const problem = labelsProblem(input.labels);
     if (problem) throw new Error(`AiGateway: ${problem}`);
     if (input.routes.length === 0) throw new Error('AiGateway: aucun modèle.');
+
+    // Unset in a scheduled job: nobody to count it against.
+    const caller = currentRequest()?.userId;
+    if (caller) await this.allowance?.take(caller, input.labels.poste);
 
     let last: AiRunResult<T> | null = null;
     for (const [i, route] of input.routes.entries()) {
