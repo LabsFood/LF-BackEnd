@@ -19,6 +19,7 @@ import { PaymentInvoicesService } from '../payment-invoices.service';
 import { PayoutStatementsService } from './payout-statements.service';
 import { isLate, netPrice, payoutDueBy, type NetPrice } from './net-price';
 import { serviceVatRateBps } from './service-vat';
+import { PushService } from '../../push/push.service';
 
 /** Money the SAS collects itself and pays out at the net price. */
 /** Paid into the SAS's bank account: awaited until the bank shows the credit. */
@@ -142,6 +143,7 @@ export class ChefPayoutsService {
     private readonly statements: PayoutStatementsService,
     private readonly stripe: StripeService,
     private readonly invoices: PaymentInvoicesService,
+    private readonly push: PushService,
   ) {}
 
   /**
@@ -745,6 +747,12 @@ export class ChefPayoutsService {
       }),
     );
 
+    this.push.tellChef(chefProfileId, 'money', {
+      title: 'Versement effectué',
+      body: 'Un versement est parti vers votre compte.',
+      url: '/espace-chef/revenus',
+      tag: 'payout',
+    });
     await this.statements.archive(result.statement.id);
     await this.statements.transmit(result.statement.id);
     await this.audit.record({

@@ -521,6 +521,7 @@ export class MessagingService {
                 : shortName(conversation.client?.fullName);
           return this.push.send(
             userId,
+            'messages',
             messageNotice({
               conversationId: conversation.id,
               senderName,
@@ -608,7 +609,14 @@ export class MessagingService {
    */
   private async alertTeam(conversation: LoadedConversation, body: string): Promise<void> {
     const person = conversation.supportUser;
-    if (!this.teamEmail || !person) return;
+    if (!person) return;
+    this.push.tellTeam('messages', {
+      title: 'Message à l’équipe',
+      body: `${shortName(person.fullName)} vous a écrit.`,
+      url: `/messagerie?c=${conversation.id}`,
+      tag: `message-${conversation.id}`,
+    });
+    if (!this.teamEmail) return;
     try {
       await this.brevo.sendTemplate({
         templateId: this.brevo.templates.contactReceivedAdmin,

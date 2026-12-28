@@ -93,6 +93,7 @@ describe('QuoteOffersService.accept — booking boxes (CGV V1)', () => {
       { get: jest.fn() } as unknown as ConfigService,
       lists as unknown as ShoppingListsService,
       NO_CODES,
+      { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
     // The conversation and the emails that follow are not under test here.
     jest
@@ -246,6 +247,7 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
       { get: jest.fn() } as unknown as ConfigService,
       {} as ShoppingListsService,
       NO_CODES,
+      { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
   });
 
@@ -403,6 +405,7 @@ describe('QuoteOffersService.createFreeAsChef', () => {
       { get: jest.fn() } as unknown as ConfigService,
       {} as ShoppingListsService,
       NO_CODES,
+      { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
 
     await expect(

@@ -44,6 +44,7 @@ import {
   type ConsentsInput,
 } from '../bookings/domain/contract.rules';
 import { chefAlreadyBooked, isChefOverlap } from '../bookings/domain/booking-overlap';
+import { PushService } from '../push/push.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_VALIDITY_DAYS = 7;
@@ -79,6 +80,7 @@ export class QuoteOffersService {
     private readonly config: ConfigService,
     private readonly shoppingLists: ShoppingListsService,
     private readonly bookingCodes: BookingCodesService,
+    private readonly push: PushService,
   ) {}
 
   // ── Batch cooker ──────────────────────────────────────────────────────────
@@ -793,6 +795,12 @@ export class QuoteOffersService {
     price: { clientPriceCents: number; afterTaxCreditCents: number },
     validUntil: Date,
   ): Promise<void> {
+    await this.push.send(quote.clientId, 'requests', {
+      title: 'Offre reçue',
+      body: 'Une offre attend votre réponse.',
+      url: '/espace-client/personnalisation',
+      tag: `quote-${quote.id}`,
+    });
     try {
       const chef = await this.prisma.chefProfile.findUnique({
         where: { id: chefProfileId },
@@ -821,9 +829,15 @@ export class QuoteOffersService {
     try {
       const chef = await this.prisma.chefProfile.findUnique({
         where: { id: chefProfileId },
-        select: { user: { select: { email: true, fullName: true } } },
+        select: { userId: true, user: { select: { email: true, fullName: true } } },
       });
       if (!chef) return;
+      await this.push.send(chef.userId, 'requests', {
+        title: 'Réponse à votre offre',
+        body: 'Le client n’a pas retenu votre offre.',
+        url: '/espace-chef/offres',
+        tag: `quote-${quote.id}`,
+      });
       await this.mailer.offerDeclinedForChef({
         chef: chef.user,
         title: quote.title,

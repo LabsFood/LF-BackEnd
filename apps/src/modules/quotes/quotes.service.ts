@@ -40,6 +40,7 @@ import {
 } from './quote.views';
 import { coversCommune } from '../dishes/domain/vitrine.rules';
 import { QuotesMailer } from './quotes.mailer';
+import { PushService } from '../push/push.service';
 
 const notFound = () =>
   new NotFoundException({ code: 'QUOTE_NOT_FOUND', message: 'Request not found.' });
@@ -67,6 +68,7 @@ export class QuotesService {
     private readonly audit: AuditService,
     private readonly availability: AvailabilityService,
     private readonly geo: GeoService,
+    private readonly push: PushService,
   ) {}
 
   // ── Client ────────────────────────────────────────────────────────────────
@@ -698,6 +700,19 @@ export class QuotesService {
   }
 
   private async notifyChef(quote: LoadedQuote, chefUserId: string): Promise<void> {
+    const tag = `quote-${quote.id}`;
+    this.push.tellTeam('requests', {
+      title: 'Demande sur-mesure',
+      body: 'Une demande est confiée à un batch cooker.',
+      url: `/demandes?d=${quote.id}`,
+      tag,
+    });
+    await this.push.send(chefUserId, 'requests', {
+      title: 'Nouvelle demande',
+      body: 'Un client attend votre offre.',
+      url: '/espace-chef/offres',
+      tag,
+    });
     try {
       const chef = await this.prisma.user.findUnique({
         where: { id: chefUserId },

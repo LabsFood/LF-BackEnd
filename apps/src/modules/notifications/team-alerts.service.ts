@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { BrevoService } from '../../integrations/brevo.service';
+import { PushService } from '../push/push.service';
 
 export interface TeamAlert {
   /** Names the e-mail in the logs. */
@@ -27,6 +28,7 @@ export class TeamAlertsService {
   constructor(
     private readonly brevo: BrevoService,
     config: ConfigService,
+    private readonly push: PushService,
   ) {
     this.to = config.get<string>('contact.notificationEmail') || undefined;
     this.site = config
@@ -35,6 +37,13 @@ export class TeamAlertsService {
   }
 
   async send(alert: TeamAlert): Promise<void> {
+    // The title alone: a screen others can see never shows an amount nor a reason.
+    this.push.tellTeam('todo', {
+      title: 'À traiter',
+      body: alert.title,
+      url: alert.path,
+      tag: `${alert.label}-${alert.path}`,
+    });
     if (!this.to) return;
     try {
       await this.brevo.sendTemplate({

@@ -27,6 +27,7 @@ import {
   SubmitContactMessageDto,
   UpdateContactMessageDto,
 } from './dto/contact.dto';
+import { PushService } from '../push/push.service';
 
 const WITH_REPLIES = {
   replies: {
@@ -67,6 +68,7 @@ export class ContactService {
     private readonly audit: AuditService,
     private readonly protection: ProtectionState,
     config: ConfigService,
+    private readonly push: PushService,
   ) {
     this.notificationEmail = config.get<string>('contact.notificationEmail');
     this.adminSiteUrl = config
@@ -258,6 +260,12 @@ export class ContactService {
     subject: string;
     message: string;
   }): Promise<void> {
+    this.push.tellTeam('messages', {
+      title: 'Message de contact',
+      body: 'Un message est arrivé par le formulaire de contact.',
+      url: `/contact?m=${message.id}`,
+      tag: `contact-${message.id}`,
+    });
     if (!this.notificationEmail) return;
     try {
       await this.brevo.sendTemplate({

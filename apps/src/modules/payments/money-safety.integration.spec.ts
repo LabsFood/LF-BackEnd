@@ -102,6 +102,7 @@ suite('money safety (database)', () => {
       {} as never,
       { getClient: () => ({ transfers: { createReversal } }) } as never,
       { issueNow: jest.fn() } as never,
+      { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
     incidents = new PaymentIncidentsService(
       prisma as never,

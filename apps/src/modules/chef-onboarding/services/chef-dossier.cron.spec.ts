@@ -74,6 +74,7 @@ describe('ChefDossierCron', () => {
       storage as unknown as KycStorageService,
       mailer as unknown as ChefOnboardingMailer,
       { record: jest.fn(), failed: jest.fn() } as unknown as AuditService,
+      { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
   });
 

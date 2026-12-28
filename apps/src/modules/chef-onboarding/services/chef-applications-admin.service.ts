@@ -38,6 +38,7 @@ import { toAnswersView } from './chef-applications.service';
 import { ChefDocumentsService } from './chef-documents.service';
 import { ChefDossierCron } from './chef-dossier.cron';
 import { ChefOnboardingMailer } from './chef-onboarding.mailer';
+import { PushService } from '../../push/push.service';
 
 const AWAITING_DECISION: ChefDocumentStatus[] = [
   ChefDocumentStatus.submitted,
@@ -75,6 +76,7 @@ export class ChefApplicationsAdminService {
     private readonly mailer: ChefOnboardingMailer,
     private readonly dossier: ChefDossierCron,
     private readonly clerk: ClerkService,
+    private readonly push: PushService,
   ) {}
 
   /**
@@ -366,6 +368,12 @@ export class ChefApplicationsAdminService {
     await this.dossier.refreshActivation(application.chefProfileId);
 
     if (body.decision === 'rejected') {
+      this.push.tellChef(application.chefProfileId, 'money', {
+        title: 'Documents',
+        body: 'Un de vos documents est à remplacer.',
+        url: '/espace-chef/dossier',
+        tag: 'documents',
+      });
       await this.mailer.documentRejected({
         email: application.email,
         firstName: application.firstName,

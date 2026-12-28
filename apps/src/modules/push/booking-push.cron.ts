@@ -74,11 +74,13 @@ export class BookingPushCron {
       await Promise.all([
         this.push.send(
           b.clientId,
+          'bookings',
           bookingNotice(kind, 'client', { ...b, otherName: chefName }),
           ttl,
         ),
         this.push.send(
           b.chefProfile.userId,
+          'bookings',
           bookingNotice(kind, 'chef', { ...b, otherName: clientName }),
           ttl,
         ),

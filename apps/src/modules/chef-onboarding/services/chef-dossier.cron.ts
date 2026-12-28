@@ -20,6 +20,7 @@ import {
 import { ChefDocumentsService } from './chef-documents.service';
 import { ChefOnboardingMailer } from './chef-onboarding.mailer';
 import { KycStorageService } from './kyc-storage.service';
+import { PushService } from '../../push/push.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTH_MS = 30 * DAY_MS;
@@ -44,6 +45,7 @@ export class ChefDossierCron {
     private readonly storage: KycStorageService,
     private readonly mailer: ChefOnboardingMailer,
     private readonly audit: AuditService,
+    private readonly push: PushService,
   ) {}
 
   /**
@@ -109,6 +111,12 @@ export class ChefDossierCron {
       });
 
       const user = doc.chefProfile.user;
+      await this.push.send(user.id, 'money', {
+        title: 'Documents',
+        body: 'Un de vos documents arrive à expiration : renouvelez-le.',
+        url: '/espace-chef/dossier',
+        tag: 'documents',
+      });
       await this.mailer.documentExpiring({
         email: user.email,
         firstName: user.fullName?.split(' ')[0] ?? '',
@@ -204,6 +212,12 @@ export class ChefDossierCron {
         metadata: { reason: 'blocking_document_expired', type: doc.type },
       });
 
+      await this.push.send(profile.userId, 'money', {
+        title: 'Documents',
+        body: 'Un document a expiré : votre vitrine est hors ligne.',
+        url: '/espace-chef/dossier',
+        tag: 'documents',
+      });
       await this.mailer.chefSuspended({
         email: profile.user.email,
         firstName: profile.user.fullName?.split(' ')[0] ?? '',

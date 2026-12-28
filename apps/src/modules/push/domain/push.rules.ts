@@ -1,5 +1,19 @@
 import { DAY_MS, parisMinute, parisToday } from '../../../common/paris-time';
 
+/**
+ * What a person turns on or off, one switch each in the settings. `todo` is the team's
+ * alone, `groceries` and `money` are for clients and batch cookers.
+ */
+export const PUSH_TOPICS = [
+  'messages',
+  'requests',
+  'bookings',
+  'groceries',
+  'money',
+  'todo',
+] as const;
+export type PushTopic = (typeof PUSH_TOPICS)[number];
+
 /** What a phone shows. Never the text of a message, an allergy or an address. */
 export interface PushNotice {
   title: string;
