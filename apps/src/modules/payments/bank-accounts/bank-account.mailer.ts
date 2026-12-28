@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { BrevoService } from '../../../integrations/brevo.service';
+import { PushService } from '../../push/push.service';
 
 const firstName = (fullName: string | null | undefined) =>
   fullName?.trim().split(/\s+/)[0] ?? '';
@@ -20,6 +21,7 @@ export class BankAccountMailer {
   constructor(
     private readonly brevo: BrevoService,
     config: ConfigService,
+    private readonly push: PushService,
   ) {
     this.site = config
       .get<string>('chefOnboarding.publicSiteUrl', 'https://batchcooking.labsfood.fr')
@@ -66,6 +68,12 @@ export class BankAccountMailer {
 
   /** To the team: a RIB waits for its check. */
   toReview(input: { chefProfileId: string; chefName: string }) {
+    this.push.tellTeam('todo', {
+      title: 'À traiter',
+      body: 'Un RIB de batch cooker est à vérifier.',
+      url: `/transactions?volet=versements&chef=${input.chefProfileId}`,
+      tag: `rib-${input.chefProfileId}`,
+    });
     if (!this.adminEmail) return Promise.resolve({ sent: false });
     return this.brevo.sendTemplate({
       templateId: this.brevo.templates.bankAccountToReviewAdmin,

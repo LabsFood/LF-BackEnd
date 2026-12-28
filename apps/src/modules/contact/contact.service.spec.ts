@@ -43,6 +43,8 @@ describe('ContactService', () => {
   let brevo: { sendTemplate: jest.Mock; templates: Record<string, number> };
   let audit: { record: jest.Mock; failed: jest.Mock };
 
+  const push = { tellTeam: jest.fn() };
+
   const build = (notificationEmail?: string, underAttack = false) =>
     new ContactService(
       prisma as unknown as PrismaService,
@@ -56,6 +58,7 @@ describe('ContactService', () => {
         get: (key: string, fallback?: string) =>
           key === 'contact.notificationEmail' ? notificationEmail : fallback,
       } as unknown as ConfigService,
+      push as never,
     );
 
   beforeEach(() => {

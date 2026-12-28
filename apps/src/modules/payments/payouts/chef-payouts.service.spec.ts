@@ -54,6 +54,7 @@ function setup() {
     statements as never,
     stripe as never,
     invoices as never,
+    { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
   );
   return { prisma, users, audit, statements, stripe, transfers, invoices, service };
 }

@@ -5,6 +5,7 @@ import { BrevoService } from '../../integrations/brevo.service';
 import { vatBreakdown } from '../payments/vat-breakdown';
 import { shortName } from '../messaging/domain/messaging.rules';
 import type { CardFailureReason } from './domain/booking-request.rules';
+import { PushService } from '../push/push.service';
 
 const euros = (cents: number) =>
   (cents / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
@@ -58,6 +59,7 @@ export class BookingsMailer {
   constructor(
     private readonly brevo: BrevoService,
     config: ConfigService,
+    private readonly push: PushService,
   ) {
     this.site = config
       .get<string>('chefOnboarding.publicSiteUrl', 'https://batchcooking.labsfood.fr')
@@ -155,6 +157,12 @@ export class BookingsMailer {
     methods: string[];
     deadline: Date;
   }) {
+    this.push.tellTeam('bookings', {
+      title: 'Rétractation',
+      body: 'Un client s’est rétracté : remboursement à vérifier.',
+      url: `/reservations/${input.bookingId}`,
+      tag: `booking-${input.bookingId}`,
+    });
     if (!this.adminEmail) return { sent: false };
     return this.brevo.sendTemplate({
       templateId: this.brevo.templates.bookingWithdrawalAdmin,

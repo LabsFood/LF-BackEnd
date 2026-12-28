@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 
 import { BrevoService } from '../../integrations/brevo.service';
 import { vatBreakdown } from '../payments/vat-breakdown';
+import { PushService } from '../push/push.service';
 
 /** `price` split into HT, VAT rate and VAT for the email recap. */
 const priceVat = (priceTtcCents: number) => {
@@ -47,6 +48,7 @@ export class QuotesMailer {
   constructor(
     private readonly brevo: BrevoService,
     config: ConfigService,
+    private readonly push: PushService,
   ) {
     this.site = config
       .get<string>('chefOnboarding.publicSiteUrl', 'https://batchcooking.labsfood.fr')
@@ -94,6 +96,12 @@ export class QuotesMailer {
     declineReason?: string | null;
     quoteId: string;
   }) {
+    this.push.tellTeam('requests', {
+      title: 'Demande sur-mesure',
+      body: 'Une demande attend un batch cooker.',
+      url: `/demandes?d=${input.quoteId}`,
+      tag: `quote-${input.quoteId}`,
+    });
     if (!this.adminEmail) return Promise.resolve({ sent: false });
     return this.brevo.sendTemplate({
       templateId: this.brevo.templates.quoteNeedsChefAdmin,

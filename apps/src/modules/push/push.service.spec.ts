@@ -1,6 +1,7 @@
 import type { ConfigService } from '@nestjs/config';
 import * as webpush from 'web-push';
 
+import { drainBackground } from '../../common/background';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { UsersService } from '../users/users.service';
 import { PushService } from './push.service';
@@ -22,9 +23,13 @@ const DTO = { endpoint: DEVICE.endpoint, p256dh: 'p', auth: 'a' };
 
 describe('PushService', () => {
   let subs: Record<'findMany' | 'upsert' | 'deleteMany', jest.Mock>;
+  const user = {
+    findUniqueOrThrow: jest.fn().mockResolvedValue({ pushMutedTopics: ['money'] }),
+    findMany: jest.fn().mockResolvedValue([{ id: 'admin-1' }, { id: 'admin-2' }]),
+  };
   const build = (keys: Record<string, string>) =>
     new PushService(
-      { pushSubscription: subs } as unknown as PrismaService,
+      { pushSubscription: subs, user } as unknown as PrismaService,
       {
         findByClerkId: jest.fn().mockResolvedValue({ id: 'u1' }),
       } as unknown as UsersService,
@@ -46,9 +51,11 @@ describe('PushService', () => {
 
   it('offers and sends nothing without its keys', async () => {
     const off = build({});
-    expect(off.settings()).toEqual({ publicKey: null });
+    expect(await off.settings('c')).toEqual({ publicKey: null, mutedTopics: ['money'] });
+    off.tellTeam('todo', NOTICE);
+    expect(user.findMany).not.toHaveBeenCalled();
     await expect(off.subscribe('c', DTO)).rejects.toMatchObject({ status: 503 });
-    await off.send('u1', NOTICE, 60);
+    await off.send('u1', 'messages', NOTICE, 60);
     expect(subs.findMany).not.toHaveBeenCalled();
   });
 
@@ -83,8 +90,22 @@ describe('PushService', () => {
     const error = (status: number) =>
       new webpush.WebPushError('no', status, {}, '', DEVICE.endpoint);
     sendNotification.mockRejectedValueOnce(error(410)).mockRejectedValueOnce(error(500));
-    await on().send('u1', NOTICE, 60);
+    await on().send('u1', 'messages', NOTICE, 60);
     expect(subs.deleteMany).toHaveBeenCalledTimes(1);
     expect(subs.deleteMany).toHaveBeenCalledWith({ where: { id: 'd1' } });
+  });
+
+  it('leaves out whoever has turned the topic off', async () => {
+    await on().send('u1', 'money', NOTICE);
+    expect(subs.findMany).toHaveBeenCalledWith({
+      where: { userId: 'u1', user: { NOT: { pushMutedTopics: { has: 'money' } } } },
+    });
+  });
+
+  it('tells each admin, on the topic they chose', async () => {
+    subs.findMany.mockResolvedValue([DEVICE]);
+    on().tellTeam('todo', NOTICE);
+    await drainBackground();
+    expect(sendNotification).toHaveBeenCalledTimes(2);
   });
 });

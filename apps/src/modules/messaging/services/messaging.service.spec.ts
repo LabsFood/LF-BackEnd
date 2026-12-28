@@ -106,7 +106,7 @@ describe('MessagingService', () => {
     $transaction: jest.Mock;
   };
   let storage: { pathFor: jest.Mock; statObject: jest.Mock; createUploadUrl: jest.Mock };
-  let push: { enabled: boolean; send: jest.Mock };
+  let push: { enabled: boolean; send: jest.Mock; tellTeam: jest.Mock };
   let rateLimiter: { assertCanSend: jest.Mock };
   let events: { publish: jest.Mock };
   let brevo: { sendTemplate: jest.Mock; templates: Record<string, number> };
@@ -175,7 +175,11 @@ describe('MessagingService', () => {
       get: jest.fn((key: string, fallback?: string) => settings[key] ?? fallback),
     };
 
-    push = { enabled: false, send: jest.fn().mockResolvedValue(undefined) };
+    push = {
+      enabled: false,
+      send: jest.fn().mockResolvedValue(undefined),
+      tellTeam: jest.fn(),
+    };
     service = new MessagingService(
       prisma as unknown as PrismaService,
       users as unknown as UsersService,
@@ -463,8 +467,9 @@ describe('MessagingService', () => {
       await new Promise((r) => setImmediate(r));
 
       expect(push.send).toHaveBeenCalledTimes(1);
-      const [userId, notice] = push.send.mock.calls[0];
+      const [userId, topic, notice] = push.send.mock.calls[0];
       expect(userId).toBe(CHEF_USER);
+      expect(topic).toBe('messages');
       expect(notice.url).toBe(`/espace-chef/messagerie?c=${CONVERSATION}`);
       expect(notice.body).toMatch(/vous a écrit\.$/);
       expect(JSON.stringify(notice)).not.toContain('allergique');

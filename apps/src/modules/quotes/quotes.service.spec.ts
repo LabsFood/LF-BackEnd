@@ -81,6 +81,7 @@ function setup() {
     { record: jest.fn() } as unknown as AuditService,
     availability as unknown as AvailabilityService,
     geo,
+    { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
   );
   return { service, prisma, mailer, availability };
 }

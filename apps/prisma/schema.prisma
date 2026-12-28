@@ -62,6 +62,8 @@ model User {
   urssafDossier              UrssafClientDossier?
   notifications              Notification[]
   pushSubscriptions          PushSubscription[]
+  /// Topics this person no longer wants on their phone (`PUSH_TOPICS`). Empty: all of them.
+  pushMutedTopics            String[]                  @default([]) @map("push_muted_topics") @db.VarChar(16)
   reviewsWritten             Review[]                  @relation("ReviewAuthor")
   reviewsModerated           Review[]                  @relation("ReviewModerator")
   mealPlans                  MealPlan[]
@@ -2325,6 +2327,8 @@ model Notification {
   subjectType String    @map("subject_type") @db.VarChar(32)
   subjectId   String    @map("subject_id") @db.Uuid
   readAt      DateTime? @map("read_at") @db.Timestamptz(6)
+  /// When `BellPushCron` took it for the phones. A partial index lives in SQL only.
+  pushedAt    DateTime? @map("pushed_at") @db.Timestamptz(6)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   user        User      @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "fk_notifications_user_id")
 

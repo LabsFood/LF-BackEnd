@@ -10,6 +10,7 @@ const mailer = (publicSiteUrl?: string) =>
       get: (key: string, fallback?: unknown) =>
         key === 'chefOnboarding.publicSiteUrl' ? (publicSiteUrl ?? fallback) : fallback,
     } as unknown as ConfigService,
+    { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
   );
 
 describe('ChefOnboardingMailer.signInUrl', () => {

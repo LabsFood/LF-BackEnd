@@ -4,8 +4,9 @@ import { ConfigService } from '@nestjs/config';
 
 import { BookingStatus } from '../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { BellPushCron } from './bell-push.cron';
 import { BookingPushCron } from './booking-push.cron';
-import type { PushService } from './push.service';
+import { PushService } from './push.service';
 
 /**
  * The claims of the phone notifications, against a real Postgres. Skipped unless
@@ -46,7 +47,7 @@ suite('booking notices, on a real database', () => {
     await Promise.all([replica(), replica()]);
     return send.mock.calls
       .filter(([userId]) => userId === ids.client || userId === ids.chef)
-      .map(([userId, notice]) => [userId, notice.title]);
+      .map(([userId, , notice]) => [userId, notice.title]);
   };
 
   beforeAll(async () => {
@@ -83,6 +84,9 @@ suite('booking notices, on a real database', () => {
   afterEach(() => prisma.booking.deleteMany({ where: { clientId: ids.client } }));
 
   afterAll(async () => {
+    await prisma.notification.deleteMany({
+      where: { userId: { in: [ids.client, ids.chef] } },
+    });
     await prisma.serviceOffer.deleteMany({ where: { id: ids.offer } });
     await prisma.chefProfile.deleteMany({ where: { id: ids.profile } });
     await prisma.user.deleteMany({ where: { id: { in: [ids.client, ids.chef] } } });
@@ -123,5 +127,57 @@ suite('booking notices, on a real database', () => {
       },
     });
     expect(await run(new Date('2040-01-14T17:30:00Z'))).toHaveLength(2);
+  });
+
+  it('sends what reaches the bell once, to the right space, and the team once', async () => {
+    const booking = await book('2040-02-01T09:00:00Z', BookingStatus.cancelled);
+    const bell = (userId: string, type: string, data = {}) =>
+      prisma.notification.create({
+        data: { userId, type, subjectType: 'booking', subjectId: booking.id, ...data },
+      });
+    await bell(ids.client, 'booking.cancelled');
+    await bell(ids.chef, 'booking.cancelled');
+    await bell(ids.chef, 'shopping_list.marks_updated');
+    await bell(ids.client, 'booking.proposed', { readAt: new Date() });
+    await bell(ids.client, 'booking.proposed', {
+      createdAt: new Date(Date.now() - 2 * 3_600_000),
+    });
+
+    send.mockClear();
+    const tellTeam = jest.fn();
+    const replica = () =>
+      new BellPushCron(prisma, { enabled: true, send, tellTeam } as never).run();
+    await Promise.all([replica(), replica()]);
+    await replica();
+    expect(
+      send.mock.calls
+        .filter(([userId]) => userId === ids.client || userId === ids.chef)
+        .map(([userId, topic, notice]) => [userId, topic, notice.url])
+        .sort(),
+    ).toEqual(
+      [
+        [ids.client, 'bookings', `/espace-client/commandes/${booking.id}`],
+        [ids.chef, 'bookings', `/espace-chef/prestations?prestation=${booking.id}`],
+      ].sort(),
+    );
+    const told = tellTeam.mock.calls.filter(([, n]) => n.url.endsWith(booking.id));
+    expect(told).toHaveLength(1);
+  });
+
+  it('keeps two topics turned off at the same moment, and turns one back on', async () => {
+    const service = new PushService(
+      prisma,
+      { findByClerkId: () => Promise.resolve({ id: ids.client }) } as never,
+      new ConfigService({}),
+    );
+    const muted = async () => (await service.settings('c')).mutedTopics.sort();
+    await Promise.all([
+      service.setTopic('c', 'money', false),
+      service.setTopic('c', 'groceries', false),
+      service.setTopic('c', 'money', false),
+    ]);
+    expect(await muted()).toEqual(['groceries', 'money']);
+    await service.setTopic('c', 'money', true);
+    expect(await muted()).toEqual(['groceries']);
   });
 });

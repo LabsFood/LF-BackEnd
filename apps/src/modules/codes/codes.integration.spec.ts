@@ -86,6 +86,7 @@ suite('codes and gift cards, on a real database', () => {
       { blockers: jest.fn().mockResolvedValue(['siren']) } as never,
       { configured: false } as never,
       { issue: jest.fn(), issueForPayment: jest.fn() } as never,
+      { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
     settlement = new CodesSettlementService(
       prisma,
