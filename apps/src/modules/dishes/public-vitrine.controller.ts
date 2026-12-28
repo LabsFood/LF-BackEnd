@@ -248,7 +248,10 @@ export class PublicVitrineController {
       'Monaco, Montpellier) always, then one page per town where a batch cooker outside ' +
       'those zones lives. `chefCount` counts the approved, online batch cookers. Filter ' +
       'the week with `GET /menus/week?cityPage={slug}`. `showcases` gives every ' +
-      'batch cooker’s address, `/menu/{citySlug}/{slug}`, for the sitemap. Public.',
+      'batch cooker’s address, `/menu/{citySlug}/{slug}`, for the sitemap, and in ' +
+      '`cityPages` every page that lists them. `cities` are the towns they declared ' +
+      '(not a limit when `wholeRegion`), `radiusKm` the widest radius around the ' +
+      'page’s own town, `regionCode` is null for Monaco. Public.',
   })
   @ApiOkResponse({
     description: 'The city pages.',
@@ -259,10 +262,32 @@ export class PublicVitrineController {
           name: 'Côte d’Azur',
           zone: true,
           chefCount: 4,
+          regionCode: '93',
+          regionLabel: "Provence-Alpes-Côte d'Azur",
+          wholeRegion: false,
+          cities: ['Nice', 'Antibes', 'Cannes'],
+          radiusKm: null,
         },
-        { slug: 'batch-cooker-a-lyon', name: 'Lyon', zone: false, chefCount: 1 },
+        {
+          slug: 'batch-cooker-a-lyon',
+          name: 'Lyon',
+          zone: false,
+          chefCount: 1,
+          regionCode: '84',
+          regionLabel: 'Auvergne-Rhône-Alpes',
+          wholeRegion: false,
+          cities: ['Lyon', 'Villeurbanne'],
+          radiusKm: 20,
+        },
       ],
-      showcases: [{ slug: 'camille-rou', citySlug: 'batch-cooker-sur-la-cote-d-azur' }],
+      showcases: [
+        {
+          slug: 'camille-rou',
+          citySlug: 'batch-cooker-sur-la-cote-d-azur',
+          displayName: 'Camille Roux',
+          cityPages: ['batch-cooker-sur-la-cote-d-azur', 'batch-cooker-a-monaco'],
+        },
+      ],
     },
   })
   listCityPages() {

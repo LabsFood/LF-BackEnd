@@ -366,7 +366,8 @@ fact. Module: `modules/dishes/`. Spec:
   (`batch-cooker-sur-la-cote-d-azur`: depts 06 and 83; `batch-cooker-a-monaco`;
   `batch-cooker-a-montpellier`), else `batch-cooker-a-{town}` for a chef outside them
   (`domain/city-pages.rules.ts`). `GET /chefs/by-slug/:slug` is the showcase,
-  `GET /city-pages` the pages with their counts and every address (sitemap),
+  `GET /city-pages` the pages with their counts, the area each covers (declared towns
+  only, `pageArea`) and every address (sitemap, « Nos villes », « Plan du site »),
   `GET /menus/week?cityPage=` a page's cards; `/me` gives the chef `slug` and `citySlug`.
 - **Photos** on Cloudflare R2 (`R2_*`), presigned like KYC documents; without R2
   the photo routes answer 503.

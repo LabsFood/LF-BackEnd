@@ -345,9 +345,19 @@ describe('VitrineService', () => {
         ['batch-cooker-a-lyon', 1],
       ]);
       expect(showcases).toEqual([
-        { slug: 'camille-rou', citySlug: 'batch-cooker-sur-la-cote-d-azur' },
-        { slug: 'ivy-siy', citySlug: 'batch-cooker-a-lyon' },
+        expect.objectContaining({
+          slug: 'camille-rou',
+          citySlug: 'batch-cooker-sur-la-cote-d-azur',
+          cityPages: ['batch-cooker-sur-la-cote-d-azur'],
+        }),
+        expect.objectContaining({
+          slug: 'ivy-siy',
+          citySlug: 'batch-cooker-a-lyon',
+          cityPages: ['batch-cooker-a-lyon'],
+        }),
       ]);
+      expect(data[0]).toMatchObject({ regionCode: '93', cities: ['Nice'] });
+      expect(data[3]).toMatchObject({ regionCode: '84', wholeRegion: true, cities: [] });
     });
 
     it('shows the chef’s intervention radius on their card (26/11)', async () => {
