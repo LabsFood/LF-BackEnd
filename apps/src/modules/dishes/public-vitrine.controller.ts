@@ -33,7 +33,7 @@ import { MENU_ID, PUBLIC_DISH_EXAMPLE } from './swagger-examples';
 import { VitrineService } from './vitrine.service';
 
 /** How long a public read stays in Redis. */
-const VITRINE_TTL_SECONDS = 60;
+const VITRINE_TTL_SECONDS = 300;
 
 const CHEF_ID = 'c2eebc99-9c0b-4ef8-bb6d-6bb9bd380a33';
 
@@ -137,8 +137,8 @@ export class PublicVitrineController {
   ) {}
 
   /**
-   * The same answer for every visitor, so cached a minute in Redis (and in the
-   * browser): see docs/caching.md. A write by a batch cooker or an admin drops it
+   * The same answer for every visitor, so cached five minutes in Redis (a minute in
+   * the browser): see docs/caching.md. A write by a batch cooker or an admin drops it
    * (`InvalidateVitrineInterceptor`); a booking is caught by the TTL, and the
    * booking itself always checks the slot again in Postgres.
    */

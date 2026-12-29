@@ -5,11 +5,7 @@ function harness(opts: { configured?: boolean; get?: jest.Mock } = {}) {
   const client = {
     get: opts.get ?? jest.fn(async () => null),
     set: jest.fn(async () => 'OK'),
-    scan: jest.fn(async () => [
-      '0',
-      [`${CACHE_PREFIX}vitrine:a`, `${CACHE_PREFIX}vitrine:b`],
-    ]),
-    del: jest.fn(async () => 2),
+    incr: jest.fn(async () => 1),
   };
   const redis = {
     configured: opts.configured ?? true,
@@ -28,7 +24,7 @@ describe('CacheService', () => {
     expect(load).toHaveBeenCalledTimes(1);
     await new Promise(setImmediate);
     expect(client.set).toHaveBeenCalledWith(
-      `${CACHE_PREFIX}vitrine:week:`,
+      `${CACHE_PREFIX}vitrine:0:week:`,
       '{"week":"2026-W50"}',
       'EX',
       60,
@@ -59,7 +55,7 @@ describe('CacheService', () => {
     await expect(cache.wrap('k', 60, async () => 'fresh')).resolves.toBe('fresh');
     await cache.invalidate('vitrine:');
     expect(client.get).not.toHaveBeenCalled();
-    expect(client.scan).not.toHaveBeenCalled();
+    expect(client.incr).not.toHaveBeenCalled();
   });
 
   it('does not cache a failed load', async () => {
@@ -70,20 +66,32 @@ describe('CacheService', () => {
     expect(client.set).not.toHaveBeenCalled();
   });
 
-  it('deletes every key under a prefix', async () => {
-    const { client, cache } = harness();
+  it('drops a group at once, a load begun before the write included', async () => {
+    const store = new Map<string, string>();
+    const { client, cache } = harness({
+      get: jest.fn(async (key: string) => store.get(key) ?? null),
+    });
+    client.set.mockImplementation((async (key: string, value: string) => {
+      store.set(key, value);
+      return 'OK';
+    }) as never);
+    client.incr.mockImplementation((async (key: string) => {
+      store.set(key, String(Number(store.get(key) ?? 0) + 1));
+      return 1;
+    }) as never);
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+    let finish: (value: string) => void = () => undefined;
+    const slow = cache.wrap('vitrine:a', 60, () => new Promise((r) => (finish = r)));
+    await settled();
     await cache.invalidate('vitrine:');
-    expect(client.scan).toHaveBeenCalledWith(
-      '0',
-      'MATCH',
-      `${CACHE_PREFIX}vitrine:*`,
-      'COUNT',
-      100,
-    );
-    expect(client.del).toHaveBeenCalledWith(
-      `${CACHE_PREFIX}vitrine:a`,
-      `${CACHE_PREFIX}vitrine:b`,
-    );
+    finish('before the write');
+    await expect(slow).resolves.toBe('before the write');
+    await settled();
+
+    await expect(cache.wrap('vitrine:a', 60, async () => 'after')).resolves.toBe('after');
+    await settled();
+    await expect(cache.wrap('vitrine:a', 60, async () => 'no')).resolves.toBe('after');
   });
 });
 

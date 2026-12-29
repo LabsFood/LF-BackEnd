@@ -1,3 +1,4 @@
+import { RedisService } from '../redis/redis.service';
 import {
   CommunesCatalogService,
   fromPackage,
@@ -94,6 +95,42 @@ describe('CommunesCatalogService', () => {
     await expect(catalog.refresh()).resolves.toBe(false);
 
     expect(catalog.byRegion('84')).toHaveLength(1);
+  });
+
+  it('keeps the refreshed list in Redis: a restart needs no official base', async () => {
+    const store = new Map<string, Buffer>();
+    const redis = {
+      configured: true,
+      getClient: () => ({
+        set: async (key: string, value: Buffer) => void store.set(key, value),
+        getBuffer: async (key: string) => store.get(key) ?? null,
+      }),
+    } as unknown as RedisService;
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => Array.from({ length: 30_000 }, (_, i) => upstreamRow(i)),
+    });
+    await expect(new CommunesCatalogService(redis).refresh()).resolves.toBe(true);
+
+    fetchMock.mockReset().mockRejectedValue(new Error('fetch failed'));
+    const restarted = new CommunesCatalogService(redis);
+    await expect(restarted.restore()).resolves.toBe(true);
+    expect(restarted.byInsee('10007')?.name).toBe('Commune 7');
+    // A week has not passed: the morning job asks nothing.
+    await restarted.refreshWhenDue();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('answers from the shipped copy with neither Redis nor the official base', async () => {
+    fetchMock.mockRejectedValue(new Error('fetch failed'));
+    const redis = {
+      configured: true,
+      getClient: () => ({ getBuffer: async () => Promise.reject(new Error('down')) }),
+    } as unknown as RedisService;
+    const catalog = new CommunesCatalogService(redis);
+    await catalog.refreshWhenDue();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(catalog.byInsee('06085')?.centre).toBeDefined();
   });
 
   it('reads only current communes from the shipped copy', () => {

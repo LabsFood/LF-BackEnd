@@ -110,11 +110,14 @@ export function vitrineOrder<T extends { chefId: string; hasMenu: boolean }>(
   cards: T[],
   day: string,
 ): T[] {
-  return [...cards].sort(
-    (a, b) =>
-      Number(b.hasMenu) - Number(a.hasMenu) ||
-      rotationKey(a.chefId, day).localeCompare(rotationKey(b.chefId, day)),
-  );
+  // Hashed once per card: a sort compares each one many times.
+  return cards
+    .map((card) => ({ card, key: rotationKey(card.chefId, day) }))
+    .sort(
+      (a, b) =>
+        Number(b.card.hasMenu) - Number(a.card.hasMenu) || a.key.localeCompare(b.key),
+    )
+    .map(({ card }) => card);
 }
 
 /** Lower case, no accents, single spaces: how a search compares texts. */
