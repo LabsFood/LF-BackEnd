@@ -26,8 +26,6 @@ import { MENU_DISHES, MenuWithDishes } from './chef-content.service';
 import { toPublicDish } from './dishes.views';
 import {
   coveredDiets,
-  coversArea,
-  coversCommune,
   foldText,
   InterventionZone,
   parisDay,
@@ -43,6 +41,7 @@ import {
 } from './dto/vitrine.dto';
 import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.views';
 import { ensureChefSlugs } from './chef-slugs';
+import { chefCovers, chefInRegion } from './chef-area';
 import {
   homeCityPage,
   onCityPage,
@@ -135,7 +134,7 @@ export class VitrineService {
 
   /**
    * The chefs a client can address a custom request to, for the town of the
-   * prestation: approved, online, and covering it. The commune is checked against
+   * prestation: approved, online, and going there (`chefCovers`). The commune is checked against
    * the official base first, which gives its INSEE code and region. Names only, so
    * the form's list stays light.
    *
@@ -148,10 +147,16 @@ export class VitrineService {
 
     const chefs = await this.prisma.chefProfile.findMany({
       where: LISTED_CHEF,
-      select: { id: true, displayName: true, city: true, interventionZones: true },
+      select: {
+        id: true,
+        displayName: true,
+        city: true,
+        serviceRadiusKm: true,
+        interventionZones: true,
+      },
     });
     const data = chefs
-      .filter((chef) => coversCommune(chef.interventionZones, commune))
+      .filter((chef) => chefCovers(this.geo, chef, commune))
       .map(({ id, displayName, city }) => ({ id, displayName, city }))
       .sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
 
@@ -182,6 +187,13 @@ export class VitrineService {
     const slotsFrom = parisMidnight(week.start);
     const slotsTo = parisMidnight(toDay(new Date(start.getTime() + 7 * DAY_MS)));
 
+    // The town asked for, with its region: the official base knows it.
+    const town = query.city
+      ? {
+          code: query.city,
+          codeRegion: this.geo.communeByInsee(query.city)?.codeRegion ?? query.region,
+        }
+      : null;
     const chefs = (
       await this.prisma.chefProfile.findMany({
         where: LISTED_CHEF,
@@ -190,7 +202,8 @@ export class VitrineService {
     ).filter(
       (chef) =>
         (!only || chef.id === only) &&
-        coversArea(zonesOf(chef), { region: query.region, city: query.city }) &&
+        (!query.region || Boolean(town) || chefInRegion(this.geo, chef, query.region)) &&
+        (!town || chefCovers(this.geo, chef, town)) &&
         (!query.cityPage ||
           onCityPage(query.cityPage, { city: chef.city, zones: zonesOf(chef) })),
     );
@@ -252,12 +265,20 @@ export class VitrineService {
     // Feedback of 26/11: « Cannes » must find the chef whose zones list Cannes, and
     // « frejus » find Fréjus. The towns and regions of the zones are searched too.
     const q = foldText(query.q ?? '');
+    // A town within a radius counts too, although nobody wrote its name (29/12).
+    const towns = q ? this.geo.communesDesignatedBy(q) : [];
+    const goesThere = new Set(
+      chefs
+        .filter((chef) => towns.some((commune) => chefCovers(this.geo, chef, commune)))
+        .map((chef) => chef.id),
+    );
     const zoneWords = new Map(chefs.map((chef) => [chef.id, zoneTexts(zonesOf(chef))]));
     const wanted = cards.filter(
       (card) =>
         (query.diets ?? []).every((diet) => card.coveredDiets.includes(diet)) &&
         (!query.shoppingIncluded || card.shoppingIncluded) &&
         (!q ||
+          goesThere.has(card.chef.id) ||
           [
             card.chef.displayName,
             card.chef.city,

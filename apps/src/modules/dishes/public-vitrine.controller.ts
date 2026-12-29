@@ -187,8 +187,8 @@ export class PublicVitrineController {
     description:
       'For the custom request form: the client gives the town of the prestation ' +
       'first, then picks among the batch cookers who work there. Approved and online ' +
-      'only, covering the commune through a whole-region zone or one that lists the ' +
-      'town. Names only, sorted by name; a chef fully booked this week is still ' +
+      'only, going to the commune: it lies within their radius around their own town ' +
+      '(as the crow flies), or a zone they declared lists it or its whole region. Names only, sorted by name; a chef fully booked this week is still ' +
       'listed, a request is for any date. Public.\n\n' +
       'The commune is checked against the official base (geo.api.gouv.fr): a town ' +
       'the postcode does not serve is refused, `ADDRESS_CITY_MISMATCH`.\n\n' +

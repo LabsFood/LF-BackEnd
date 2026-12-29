@@ -34,6 +34,7 @@ function vitrine(data: {
   documents?: unknown[];
   legal?: unknown;
   offers?: unknown[];
+  catalog?: CommunesCatalogService;
 }) {
   const prisma = {
     chefProfile: {
@@ -70,13 +71,16 @@ function vitrine(data: {
     slotsLeftFor: jest.fn(async () => new Map(Object.entries(data.slotsLeft ?? {}))),
   };
   // The real commune check, over a stubbed geo.api.gouv.fr: 06000 serves Nice only.
-  const geo = Object.assign(new GeoService(CommunesCatalogService.withRows([])), {
-    communesByPostcode: jest.fn(async (code: string) =>
-      code === '06000'
-        ? [{ nom: 'Nice', code: '06088', codeDepartement: '06', codeRegion: '93' }]
-        : [],
-    ),
-  });
+  const geo = Object.assign(
+    new GeoService(data.catalog ?? CommunesCatalogService.withRows([])),
+    {
+      communesByPostcode: jest.fn(async (code: string) =>
+        code === '06000'
+          ? [{ nom: 'Nice', code: '06088', codeDepartement: '06', codeRegion: '93' }]
+          : [],
+      ),
+    },
+  );
   return {
     prisma,
     availability,
@@ -90,6 +94,33 @@ function vitrine(data: {
 
 describe('VitrineService', () => {
   describe('GET /menus/week (§5.1)', () => {
+    it('finds a chef by a town within their radius, by name, postcode or code', async () => {
+      const ivy = chef('ivy', {
+        displayName: 'Ivy',
+        serviceRadiusKm: 70,
+        interventionZones: [
+          {
+            regionCode: '93',
+            scope: 'cities',
+            cities: [{ insee: '06088', name: 'Nice' }],
+          },
+        ],
+      });
+      const { service } = vitrine({
+        chefs: [ivy],
+        catalog: new CommunesCatalogService(),
+      });
+      const found = async (query: object) =>
+        (await service.week(query)).data.map((card) => card.chef.displayName);
+
+      expect(await found({ q: 'Mougins' })).toEqual(['Ivy']);
+      expect(await found({ q: '06250' })).toEqual(['Ivy']);
+      expect(await found({ city: '06085' })).toEqual(['Ivy']);
+      expect(await found({ city: '06085', region: '93' })).toEqual(['Ivy']);
+      expect(await found({ q: 'Marseille' })).toEqual([]);
+      expect(await found({ city: '13055' })).toEqual([]);
+    });
+
     it('only ever lists approved chefs who are online', async () => {
       const { prisma, service } = vitrine({});
       await service.week({});
@@ -626,7 +657,13 @@ describe('VitrineService — GET /chefs (custom request: who covers the town)', 
 
     expect(prisma.chefProfile.findMany).toHaveBeenCalledWith({
       where: { isVerified: true, isActive: true },
-      select: { id: true, displayName: true, city: true, interventionZones: true },
+      select: {
+        id: true,
+        displayName: true,
+        city: true,
+        serviceRadiusKm: true,
+        interventionZones: true,
+      },
     });
   });
 

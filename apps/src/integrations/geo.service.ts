@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 
 import { Commune, matchCommune, outsideFranceByPostcode } from '../common/commune.rules';
+import { distanceKm, type LatLon } from '../common/distance';
 import { CatalogCommune, CommunesCatalogService } from './communes-catalog.service';
 
 /** Official address base (Géoplateforme geocoder, the BAN's successor), public, no key. */
@@ -59,6 +60,14 @@ async function fetchOnceMore(url: string): Promise<Response> {
   return fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
 }
 
+/** What a radius is measured from: a batch cooker's town and how far they go. */
+export interface RadiusBase {
+  city: string | null;
+  serviceRadiusKm: number;
+  /** INSEE codes of the towns they declared: they tell two namesakes apart. */
+  declaredTowns?: string[];
+}
+
 /** A catalogue row in the shape the commune rules read. */
 const toCommune = (c: CatalogCommune): Commune => ({
   nom: c.name,
@@ -107,6 +116,62 @@ export class GeoService {
       });
     }
     return commune;
+  }
+
+  /** A commune by its INSEE code, from the in-memory copy. */
+  communeByInsee(insee: string): Commune | undefined {
+    const found = this.catalog.byInsee(insee);
+    return found && toCommune(found);
+  }
+
+  /** The communes a search text designates: a postcode, or a town's name. */
+  communesDesignatedBy(text: string): Commune[] {
+    return this.catalog.designated(text).map(toCommune);
+  }
+
+  /**
+   * Whether a commune lies within a batch cooker's radius: centre to centre, as the
+   * crow flies, from the town they set in « Ma vitrine » (MajorD, 29/12). `false`
+   * when that town cannot be placed: their declared zones still count.
+   */
+  withinRadius(base: RadiusBase, commune: Pick<Commune, 'code'>): boolean {
+    const target = this.catalog.byInsee(commune.code);
+    const home = this.homeOf(base);
+    if (!target || !home) return false;
+    if (home.insee === target.insee) return true;
+    if (!home.centre || !target.centre) return false;
+    return distanceKm(home.centre, target.centre) <= base.serviceRadiusKm;
+  }
+
+  /** The region of a batch cooker's own town. */
+  homeRegion(base: RadiusBase): string | undefined {
+    return this.homeOf(base)?.region;
+  }
+
+  /**
+   * The commune of a batch cooker's town, which is stored as text. Namesakes (there
+   * are several Saint-Denis) are told apart by the towns they declared, the nearest
+   * one winning, then by population.
+   */
+  private homeOf({ city, declaredTowns = [] }: RadiusBase): CatalogCommune | undefined {
+    if (!city?.trim()) return undefined;
+    // « Marseille 8e », « Paris 15 »: an arrondissement is its town.
+    const name = city.trim().replace(/\s+\d{1,2}\s*(er|e|ème|eme)?$/i, '');
+    const namesakes = this.catalog.named(name);
+    if (namesakes.length < 2) return namesakes[0];
+    const known = declaredTowns.flatMap((insee) => {
+      const centre = this.catalog.byInsee(insee)?.centre;
+      return centre ? [centre] : [];
+    });
+    const away = (centre?: LatLon) =>
+      centre && known.length > 0
+        ? Math.min(...known.map((town) => distanceKm(centre, town)))
+        : Infinity;
+    return namesakes
+      .map((commune) => ({ commune, km: away(commune.centre) }))
+      .sort((a, b) =>
+        a.km === b.km ? b.commune.population - a.commune.population : a.km - b.km,
+      )[0].commune;
   }
 
   /**

@@ -369,6 +369,12 @@ fact. Module: `modules/dishes/`. Spec:
   `GET /city-pages` the pages with their counts, the area each covers (declared towns
   only, `pageArea`) and every address (sitemap, « Nos villes », « Plan du site »),
   `GET /menus/week?cityPage=` a page's cards; `/me` gives the chef `slug` and `citySlug`.
+- **Where a batch cooker goes** (MajorD, 29/12): `chefCovers` (`dishes/chef-area.ts`) is the
+  one answer: a commune within `serviceRadiusKm` of their own town (centre to centre, as the
+  crow flies), or covered by a zone they declared. Read by `GET /chefs`, `/menus/week`
+  (`city`, and `q` when it is a town's name or a postcode) and `POST /quotes`. City pages
+  keep to the declared towns. Centres: `src/assets/communes-centres.json`
+  (`node scripts/communes-centres.mjs`), then the weekly refresh.
 - **Photos** on Cloudflare R2 (`R2_*`), presigned like KYC documents; without R2
   the photo routes answer 503.
 

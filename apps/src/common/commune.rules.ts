@@ -1,3 +1,5 @@
+import { type LatLon } from './distance';
+
 /**
  * Postcodes and towns against the official commune base (geo.api.gouv.fr). Pure: the
  * lookup is `GeoService`, the decision is here. Shared by every address the API
@@ -20,6 +22,7 @@ export interface Commune {
 export interface OutsideFranceCommune extends Required<Commune> {
   codesPostaux: readonly string[];
   population: number;
+  centre: LatLon;
 }
 
 /**
@@ -40,6 +43,7 @@ export const COMMUNES_OUTSIDE_FRANCE: readonly OutsideFranceCommune[] = [
     country: 'MC',
     codesPostaux: ['98000'],
     population: 38_367,
+    centre: [43.7384, 7.4246],
   },
 ];
 
