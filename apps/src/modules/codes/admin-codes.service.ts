@@ -13,6 +13,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { shortName } from '../messaging/domain/messaging.rules';
 import { saleVatRateBps } from '../payments/legacy-invoicing';
 import { htOf } from '../payments/payouts/net-price';
+import { CODES_ONLINE_KEY, codesOnline, type CodesOnline } from './domain/codes-online';
 import { GIFT_CARD_WITHDRAWAL_DAYS } from './domain/codes.rules';
 import {
   periodOn,
@@ -20,7 +21,7 @@ import {
   REFERRAL_TARGETS,
   referralRatesInForce,
 } from './domain/referral-rates';
-import type { ReferralRatesDto } from './dto/codes.dto';
+import type { CodesOnlineDto, ReferralRatesDto } from './dto/codes.dto';
 
 const SOON_MS = 30 * DAY_MS;
 
@@ -47,6 +48,29 @@ export class AdminCodesService {
         REFERRAL_TARGETS.map((target) => [target, periodOn(rates, target, today)]),
       ),
     };
+  }
+
+  /** The three switches; every value, every time. */
+  async setOnline(adminUserId: string, dto: CodesOnlineDto): Promise<CodesOnline> {
+    const from = await codesOnline(this.prisma);
+    const value = { referral: dto.referral, promo: dto.promo, giftCards: dto.giftCards };
+    await this.prisma.platformSetting.upsert({
+      where: { key: CODES_ONLINE_KEY },
+      create: { key: CODES_ONLINE_KEY, value, updatedByUserId: adminUserId },
+      update: { value, updatedByUserId: adminUserId },
+    });
+    await this.audit.record({
+      actorType: 'admin',
+      actorUserId: adminUserId,
+      action: 'settings.codes_online_changed',
+      subjectType: 'platform_setting',
+      metadata: { from: { ...from }, to: value },
+    });
+    return value;
+  }
+
+  online(): Promise<CodesOnline> {
+    return codesOnline(this.prisma);
   }
 
   async setRates(adminUserId: string, dto: ReferralRatesDto) {

@@ -35,6 +35,7 @@ import { AdminCodesService } from './admin-codes.service';
 import { ClientCodesService } from './client-codes.service';
 import {
   ApplyCodeDto,
+  CodesOnlineDto,
   CreatePromoCodeDto,
   IssueGiftCardDto,
   PromoGainsQueryDto,
@@ -190,6 +191,33 @@ export class AdminCodesController {
   @ApiOkResponse({ description: 'The rates as saved.' })
   async setRates(@CurrentClerkUser() user: ClerkUser, @Body() dto: ReferralRatesDto) {
     return this.codes.setRates(await this.adminId(user), dto);
+  }
+
+  // ── What the site offers ──────────────────────────────────────────────────
+
+  @Get('settings/codes-online')
+  @ApiAdminAuthResponses()
+  @ApiOperation({
+    summary: 'Admin: what is offered on the site',
+    description: 'Referral, campaign codes, sale of gift cards. All off by default.',
+  })
+  @ApiOkResponse({ type: CodesOnlineDto })
+  online() {
+    return this.codes.online();
+  }
+
+  @Put('settings/codes-online')
+  @ApiAdminAuthResponses()
+  @ApiOperation({
+    summary: 'Admin: switch the referral, the campaign codes, the sale of gift cards',
+    description:
+      'Every value, every time. Off, nothing new starts: a code is refused ' +
+      '(`CODE_NOT_VALID`), for the team too, and no card is sold. Reductions already ' +
+      'earned, referrals under way and cards already sold go on. Recorded in the audit log.',
+  })
+  @ApiOkResponse({ type: CodesOnlineDto })
+  async setOnline(@CurrentClerkUser() user: ClerkUser, @Body() dto: CodesOnlineDto) {
+    return this.codes.setOnline(await this.adminId(user), dto);
   }
 
   // ── Gift cards ────────────────────────────────────────────────────────────

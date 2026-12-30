@@ -10,7 +10,11 @@ import { AdminCodesService } from './admin-codes.service';
 import { ClientCodesService } from './client-codes.service';
 import { CodesCoreModule } from './codes-core.module';
 import { CodesSettlementService } from './codes-settlement.service';
-import { GiftCardsController, MyCodesController } from './codes.controller';
+import {
+  GiftCardsController,
+  MyCodesController,
+  OfferedCodesController,
+} from './codes.controller';
 import { CodesCron } from './codes.cron';
 import { GiftCardSalesService } from './gift-card-sales.service';
 import { MyCodesService } from './my-codes.service';
@@ -26,7 +30,12 @@ import { PromoCodesService } from './promo-codes.service';
     ServiceOffersModule,
     UsersModule,
   ],
-  controllers: [GiftCardsController, MyCodesController, AdminCodesController],
+  controllers: [
+    OfferedCodesController,
+    GiftCardsController,
+    MyCodesController,
+    AdminCodesController,
+  ],
   providers: [
     AdminCodesService,
     ClientCodesService,

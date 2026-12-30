@@ -781,6 +781,10 @@ clock. Pure rules in `domain/`.
   worked out on the price before it (`netPrice`, `discountShare`). URSSAF, the invoice and
   the tax credit use the reduced price. Never more than half the total: the batch cooker is
   paid from the payments.
+- **Three switches, off by default** (`platform_settings.codes_online`, MajorD 30/12): referral,
+  promo codes, sale of gift cards. Off, a code answers `CODE_NOT_VALID` (team included) and
+  `POST /gift-cards` `409 GIFT_CARDS_NOT_SOLD`; a reduction already earned, a card already sold
+  and a card issued by the team still work. The fronts read `GET /codes/online` and hide the rest.
 - **One code per booking**, promo or referral, on top of a gift card, for the clients of the
   showcase only (`CODE_OWN_CLIENT`). A client brought by a batch cooker's code counts as a
   showcase client for that session. Rates and values are kept on `booking_discounts`.
@@ -805,10 +809,10 @@ clock. Pure rules in `domain/`.
 
 | Actor        | Routes |
 | ------------ | ------ |
-| Public       | `POST /gift-cards`, `GET /gift-cards/confirm` |
+| Public       | `GET /codes/online`, `POST /gift-cards`, `GET /gift-cards/confirm` |
 | Client       | `GET /me/codes`, `POST /me/gift-cards`, `POST /me/checkout/price`; `promoCode`, `skipReduction`, `useGiftCard` on `POST /me/bookings` |
 | Batch cooker | `GET /me/chef/codes`; `referralCode` on `POST /chef-applications` |
-| Admin        | `/admin/promo-codes` (`/stats`, `/gains`, `/:id/stop`), `GET /admin/referrals`, `GET\|PUT /admin/settings/referral-rates`, `/admin/gift-cards` (`/stats`, `/:id/refund`), `GET\|POST /admin/clients/:id/codes` (`/preview`, `/unblock`) |
+| Admin        | `/admin/promo-codes` (`/stats`, `/gains`, `/:id/stop`), `GET /admin/referrals`, `GET\|PUT /admin/settings/referral-rates`, `GET\|PUT /admin/settings/codes-online`, `/admin/gift-cards` (`/stats`, `/:id/refund`), `GET\|POST /admin/clients/:id/codes` (`/preview`, `/unblock`) |
 
 ### Weekly menu and Artemis assistants
 

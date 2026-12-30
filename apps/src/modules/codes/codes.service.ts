@@ -16,6 +16,7 @@ import { htOf } from '../payments/payouts/net-price';
 import { chefCommissionInForce } from '../platform-settings/chef-tier-grid';
 import { CodeAttemptsService } from './code-attempts.service';
 import { codeRefused, isInvalidCode } from './domain/code-errors';
+import { codesOnline } from './domain/codes-online';
 import {
   discountCents,
   lettersOf,
@@ -422,9 +423,13 @@ export class CodesService {
   private async readChefCode(db: CodesDb, typed: string) {
     const input = readCode(typed);
     if (input.type !== 'promo') throw codeRefused('CODE_FORMAT');
-    const promo = await db.promoCode.findUnique({ where: { code: input.code } });
+    const [promo, online] = await Promise.all([
+      db.promoCode.findUnique({ where: { code: input.code } }),
+      codesOnline(db),
+    ]);
     if (promo) {
       if (
+        !online.promo ||
         promo.archivedAt ||
         promo.audience !== 'new_chefs' ||
         promoState(promo, parisToday()) !== 'active'
@@ -437,7 +442,7 @@ export class CodesService {
       where: { code: input.code },
       select: { user: { select: { id: true, role: true, deletedAt: true } } },
     });
-    if (owner?.user.role !== 'chef' || owner.user.deletedAt) {
+    if (!online.referral || owner?.user.role !== 'chef' || owner.user.deletedAt) {
       throw codeRefused('CODE_NOT_VALID');
     }
     return { code: input.code, promo: null, sponsorUserId: owner.user.id };
@@ -500,10 +505,12 @@ export class CodesService {
     if (input.type !== 'promo') throw codeRefused('CODE_FORMAT');
     // The former invoicing has the batch cooker sell: a reduction would cost them.
     if (legacyInvoicingEnabled(this.config)) throw codeRefused('CODE_NOT_VALID');
-    const [promo, newcomer] = await Promise.all([
+    const [promo, newcomer, online] = await Promise.all([
       db.promoCode.findUnique({ where: { code: input.code } }),
       this.isNewcomer(db, context),
+      codesOnline(db),
     ]);
+    if (!(promo ? online.promo : online.referral)) throw codeRefused('CODE_NOT_VALID');
     if (promo) return this.readPromo(db, context, promo, newcomer);
 
     const owner = await db.referralCode.findUnique({

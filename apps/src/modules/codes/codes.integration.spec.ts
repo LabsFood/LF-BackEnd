@@ -12,6 +12,7 @@ import { ClientCodesService } from './client-codes.service';
 import { CodeAttemptsService } from './code-attempts.service';
 import { CodesSettlementService } from './codes-settlement.service';
 import { CodesService } from './codes.service';
+import { codesOnline } from './domain/codes-online';
 import { discountShare } from './domain/codes.rules';
 import type { CreatePromoCodeDto } from './dto/codes.dto';
 import { GiftCardLedgerService } from './gift-card-ledger.service';
@@ -26,6 +27,7 @@ import { PromoCodesService } from './promo-codes.service';
  *   CODES_IT_DB=postgresql://… npx jest codes.integration
  */
 const DB = process.env.CODES_IT_DB;
+const ALL_ON = { referral: true, promo: true, giftCards: true };
 const suite = DB ? describe : describe.skip;
 
 const HOUR = 3_600_000;
@@ -117,6 +119,7 @@ suite('codes and gift cards, on a real database', () => {
     );
     admin = new AdminCodesService(prisma, config, audit);
     adminId = (await person('admin')).id;
+    await admin.setOnline(adminId, ALL_ON);
   });
 
   afterAll(() => prisma.$disconnect());
@@ -682,5 +685,77 @@ suite('codes and gift cards, on a real database', () => {
     await expect(
       clients.preview(profileId, { code: later.code, bookingId: booking.id }),
     ).rejects.toMatchObject({ response: { code: 'BOOKING_PRICE_LOCKED' } });
+  });
+
+  // ── The switches of the console ──
+
+  it('is all off until the team switches it on', async () => {
+    const none = { platformSetting: { findUnique: () => Promise.resolve(null) } };
+    expect(await codesOnline(none as never)).toEqual({
+      referral: false,
+      promo: false,
+      giftCards: false,
+    });
+  });
+
+  it('starts nothing new while off, and keeps what people already hold', async () => {
+    const [sponsor, chefSponsor, client, chef, campaign, forChefs, { code: gift }] =
+      await Promise.all([
+        person('client'),
+        person('chef'),
+        person('client'),
+        cook(),
+        promo({ value: 500 }),
+        promo({ kind: 'commission', audience: 'new_chefs' }),
+        giftCard(5_000),
+      ]);
+    const theirs = await codes.referralCodeOf(sponsor);
+    const cooks = await codes.referralCodeOf(chefSponsor);
+    const profileId = client.clientProfile!.id;
+    // Granted while on: it waits for the next booking.
+    await clients.apply(adminId, profileId, { code: campaign.code });
+    const refused = { response: { code: 'CODE_NOT_VALID' } };
+    try {
+      await admin.setOnline(adminId, { ...ALL_ON, referral: false });
+      await expect(book(client.id, chef, { promoCode: theirs })).rejects.toMatchObject(
+        refused,
+      );
+      await expect(codes.checkChefCode(cooks)).rejects.toMatchObject(refused);
+      expect(await codes.checkChefCode(forChefs.code)).toBe(forChefs.code);
+
+      await admin.setOnline(adminId, { ...ALL_ON, promo: false });
+      await expect(
+        book(client.id, chef, { promoCode: campaign.code }),
+      ).rejects.toMatchObject(refused);
+      await expect(codes.checkChefCode(forChefs.code)).rejects.toMatchObject(refused);
+      await expect(
+        clients.apply(adminId, profileId, { code: campaign.code }),
+      ).rejects.toMatchObject(refused);
+      expect(await codes.checkChefCode(cooks)).toBe(cooks);
+
+      await admin.setOnline(adminId, { referral: false, promo: false, giftCards: false });
+      sessions.mockClear();
+      await expect(
+        sales.buy({
+          amountCents: 10_000,
+          recipientName: 'Inès Bernard',
+          recipientEmail: 'ines@exemple.fr',
+          buyerName: 'Hugo Bernard',
+          buyerEmail: 'hugo@exemple.fr',
+          returnUrl: 'https://batchcooking.labsfood.fr/carte-cadeau',
+        }),
+      ).rejects.toMatchObject({ response: { code: 'GIFT_CARDS_NOT_SOLD' } });
+      expect(sessions).not.toHaveBeenCalled();
+
+      // The card already out, and the reduction already given, both serve.
+      await ledger.attach(client.id, gift);
+      const booking = await book(client.id, chef, { useGiftCard: true });
+      expect(booking.discountCents).toBe(750);
+      expect(await bookingCoverage(prisma, booking)).toMatchObject({
+        remainingAmountCents: 9_250,
+      });
+    } finally {
+      await admin.setOnline(adminId, ALL_ON);
+    }
   });
 });

@@ -12,6 +12,7 @@ import { ServiceOffersService } from '../service-offers/service-offers.service';
 import { UsersService } from '../users/users.service';
 import { CodeAttemptsService } from './code-attempts.service';
 import { CodesService } from './codes.service';
+import { codesOnline } from './domain/codes-online';
 import { rateOn, referralRatesInForce } from './domain/referral-rates';
 import type { CheckoutPriceDto } from './dto/codes.dto';
 import { GiftCardLedgerService } from './gift-card-ledger.service';
@@ -97,6 +98,19 @@ export class MyCodesService {
       toPayCents,
       taxCreditCents: toPayCents - afterTaxCredit(toPayCents),
     };
+  }
+
+  /** `GET /codes/online`: what the screens show, without an account. */
+  async online(now = new Date()) {
+    const [online, held] = await Promise.all([
+      codesOnline(this.prisma),
+      // A card just paid counts before its e-mail leaves.
+      this.prisma.giftCard.findFirst({
+        where: { status: 'active', balanceCents: { gt: 0 }, expiresAt: { gt: now } },
+        select: { id: true },
+      }),
+    ]);
+    return { ...online, giftCardsUsable: online.giftCards || held !== null };
   }
 
   async addGiftCard(clerkUserId: string, code: string) {

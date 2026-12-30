@@ -16,6 +16,7 @@ import { afterTaxCredit } from '../quotes/domain/quote.rules';
 import { CodeAttemptsService } from './code-attempts.service';
 import { CodesService, type CodesDb } from './codes.service';
 import { codeRefused } from './domain/code-errors';
+import { codesOnline } from './domain/codes-online';
 import { giftCardShare, promoState, readCode } from './domain/codes.rules';
 import type { ApplyCodeDto } from './dto/codes.dto';
 import { GiftCardLedgerService } from './gift-card-ledger.service';
@@ -383,6 +384,7 @@ export class ClientCodesService {
       promo.archivedAt ||
       promo.audience === 'new_chefs' ||
       legacyInvoicingEnabled(this.config) ||
+      !(await codesOnline(db)).promo ||
       promoState(promo, parisToday()) !== 'active'
     ) {
       throw codeRefused('CODE_NOT_VALID');

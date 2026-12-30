@@ -22,6 +22,7 @@ import {
 
 import type { PromoCodeAudience, PromoCodeKind } from '../../../generated/prisma/client';
 import { OfferPriceQueryDto } from '../../service-offers/dto/service-offer.dto';
+import type { CodesOnline } from '../domain/codes-online';
 import { GIFT_CARD_LIMITS } from '../domain/codes.rules';
 import { REFERRAL_TARGETS, type ReferralTarget } from '../domain/referral-rates';
 
@@ -292,6 +293,21 @@ class ReferralPeriodDto {
   @ApiProperty({ format: 'date', description: 'Included.' })
   @Matches(DAY)
   to!: string;
+}
+
+/** `codes-online.ts`. */
+export class CodesOnlineDto implements CodesOnline {
+  @ApiProperty({ description: 'The referral codes of clients and batch cookers.' })
+  @IsBoolean()
+  referral!: boolean;
+
+  @ApiProperty({ description: 'The campaign codes.' })
+  @IsBoolean()
+  promo!: boolean;
+
+  @ApiProperty({ description: 'The sale of gift cards.' })
+  @IsBoolean()
+  giftCards!: boolean;
 }
 
 export class ReferralRatesDto {
