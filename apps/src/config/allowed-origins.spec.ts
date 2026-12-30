@@ -36,6 +36,7 @@ describe('isOriginAllowed', () => {
   it('matches an exact origin, port included', () => {
     expect(isOriginAllowed('http://localhost:3007', allowed)).toBe(true);
     expect(isOriginAllowed('http://localhost:3005', allowed)).toBe(true);
+    expect(isOriginAllowed('https://www.labsfood.fr', allowed)).toBe(true);
     expect(isOriginAllowed('https://batchcooking.labsfood.fr', allowed)).toBe(true);
   });
 
