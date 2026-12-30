@@ -28,6 +28,14 @@ describe('CreateQuoteDto', () => {
     expect((await check(CreateQuoteDto, VALID)).fields).toEqual([]);
   });
 
+  it('accepts an arrival hour, with or without the half-day', async () => {
+    const body = { ...VALID, startTime: '10:30' };
+    expect((await check(CreateQuoteDto, body)).fields).toEqual([]);
+    expect(
+      (await check(CreateQuoteDto, { ...body, timeSlot: undefined })).fields,
+    ).toEqual([]);
+  });
+
   it('cleans what it stores: control characters, line breaks, doubled spaces', async () => {
     const { dto, fields } = await check(CreateQuoteDto, {
       ...VALID,
@@ -61,6 +69,11 @@ describe('CreateQuoteDto', () => {
     ['a date that is not a calendar day', { desiredDate: '2026-02-30' }],
     ['a date with a time', { desiredDate: '2026-11-14T10:00:00Z' }],
     ['an unknown slot', { timeSlot: 'night' }],
+    ['an unknown slot beside an hour', { timeSlot: 'night', startTime: '10:30' }],
+    ['neither an hour nor a slot', { timeSlot: undefined }],
+    ['an hour before 8', { startTime: '07:45' }],
+    ['an hour after 19:45', { startTime: '20:00' }],
+    ['an hour off the quarter', { startTime: '10:10' }],
     ['a head count of zero', { persons: 0 }],
     ['a head count that is not a number', { persons: 'douze' }],
     ['a fractional number of dishes', { mealsCount: 2.5 }],

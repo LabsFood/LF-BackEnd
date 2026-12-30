@@ -6,7 +6,10 @@ import {
   parisToday,
   priceFromClient,
   priceOffer,
-  slotWindow,
+  askedTime,
+  sessionHours,
+  sessionWindow,
+  TIME_SLOTS,
 } from './quote.rules';
 
 describe('quote rules', () => {
@@ -86,18 +89,67 @@ describe('quote rules', () => {
     });
   });
 
-  describe('slotWindow', () => {
+  describe('sessionWindow', () => {
     it('reads the hours as Paris hours in summer (UTC+2)', () => {
-      const { startsAt, endsAt, label } = slotWindow(new Date('2026-07-15'), 'morning');
+      const { startsAt, endsAt, label } = sessionWindow(
+        new Date('2026-07-15'),
+        TIME_SLOTS.morning,
+      );
       expect(startsAt.toISOString()).toBe('2026-07-15T07:00:00.000Z');
       expect(endsAt.toISOString()).toBe('2026-07-15T11:00:00.000Z');
       expect(label).toBe('09:00-13:00');
     });
 
     it('and in winter (UTC+1)', () => {
-      const { startsAt, endsAt } = slotWindow(new Date('2026-12-15'), 'evening');
+      const { startsAt, endsAt } = sessionWindow(
+        new Date('2026-12-15'),
+        TIME_SLOTS.evening,
+      );
       expect(startsAt.toISOString()).toBe('2026-12-15T17:00:00.000Z');
       expect(endsAt.toISOString()).toBe('2026-12-15T21:00:00.000Z');
+    });
+  });
+
+  describe('the hours of a prestation', () => {
+    const asked = { timeSlot: 'morning', startTime: '10:30' };
+    const keeps = { proposedTimeSlot: null, proposedStartTime: null };
+
+    it.each([
+      ['08:00', 'morning'],
+      ['11:45', 'morning'],
+      ['12:00', 'afternoon'],
+      ['16:45', 'afternoon'],
+      ['17:00', 'evening'],
+      ['19:45', 'evening'],
+    ])('%s also reads as %s for the installed apps', (startTime, timeSlot) => {
+      expect(askedTime({ startTime })).toEqual({ timeSlot, startTime });
+    });
+
+    it('lasts four hours from the hour chosen', () => {
+      expect(sessionHours(asked)).toEqual({ from: '10:30', to: '14:30' });
+      expect(sessionHours({ timeSlot: 'evening', startTime: '19:45' })?.to).toBe('23:45');
+    });
+
+    it('keeps the half-day of a request without an hour', () => {
+      expect(sessionHours({ timeSlot: 'evening', startTime: null })).toEqual({
+        from: '18:00',
+        to: '22:00',
+      });
+      expect(sessionHours({ timeSlot: null, startTime: null })).toBeNull();
+    });
+
+    it('takes what the offer proposes, hour or half-day, over what was asked', () => {
+      expect(sessionHours(asked, keeps)?.from).toBe('10:30');
+      expect(
+        sessionHours(asked, { proposedTimeSlot: 'evening', proposedStartTime: null })
+          ?.from,
+      ).toBe('18:00');
+      expect(
+        sessionHours(asked, {
+          proposedTimeSlot: 'afternoon',
+          proposedStartTime: '15:15',
+        }),
+      ).toEqual({ from: '15:15', to: '19:15' });
     });
   });
 

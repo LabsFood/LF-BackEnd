@@ -511,13 +511,17 @@ pure rules).
 - **An offer cannot be accepted once its day has passed** (`OFFER_EXPIRED`) nor while the
   batch cooker is unavailable (`CHEF_NOT_AVAILABLE`); `validUntil` never goes past the start.
 - **Acceptance creates the booking**, in one transaction: a `confirmed` booking at
-  the client price, on the offer's date and slot (`slotWindow`, Paris hours), on a
+  the client price, on the offer's date and slot (`sessionWindow`, Paris hours), on a
   hidden "Prestation sur-mesure" line of the batch cooker, reference `LF-SM-…`
   from the request's `DEM-…`. `quotes.booking_id` is unique: one request, one
   prestation. Then, best-effort, the two get a conversation and the recap email.
   **No payment is taken here**: it comes after the prestation (FLOW-03).
   The booking is `shoppingByClient: true` (decision of 15/11: on a custom prestation
   the client shops, no débours mandate, no list reminder to the batch cooker).
+- **An hour, not a half-day** (MajorD, 30/12): `startTime` on a request, `proposedStartTime` on
+  an offer, 08:00 to 19:45 by quarter hour, 4 hours long (`START_TIME`, `sessionHours` in
+  `quote.rules.ts`). `timeSlot` is still accepted, and filled from the hour, for installed
+  apps. Fronts read `startTime`/`endTime`, given for old requests too.
 - **Dishes in an offer** (decision of 15/11). Only the batch cooker adds them, in
   `POST …/:id/offers`: `dishIds` (their published dishes), `menuIds` (their
   published menus, each bringing its dishes) and `expressDishes`, at most 30 in all

@@ -133,6 +133,17 @@ describe('AgendaService', () => {
       });
     });
 
+    it('puts a request at the hour chosen', async () => {
+      prisma.quote.findMany.mockResolvedValue([quote({ startTime: '10:30' })]);
+
+      const { requests } = await service.read('clerk_1', { from: FROM, to: TO });
+
+      expect(requests[0]).toMatchObject({
+        startsAt: new Date('2030-03-12T09:30:00Z'),
+        endsAt: new Date('2030-03-12T13:30:00Z'),
+      });
+    });
+
     it('puts a request still to answer at the time asked', async () => {
       prisma.quote.findMany.mockResolvedValue([quote()]);
 

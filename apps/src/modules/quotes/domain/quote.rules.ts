@@ -92,21 +92,71 @@ export const TIME_SLOTS = {
 export type TimeSlot = keyof typeof TIME_SLOTS;
 export const TIME_SLOT_KEYS = Object.keys(TIME_SLOTS) as TimeSlot[];
 
-/** The instant at which a Paris wall clock shows `hh:mm` on that day. */
-function parisTime(day: Date, hhmm: string): Date {
-  const [hours, minutes] = hhmm.split(':').map(Number);
-  return parisMinute(day, hours * 60 + minutes);
+/** How long a custom prestation lasts, whatever the hour it starts at. */
+const SESSION_MINUTES = 4 * 60;
+
+/** An arrival hour: 08:00 to 19:45, by quarter hour (MajorD, 30/12/2026). */
+export const START_TIME = /^(0[89]|1\d):(00|15|30|45)$/;
+
+/** From when to when, `hh:mm`, Paris time. */
+export interface Hours {
+  from: string;
+  to: string;
 }
 
+/** As stored: the hour chosen, and the half-day that installed apps still read. */
+export interface AskedTime {
+  timeSlot: string | null;
+  startTime: string | null;
+}
+
+const minutesOf = (hhmm: string) => {
+  const [hours, minutes] = hhmm.split(':').map(Number);
+  return hours * 60 + minutes;
+};
+
+/** The columns to write. An hour wins over a half-day, which then follows from it. */
+export function askedTime(input: { timeSlot?: TimeSlot; startTime?: string }): AskedTime {
+  const { startTime } = input;
+  if (!startTime) return { timeSlot: input.timeSlot ?? null, startTime: null };
+  const timeSlot: TimeSlot =
+    startTime < '12:00' ? 'morning' : startTime < '17:00' ? 'afternoon' : 'evening';
+  return { timeSlot, startTime };
+}
+
+/** Null when nothing was said, or by a row older than the half-days. */
+export function hoursOf({ timeSlot, startTime }: AskedTime): Hours | null {
+  if (startTime) {
+    const end = minutesOf(startTime) + SESSION_MINUTES;
+    const two = (n: number) => String(n).padStart(2, '0');
+    return { from: startTime, to: `${two(Math.floor(end / 60))}:${two(end % 60)}` };
+  }
+  return TIME_SLOTS[timeSlot as TimeSlot] ?? null;
+}
+
+interface ProposedTime {
+  proposedTimeSlot: string | null;
+  proposedStartTime: string | null;
+}
+
+/** The hours an offer moves the prestation to; null when it keeps those asked. */
+export const proposedHours = (offer: ProposedTime): Hours | null =>
+  hoursOf({ timeSlot: offer.proposedTimeSlot, startTime: offer.proposedStartTime });
+
+/** The hours of the prestation: the offer's, else those asked. */
+export const sessionHours = (
+  quote: AskedTime,
+  offer?: ProposedTime | null,
+): Hours | null => (offer && proposedHours(offer)) ?? hoursOf(quote);
+
 /**
- * When a slot starts and ends. `day` is a calendar date (a `DATE` column, read
+ * When a prestation starts and ends. `day` is a calendar date (a `DATE` column, read
  * as UTC midnight); the hours are Paris hours, summer or winter.
  */
-export function slotWindow(day: Date, slot: TimeSlot) {
-  const { from, to } = TIME_SLOTS[slot];
+export function sessionWindow(day: Date, { from, to }: Hours) {
   return {
-    startsAt: parisTime(day, from),
-    endsAt: parisTime(day, to),
+    startsAt: parisMinute(day, minutesOf(from)),
+    endsAt: parisMinute(day, minutesOf(to)),
     /** As bookings store it: `09:00-13:00`. */
     label: `${from}-${to}`,
   };

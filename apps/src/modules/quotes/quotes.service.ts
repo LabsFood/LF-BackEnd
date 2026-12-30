@@ -23,6 +23,8 @@ import {
   AWAITING_CHEF,
   CLOSED,
   DUPLICATE_WINDOW_MS,
+  askedTime,
+  sessionHours,
   MAX_DAYS_AHEAD,
   MAX_OPEN_REQUESTS,
   NEEDS_CHEF,
@@ -151,7 +153,7 @@ export class QuotesService {
         allergies: dto.allergies ?? [],
         brief: dto.brief,
         desiredDate,
-        timeSlot: dto.timeSlot,
+        ...askedTime(dto),
         addressLine: dto.addressLine,
         addressCity: dto.addressCity,
         addressPostalCode: dto.addressPostalCode,
@@ -246,7 +248,7 @@ export class QuotesService {
         cuisine: dto.cuisine,
         brief: dto.brief,
         desiredDate,
-        timeSlot: dto.timeSlot,
+        ...askedTime(dto),
         addressLine: profile?.addressStreet ?? null,
         addressCity: profile?.addressCity ?? null,
         addressPostalCode: profile?.addressPostalCode ?? null,
@@ -732,7 +734,7 @@ export class QuotesService {
         persons: quote.persons,
         city: quote.addressCity,
         desiredDate: quote.desiredDate,
-        timeSlot: quote.timeSlot,
+        hours: sessionHours(quote),
       });
     } catch (error) {
       this.logger.error(

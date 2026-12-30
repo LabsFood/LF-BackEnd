@@ -42,6 +42,7 @@ import {
   MIN_VALIDITY_DAYS,
   QUOTE_STATUSES,
   QUOTE_STATUS_HELP,
+  START_TIME,
   TIME_SLOT_KEYS,
   TimeSlot,
 } from '../domain/quote.rules';
@@ -77,6 +78,11 @@ export const MAX_BUDGET_CENTS = 10_000_000; // 100 000 €
 
 const SLOT_HELP =
   '`morning` (9 h–13 h), `afternoon` (14 h–18 h) or `evening` (18 h–22 h), Paris time.';
+
+const START_HELP =
+  'The hour the batch cooker arrives, `08:00` to `19:45` by quarter hour, Paris time. ' +
+  'The prestation lasts 4 hours. It wins over the half-day.';
+const START_MESSAGE = 'must be a quarter hour between 08:00 and 19:45';
 
 export class CreateQuoteDto {
   @ApiProperty({
@@ -116,9 +122,25 @@ export class CreateQuoteDto {
   @Length(10, 10)
   desiredDate!: string;
 
-  @ApiProperty({ enum: TIME_SLOT_KEYS, description: SLOT_HELP, example: 'evening' })
+  @ApiPropertyOptional({
+    enum: TIME_SLOT_KEYS,
+    description: `Required without \`startTime\`. ${SLOT_HELP}`,
+    example: 'evening',
+  })
+  @ValidateIf(
+    (quote: CreateQuoteDto) => quote.startTime == null || quote.timeSlot != null,
+  )
   @IsIn(TIME_SLOT_KEYS)
-  timeSlot!: TimeSlot;
+  timeSlot?: TimeSlot;
+
+  @ApiPropertyOptional({
+    description: START_HELP,
+    example: '10:30',
+    pattern: START_TIME.source,
+  })
+  @IsOptional()
+  @Matches(START_TIME, { message: `startTime ${START_MESSAGE}` })
+  startTime?: string;
 
   @ApiProperty({ minimum: 1, maximum: 200, example: 12 })
   @IsInt()
@@ -424,6 +446,15 @@ export class CreateQuoteOfferDto {
   proposedTimeSlot?: TimeSlot;
 
   @ApiPropertyOptional({
+    description: `Another hour. ${START_HELP}`,
+    example: '15:00',
+    pattern: START_TIME.source,
+  })
+  @IsOptional()
+  @Matches(START_TIME, { message: `proposedStartTime ${START_MESSAGE}` })
+  proposedStartTime?: string;
+
+  @ApiPropertyOptional({
     type: [String],
     description:
       `Published dishes of the batch cooker, by id, at most ${MAX_OFFER_DISHES} in all ` +
@@ -523,12 +554,17 @@ export class CreateChefQuoteDto extends IntersectionType(
     'title',
     'desiredDate',
     'timeSlot',
+    'startTime',
     'persons',
     'mealsCount',
     'cuisine',
     'brief',
   ] as const),
-  OmitType(CreateQuoteOfferDto, ['proposedDate', 'proposedTimeSlot'] as const),
+  OmitType(CreateQuoteOfferDto, [
+    'proposedDate',
+    'proposedTimeSlot',
+    'proposedStartTime',
+  ] as const),
 ) {
   @ApiProperty({
     format: 'uuid',
