@@ -438,7 +438,7 @@ export const configLoader = (): AppConfig => ({
       'true',
   },
   chefOnboarding: {
-    publicSiteUrl: process.env.PUBLIC_SITE_URL ?? 'https://batchcooking.labsfood.fr',
+    publicSiteUrl: process.env.PUBLIC_SITE_URL ?? 'https://www.labsfood.fr',
     adminNotificationEmail: process.env.CHEF_APPLICATION_ADMIN_EMAIL,
   },
   contact: {

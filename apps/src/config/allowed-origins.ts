@@ -31,7 +31,8 @@ export const PRODUCTION_ORIGINS: readonly string[] = [
   'https://labsfood.fr',
   // admin Dashboard (Next.js) — `next start -p 3006` / Vercel preview deploys
   'https://admin.labsfood.fr',
-  // batchcooking-web
+  // batchcooking-web ; the former address redirects to www, a page left open may still call from it
+  'https://www.labsfood.fr',
   'https://batchcooking.labsfood.fr',
 ];
 
