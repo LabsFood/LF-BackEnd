@@ -1064,7 +1064,7 @@ model ChefDocument {
   sizeBytes        Int       @map("size_bytes")
   /// Only for documents that lapse (FLOW-01 §3.3).
   expiresOn        DateTime? @map("expires_on") @db.Date
-  /// Last expiry notice sent, in days before `expiresOn` (60 | 30 | 7), so the
+  /// Last expiry notice sent, in days before `expiresOn` (60 | 30 | 7 | 3 | 1), so the
   /// daily job never mails the same threshold twice.
   expiryNoticeDays Int?      @map("expiry_notice_days")
 

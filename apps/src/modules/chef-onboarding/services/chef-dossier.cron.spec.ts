@@ -106,6 +106,8 @@ describe('ChefDossierCron', () => {
       [59, 60],
       [29, 30],
       [6, 7],
+      [2, 3],
+      [0, 1],
     ])('at J-%i sends the %i-day notice', async (daysLeft, threshold) => {
       prisma.chefDocument.findMany.mockResolvedValueOnce([expiringDoc(daysLeft)]);
       await cron.runDaily();
@@ -118,6 +120,33 @@ describe('ChefDossierCron', () => {
         }),
       );
     });
+
+    it.each([
+      [ChefDocumentType.identity, true, '2026-12-31', '2027-01-01'],
+      [ChefDocumentType.identity, false, '2026-12-31', ''],
+      [ChefDocumentType.rc_pro, true, '2026-12-31', ''],
+    ])(
+      'says when the profile goes offline: %s, online %s',
+      async (type, isActive, expiresOn, offlineOn) => {
+        jest.useFakeTimers({ now: new Date('2026-12-30T06:00:00Z') });
+        try {
+          prisma.chefDocument.findMany.mockResolvedValueOnce([
+            {
+              ...expiringDoc(1, 3),
+              type,
+              expiresOn: new Date(expiresOn),
+              chefProfile: chefProfile({ isActive }),
+            },
+          ]);
+          await cron.runDaily();
+        } finally {
+          jest.useRealTimers();
+        }
+        expect(mailer.documentExpiring).toHaveBeenCalledWith(
+          expect.objectContaining({ daysLeft: 1, expiresOn, offlineOn }),
+        );
+      },
+    );
 
     it('warns verified chefs only — a candidate’s piece lapsing mid-review is the review’s business', async () => {
       await cron.runDaily();
@@ -156,6 +185,20 @@ describe('ChefDossierCron', () => {
       status: ChefDocumentStatus.valid,
       expiresOn: inDays(-1),
       chefProfile: profile,
+    });
+
+    it('leaves the document its last valid day', async () => {
+      jest.useFakeTimers({ now: new Date('2026-12-31T06:00:00Z') });
+      try {
+        await cron.runDaily();
+      } finally {
+        jest.useRealTimers();
+      }
+      const [warned, expired] = prisma.chefDocument.findMany.mock.calls.map(
+        ([query]) => query.where.expiresOn,
+      );
+      expect(warned.gt).toEqual(new Date('2026-12-31'));
+      expect(expired.lt).toEqual(new Date('2026-12-31'));
     });
 
     it('takes the storefront offline when a blocking document lapses', async () => {

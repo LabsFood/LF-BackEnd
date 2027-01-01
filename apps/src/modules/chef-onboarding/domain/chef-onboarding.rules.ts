@@ -95,7 +95,7 @@ export function expiryOf(type: ChefDocumentType, expiresOn: Date | null): Date |
 }
 
 /** Days before `expiresOn` at which the chef is warned (FLOW-01 §7). */
-export const EXPIRY_NOTICE_DAYS = [60, 30, 7] as const;
+export const EXPIRY_NOTICE_DAYS = [60, 30, 7, 3, 1] as const;
 
 /**
  * The notice a document with `daysLeft` remaining has just crossed — the

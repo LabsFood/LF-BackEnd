@@ -10,6 +10,7 @@ import {
 } from '../../../generated/prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
 import { withJobLease } from '../../../common/jobs/job-lease';
+import { parisToday } from '../../../common/paris-time';
 import { PrismaService } from '../../../prisma/prisma.service';
 import {
   DOCUMENT_FAMILY,
@@ -25,6 +26,10 @@ import { PushService } from '../../push/push.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MONTH_MS = 30 * DAY_MS;
+
+/** « 31/12 », of a date stored without an hour. */
+const dayMonth = (day: Date) =>
+  day.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
 
 /** A daily job: one hour is above its longest run. */
 const LEASE_MS = 60 * 60_000;
@@ -81,11 +86,12 @@ export class ChefDossierCron {
   }
 
   /**
-   * J-60, J-30, J-7 warnings. `expiryNoticeDays` records the last threshold sent,
+   * J-60, J-30, J-7, J-3 and J-1 warnings. `expiryNoticeDays` records the last threshold sent,
    * so re-running the job never mails the same warning twice.
    */
   private async warnExpiring(): Promise<number> {
-    const horizon = new Date(Date.now() + EXPIRY_NOTICE_DAYS[0] * DAY_MS);
+    const today = parisToday();
+    const horizon = new Date(today.getTime() + EXPIRY_NOTICE_DAYS[0] * DAY_MS);
     const candidates = await this.prisma.chefDocument.findMany({
       where: {
         // A candidate's piece expiring mid-review is the review's business, not a
@@ -93,14 +99,14 @@ export class ChefDossierCron {
         chefProfile: { isVerified: true },
         // A date kept from before on a document that no longer lapses (SAP, HACCP).
         type: { in: [...EXPIRING_DOCUMENT_TYPES] },
-        expiresOn: { not: null, lte: horizon, gt: new Date() },
+        expiresOn: { not: null, lte: horizon, gt: today },
         status: { in: [ChefDocumentStatus.valid, ChefDocumentStatus.expiring] },
       },
       include: { chefProfile: { include: { user: true } } },
     });
 
     return this.each('warn', await this.notReplaced(candidates), async (doc) => {
-      const daysLeft = Math.ceil((doc.expiresOn!.getTime() - Date.now()) / DAY_MS);
+      const daysLeft = Math.ceil((doc.expiresOn!.getTime() - today.getTime()) / DAY_MS);
       const threshold = expiryNoticeThreshold(daysLeft);
       if (!threshold) return false;
       if (doc.expiryNoticeDays !== null && doc.expiryNoticeDays <= threshold)
@@ -112,17 +118,26 @@ export class ChefDossierCron {
       });
 
       const user = doc.chefProfile.user;
+      const label = DOCUMENT_LABEL[doc.type];
+      // Only a blocking document takes the storefront down, and only if it is up.
+      const offlineOn =
+        DOCUMENT_FAMILY[doc.type] === 'blocking' && doc.chefProfile.isActive
+          ? new Date(doc.expiresOn!.getTime() + DAY_MS)
+          : null;
       await this.push.send(user.id, 'money', {
         title: 'Documents',
-        body: 'Un de vos documents arrive à expiration : renouvelez-le.',
+        body: offlineOn
+          ? `« ${label} » expire le ${dayMonth(doc.expiresOn!)}. Sans nouvelle pièce, votre profil sera hors ligne le ${dayMonth(offlineOn)}.`
+          : `« ${label} » expire le ${dayMonth(doc.expiresOn!)} : pensez à le renouveler.`,
         url: '/espace-chef/dossier',
         tag: 'documents',
       });
       await this.mailer.documentExpiring({
         email: user.email,
         firstName: user.fullName?.split(' ')[0] ?? '',
-        documentLabel: DOCUMENT_LABEL[doc.type],
+        documentLabel: label,
         expiresOn: doc.expiresOn!.toISOString().slice(0, 10),
+        offlineOn: offlineOn?.toISOString().slice(0, 10) ?? '',
         daysLeft: threshold,
       });
 
@@ -184,7 +199,7 @@ export class ChefDossierCron {
   }
 
   /**
-   * Past `expiresOn`: the document expires, and if it was blocking the storefront
+   * The day after `expiresOn`, which is the last valid day: the document expires, and if it was blocking the storefront
    * comes down.
    *
    * `autoSuspendedAt` marks this as the platform's doing, so a chef an admin
@@ -194,7 +209,7 @@ export class ChefDossierCron {
     const lapsed = await this.prisma.chefDocument.findMany({
       where: {
         type: { in: [...EXPIRING_DOCUMENT_TYPES] },
-        expiresOn: { not: null, lte: new Date() },
+        expiresOn: { not: null, lt: parisToday() },
         status: { in: [ChefDocumentStatus.valid, ChefDocumentStatus.expiring] },
       },
       include: { chefProfile: { include: { user: true } } },
@@ -240,7 +255,7 @@ export class ChefDossierCron {
 
       await this.push.send(profile.userId, 'money', {
         title: 'Documents',
-        body: 'Un document a expiré : votre vitrine est hors ligne.',
+        body: `« ${DOCUMENT_LABEL[doc.type]} » a expiré : votre profil est hors ligne. Déposez la nouvelle pièce pour revenir en ligne aussitôt.`,
         url: '/espace-chef/dossier',
         tag: 'documents',
       });

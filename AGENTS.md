@@ -225,8 +225,9 @@ reapply from it.
 - **Storage**: private Supabase bucket (`SUPABASE_KYC_BUCKET`), signed PUT to
   upload and 5-minute signed GET to read. Files never transit the API. Supabase
   fixes the upload token at 2 h; that is not configurable.
-- **Daily job** (`ChefDossierCron`, 06:00): expiry warnings at J-60/30/7 (verified
-  chefs), expiry + automatic suspension at J+0, retention purge of the documents
+- **Daily job** (`ChefDossierCron`, 06:00): expiry warnings at J-60/30/7/3/1 (verified
+  chefs), expiry + automatic suspension the day after the last
+  valid day, replaced versions ignored, retention purge of the documents
   of unverified profiles refused 3 months ago or idle 6 months (the account and
   the candidature row stay). In-process; a lease (`withJobLease`) lets one
   replica run it at a time.

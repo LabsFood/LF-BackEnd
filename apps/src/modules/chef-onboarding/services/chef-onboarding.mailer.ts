@@ -184,6 +184,8 @@ export class ChefOnboardingMailer {
     firstName: string;
     documentLabel: string;
     expiresOn: string;
+    /** The day the profile goes offline without a new document; empty when it does not. */
+    offlineOn: string;
     daysLeft: number;
   }) {
     return this.brevo.sendTemplate({
@@ -194,6 +196,7 @@ export class ChefOnboardingMailer {
         firstName: input.firstName,
         documentLabel: input.documentLabel,
         expiresOn: input.expiresOn,
+        offlineOn: input.offlineOn,
         daysLeft: input.daysLeft,
         dossierUrl: this.dossierUrl,
       },
