@@ -108,6 +108,9 @@ export class AdminContentController {
   })
   @ApiCreatedResponse({ description: 'The new menu.', example: LABS_FOOD_MENU_EXAMPLE })
   @ApiNotFoundResponse({ description: "A dish id is not a Lab's Food meal free to use." })
+  @ApiUnprocessableEntityResponse({
+    description: '`MENU_NOT_PUBLISHABLE`: a published menu holds at least one dish.',
+  })
   @ApiAdminAuthResponses()
   async createMenu(
     @Body() payload: CreateLabsFoodMenuDto,
@@ -133,6 +136,9 @@ export class AdminContentController {
   @ApiForbiddenResponse(NOT_LABS_FOOD)
   @ApiNotFoundResponse({
     description: 'No menu with this id, or a dish id that is not usable.',
+  })
+  @ApiUnprocessableEntityResponse({
+    description: '`MENU_NOT_PUBLISHABLE`: a published menu holds at least one dish.',
   })
   @ApiAdminAuthResponses()
   updateMenu(

@@ -59,6 +59,19 @@ export function withImpliedDiets(diets: string[]): string[] {
   return [...known, ...others];
 }
 
+/** The diets an aisle rules out: meat is not vegetarian, fish is not either. */
+const DIETS_RULED_OUT: Record<string, readonly string[]> = {
+  boucherie: ['vegetarian', 'vegan', 'pescetarian'],
+  poissonnerie: ['vegetarian', 'vegan'],
+};
+
+/** The declared diets its aisle contradicts; none while the aisle is unknown. */
+export const impossibleDiets = (entry: {
+  aisle: string | null;
+  diets: string[];
+}): string[] =>
+  entry.diets.filter((diet) => DIETS_RULED_OUT[entry.aisle ?? '']?.includes(diet));
+
 /**
  * Recettes §5.1: an entry is complete once it has an aisle and its allergens are
  * known, either listed or declared "none". An incomplete one marks the lines using it.

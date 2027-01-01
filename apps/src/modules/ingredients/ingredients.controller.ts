@@ -435,7 +435,10 @@ export class IngredientsController {
     },
   })
   @ApiUnprocessableEntityResponse({
-    description: '`INGREDIENT_NOT_PENDING`: only a chef’s pending ingredient.',
+    description:
+      '`INGREDIENT_NOT_PENDING`: only a chef’s pending ingredient. ' +
+      '`INGREDIENT_DIETS_IMPOSSIBLE` (with `diets`): a diet contradicts the aisle, like ' +
+      'a vegetarian meat; correct it first.',
   })
   @ApiAdminAuthResponses()
   async validate(
