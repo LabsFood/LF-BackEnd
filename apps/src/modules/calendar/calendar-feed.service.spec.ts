@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
@@ -98,6 +99,7 @@ describe('CalendarFeedService', () => {
     service = new CalendarFeedService(
       { chefCalendarFeed: feeds, booking: bookings } as unknown as PrismaService,
       users as unknown as UsersService,
+      new ConfigService({ clerk: { secretKey: 'sk_test_1' } }),
     );
   });
 
@@ -180,6 +182,67 @@ describe('CalendarFeedService', () => {
     expect(bookings.findFirst.mock.calls[0][0].where).toEqual({
       id: 'b9',
       clientId: 'client-1',
+    });
+  });
+
+  describe('the link of one booking', () => {
+    const ID = 'b0000000-0000-4000-8000-000000000001';
+    const mine = { ...BOOKING, id: ID, chefProfile: { displayName: 'Camille' } };
+    const link = () => service.bookingLink('clerk_1', ID, 'https://api.labsfood.fr');
+
+    beforeEach(() => bookings.findFirst.mockResolvedValue(mine));
+
+    it('opens the event without a session, and is the same every time', async () => {
+      const first = await link();
+
+      expect(await link()).toEqual(first);
+      expect(first.url).toBe(`https://api.labsfood.fr/calendar/booking/${first.file}`);
+      expect(first.webcalUrl).toBe(first.url.replace('https:', 'webcal:'));
+      const ics = await service.bookingFeed(first.file.replace('.ics', ''), 'ip');
+      expect(ics).toContain('SUMMARY:Batch cooking · Camille');
+      expect(ics).toContain(`UID:${ID}@labsfood.fr`);
+    });
+
+    it('is refused for a booking that is not mine', async () => {
+      bookings.findFirst.mockResolvedValue(null);
+
+      await expect(link()).rejects.toMatchObject({
+        response: { code: 'BOOKING_NOT_FOUND' },
+      });
+    });
+
+    it('refuses another booking id, a changed signature or noise, reading nothing', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const signature = (await link()).file.split('.')[1];
+      bookings.findFirst.mockClear();
+
+      for (const token of [
+        `b0000000-0000-4000-8000-000000000002.${signature}`,
+        `${ID}.${'A'.repeat(43)}`,
+        ID,
+        '',
+      ]) {
+        await expect(service.bookingFeed(token, 'ip')).rejects.toMatchObject({
+          response: { code: 'FEED_NOT_FOUND' },
+        });
+      }
+      expect(bookings.findFirst).not.toHaveBeenCalled();
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(signature);
+    });
+
+    it('stops a month after the prestation and for an archived account', async () => {
+      const { file } = await link();
+      bookings.findFirst.mockClear();
+      bookings.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.bookingFeed(file.replace('.ics', ''), 'ip'),
+      ).rejects.toMatchObject({ response: { code: 'FEED_NOT_FOUND' } });
+      expect(bookings.findFirst.mock.calls[0][0].where).toMatchObject({
+        id: ID,
+        endsAt: { gte: expect.any(Date) },
+        client: { deletedAt: null },
+      });
     });
   });
 });

@@ -81,7 +81,7 @@ Modules below are the NestJS boundaries the specs call for, with where each one 
 | `users`          | User row + **client profile** (CRM fields)            | **Done** — `GET/PATCH /me/profile`, `/admin/clients`, account deletion (`DELETE /me`, `DELETE /admin/users/:id`); GDPR export and account settings to do |
 | `catalog`        | Meals, weekly menu, formules                          | **Done** — admin meals/menu-weeks/formules                                       |
 | `bookings`       | Session lifecycle, reference `LF-…`, meals on booking | **Done** — creation (`pending`) and follow-up on `/me/bookings`, `/chef/bookings`, `/admin/bookings` |
-| `calendar`       | Working hours, agenda, blocks, free slots, `.ics` feed | **Done** — `/chef/availability`, `/chef/agenda`, `/chef/calendar-feed`, `GET /calendar/feed/:token.ics`, `GET /chefs/:id/availability` |
+| `calendar`       | Working hours, agenda, blocks, free slots, `.ics` feed | **Done** — `/chef/availability`, `/chef/agenda`, `/chef/calendar-feed`, `GET /calendar/feed/:token.ics`, `GET /me/bookings/:id/calendar-link`, `GET /calendar/booking/:token.ics`, `GET /chefs/:id/availability` |
 | `shopping-lists` | Ingredient aggregation by aisle                       | **Done** — booking detail, `/chef-missions/:id/shopping-list`                    |
 | `quotes`         | Sur-mesure requests & offers                          | **Done** — `POST /quotes`, `/me/quotes`, `/me/chef/quotes`, `/admin/quotes`      |
 | `messaging`      | Conversations, attachments, `/ws` realtime            | **Done** — `/me/conversations`, `/admin/conversations`                           |
@@ -300,7 +300,7 @@ flowchart TB
 
 ```
 
-Every route needs a Clerk bearer token unless listed as public; `/admin/*` additionally requires the persisted `admin` role. Public: `/health`, `/ready`, `POST /chef-applications`, `POST /contact-messages`, `GET /referentials/*`, `GET /menus/week`, `GET /chefs/:id`, `GET /chefs/:id/showcase`, `GET /chefs/:id/availability`, `GET /chefs/:chefProfileId/cesu-info`, `GET /calendar/feed/:token.ics` (the token is the secret), and the two webhooks.
+Every route needs a Clerk bearer token unless listed as public; `/admin/*` additionally requires the persisted `admin` role. Public: `/health`, `/ready`, `POST /chef-applications`, `POST /contact-messages`, `GET /referentials/*`, `GET /menus/week`, `GET /chefs/:id`, `GET /chefs/:id/showcase`, `GET /chefs/:id/availability`, `GET /chefs/:chefProfileId/cesu-info`, `GET /calendar/feed/:token.ics` and `GET /calendar/booking/:token.ics` (the token is the secret), and the two webhooks.
 
 `POST /webhooks/clerk` and `POST /webhooks/stripe` are public but **signature-verified** against the raw request bytes (Svix and Stripe respectively). The Fastify `preParsing` hook in `apps/src/main.ts` captures the raw body for the paths listed in `apps/src/auth/fastify-raw-body.ts` — a re-serialised JSON body would fail verification.
 
@@ -333,7 +333,7 @@ Swagger (`/docs`) is the complete, current list. By area:
 | Dishes & menus          | `/me/dishes`, `/me/menus`, `/me/showcase`, `/me/suggestions`, `/me/offers`, `/menus/week`, `/chefs/:id`  | Clerk; public           |
 | Missions                | `/chef-missions/:id/*`, `GET /me/culinary-map`                                                           | Clerk                   |
 | Bookings                | `/me/bookings`, `/chef/bookings` (create, change, reschedule; + photos)                                  | Clerk                   |
-| Agenda                  | `/chef/availability`, `/chef/agenda` (+ `/summary`, `/blocks`), `/chef/calendar-feed`; `GET /me/bookings/:id/calendar.ics`; `GET /chefs/:id/availability`, `GET /calendar/feed/:token.ics` | Clerk; public (feed: secret link) |
+| Agenda                  | `/chef/availability`, `/chef/agenda` (+ `/summary`, `/blocks`), `/chef/calendar-feed`; `GET /me/bookings/:id/{calendar.ics,calendar-link}`; `GET /chefs/:id/availability`, `GET /calendar/{feed,booking}/:token.ics` | Clerk; public (feed: secret link) |
 | Quotes & offers         | `POST /quotes`, `/me/quotes`, `/me/chef/quotes`, `GET /pricing-rules`                                    | Clerk                   |
 | Messaging               | `/me/conversations`, `/ws`                                                                               | Clerk                   |
 | Payments                | `/payments/*`, `/me/bookings/:id/payment-*`, `/me/bookings/:id/cesu-proof/upload-url`, `/me/cesu-payments/:id/proof*`, `/bookings/:id/settle`, `/me/urssaf-links`, `/me/chef/*`, `/me/chef-profile/{stripe-connect,sepa-mandate,sap}`, `/me/fiscal-attestations/:year` | Clerk |
