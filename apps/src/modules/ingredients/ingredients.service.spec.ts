@@ -718,6 +718,23 @@ describe('IngredientsService.validate (Recettes §7.2)', () => {
     );
   });
 
+  it('refuses a meat noted vegetarian, until it is corrected', async () => {
+    const { catalogIngredient, service } = harness();
+    catalogIngredient.findUnique.mockResolvedValue({
+      ...PENDING,
+      aisle: 'boucherie',
+      diets: ['vegetarian', 'no-pork', 'pescetarian'],
+    });
+
+    const error = await service.validate('p-1', 'admin-1').catch((e: unknown) => e);
+
+    expect((error as UnprocessableEntityException).getResponse()).toMatchObject({
+      code: 'INGREDIENT_DIETS_IMPOSSIBLE',
+      diets: ['vegetarian', 'pescetarian'],
+    });
+    expect(catalogIngredient.update).not.toHaveBeenCalled();
+  });
+
   it('answers 409 with the common entry to merge into when one has the name', async () => {
     const { catalogIngredient, notifications, service } = harness();
     pending(catalogIngredient);

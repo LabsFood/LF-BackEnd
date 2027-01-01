@@ -88,6 +88,50 @@ describe("LabsFoodContentService (Lab's Food menus and offers)", () => {
       expect(data).not.toHaveProperty('chefProfileId');
     });
 
+    const current = (status: MealStatus, dishes: number) => ({
+      chefProfileId: null,
+      offeredToChefProfileId: null,
+      status,
+      _count: { dishes },
+    });
+
+    it('refuses to create a published menu without a dish', async () => {
+      const h = harness();
+      const error = await service(h)
+        .createMenu({ title: 'Semaine', status: 'published' }, 'admin-1')
+        .catch((e: unknown) => e);
+      expect(codeOf(error).code).toBe('MENU_NOT_PUBLISHABLE');
+      expect(h.menu.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['publishing an empty draft', MealStatus.draft, 0, { status: 'published' }],
+      ['emptying a published menu', MealStatus.published, 2, { dishIds: [] }],
+      [
+        'publishing and emptying at once',
+        MealStatus.draft,
+        2,
+        { status: 'published', dishIds: [] },
+      ],
+    ] as const)('refuses %s', async (_label, status, dishes, payload) => {
+      const h = harness();
+      h.menu.findUnique.mockResolvedValue(current(status, dishes));
+      const error = await service(h)
+        .updateMenu('menu-1', payload as never)
+        .catch((e: unknown) => e);
+      expect(codeOf(error).code).toBe('MENU_NOT_PUBLISHABLE');
+      expect(h.menu.update).not.toHaveBeenCalled();
+    });
+
+    it('still renames or withdraws an old published menu with no dish', async () => {
+      const h = harness();
+      h.menu.findUnique.mockResolvedValue(current(MealStatus.published, 0));
+      h.menu.update.mockResolvedValue(menuRow({ chefProfileId: null }, []));
+      await service(h).updateMenu('menu-1', { title: 'Autre' });
+      await service(h).updateMenu('menu-1', { status: 'draft' });
+      expect(h.menu.update).toHaveBeenCalledTimes(2);
+    });
+
     it('refuses to publish a menu still offered to a chef', async () => {
       const h = harness();
       h.menu.findUnique.mockResolvedValue({

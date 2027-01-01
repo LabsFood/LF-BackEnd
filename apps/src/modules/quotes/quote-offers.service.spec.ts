@@ -198,6 +198,7 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
   let prisma: {
     commissionInvoice: { findFirst: jest.Mock };
     commission: { findFirst: jest.Mock };
+    chefProfile: { count: jest.Mock };
     menu: { findMany: jest.Mock };
     meal: { findMany: jest.Mock };
     $transaction: jest.Mock;
@@ -221,6 +222,7 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
     prisma = {
       commissionInvoice: { findFirst: jest.fn().mockResolvedValue(null) },
       commission: { findFirst: jest.fn().mockResolvedValue(null) },
+      chefProfile: { count: jest.fn().mockResolvedValue(1) },
       menu: { findMany: jest.fn().mockResolvedValue([]) },
       meal: { findMany: jest.fn().mockResolvedValue([]) },
       $transaction: jest.fn((work: (db: unknown) => unknown) => work(tx)),
@@ -249,6 +251,14 @@ describe('QuoteOffersService.createAsChef — dishes in the offer', () => {
       NO_CODES,
       { send: jest.fn(), tellTeam: jest.fn(), tellChef: jest.fn() } as never,
     );
+  });
+
+  it('refuses an offer from a batch cooker paused or suspended: nobody could accept it', async () => {
+    prisma.chefProfile.count.mockResolvedValue(0);
+    await expect(
+      service.createAsChef('clerk_chef', 'quote-1', { clientPriceCents: 16_500 }),
+    ).rejects.toMatchObject({ response: { code: 'CHEF_NOT_AVAILABLE' } });
+    expect(tx.quoteOffer.create).not.toHaveBeenCalled();
   });
 
   it("refuses a dish or a menu that is not the batch cooker's, published, naming each", async () => {

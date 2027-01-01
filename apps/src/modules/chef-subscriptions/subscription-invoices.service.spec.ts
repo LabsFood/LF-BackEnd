@@ -32,7 +32,7 @@ function setup(charge: Partial<typeof CHARGE> | null = {}, mode = 'upload') {
     createSignedUploadUrl: jest
       .fn()
       .mockResolvedValue({ data: { signedUrl: 'https://upload' }, error: null }),
-    download: jest.fn().mockResolvedValue({ data: new Blob(['%PDF']), error: null }),
+    download: jest.fn().mockResolvedValue({ data: new Blob(['%PDF-1.7']), error: null }),
   };
   const audit = { record: jest.fn() };
   const notify = jest.fn().mockResolvedValue({});
@@ -139,7 +139,7 @@ describe('SubscriptionInvoicesService', () => {
     });
     const file = await service.pdf('ch1');
     expect(file.fileName).toBe('facture-FA-1.pdf');
-    expect(file.pdf.toString()).toBe('%PDF');
+    expect(file.pdf.toString()).toBe('%PDF-1.7');
     await expect(setup().service.pdf('ch1')).rejects.toMatchObject(
       code('INVOICE_NOT_FOUND'),
     );

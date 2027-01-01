@@ -254,22 +254,31 @@ export class AvailabilityService {
       ...templates.map((t) => t.chefProfileId),
       ...everExcepted.map((e) => e.chefProfileId),
     ]);
-    const mine = <T extends { chefProfileId: string }>(rows: T[], id: string) =>
-      rows.filter((row) => row.chefProfileId === id);
+    // Grouped once: reading every row again for each chef grows with their square.
+    const byChef = <T extends { chefProfileId: string }>(rows: T[]) => {
+      const groups = new Map<string, T[]>();
+      for (const row of rows) {
+        const group = groups.get(row.chefProfileId);
+        if (group) group.push(row);
+        else groups.set(row.chefProfileId, [row]);
+      }
+      return (id: string) => groups.get(id) ?? [];
+    };
+    const hours = byChef(templates);
+    const changes = byChef(exceptions);
+    const taken = byChef([...bookings, ...blocks, ...held]);
+    const shortest = new Map(
+      offers.map((o) => [o.chefProfileId, o._min.durationMinutes]),
+    );
     for (const id of chefProfileIds) {
-      const minutes = offers.find((o) => o.chefProfileId === id)?._min.durationMinutes;
+      const minutes = shortest.get(id);
       if (!scheduled.has(id) || !minutes) {
         left.set(id, null);
         continue;
       }
       const free = subtract(
-        workingSpans(
-          mine(templates, id),
-          mine(exceptions, id) as DayException[],
-          start,
-          to,
-        ),
-        [...mine(bookings, id), ...mine(blocks, id), ...mine(held, id)].map((b) => ({
+        workingSpans(hours(id), changes(id) as DayException[], start, to),
+        taken(id).map((b) => ({
           start: b.startsAt.getTime(),
           end: b.endsAt.getTime(),
         })),

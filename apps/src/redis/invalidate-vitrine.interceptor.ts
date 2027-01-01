@@ -22,12 +22,23 @@ const UNRELATED_WRITES = [
   '/me/notifications',
   '/contact-messages',
   '/admin/contact-messages',
+  // A client's own screens: with thousands of them, these writes never stop.
+  '/me/meal-plan',
+  '/me/fridge',
+  '/me/memos',
+  '/me/taste-memory',
+  '/me/profile/allergies',
+  '/me/push',
+  '/me/checkout/price',
+  '/me/urssaf',
 ];
+/** The marks and replies on a booking's shopping list. */
+const SHOPPING_LIST = /\/shopping-list(\/|\?|$)/;
 
 /**
  * After any successful write, drops the cached public reads. Listing what can
- * change a card would miss the next route someone adds; with the API's handful
- * of writes a minute, wiping the vitrine keys on each costs nothing.
+ * change a card would miss the next route someone adds; dropping
+ * them all is one Redis command. The frequent writes that change none are listed.
  *
  * It runs once the handler has answered, so after its transaction committed. A
  * write that fails invalidates nothing. A cron (a hold expired, a chef
@@ -46,7 +57,8 @@ export class InvalidateVitrineInterceptor implements NestInterceptor {
       method === 'GET' ||
       method === 'HEAD' ||
       method === 'OPTIONS' ||
-      UNRELATED_WRITES.some((prefix) => url.startsWith(prefix))
+      UNRELATED_WRITES.some((prefix) => url.startsWith(prefix)) ||
+      SHOPPING_LIST.test(url)
     ) {
       return next.handle();
     }

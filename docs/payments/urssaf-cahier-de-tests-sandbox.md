@@ -96,7 +96,7 @@ Correspondance entre l’écran et la requête d’inscription :
 | Mobile, Email | `numeroTelephonePortable`, `adresseMail` | Mobile français uniquement (06, 07, +33) |
 | Adresse, Complément | `adressePostale` : `numeroVoie`, `lettreVoie`, `codeTypeVoie`, `libelleVoie`, `complement`, `lieuDit` | Adresse découpée automatiquement |
 | Code postal, Ville | `codePostal`, `libelleCommune`, `codeCommune` | Code INSEE de la commune |
-| IBAN, BIC, Titulaire du compte | `coordonneeBancaire` | IBAN contrôlé (clé) avant envoi |
+| IBAN, BIC, Titulaire du compte | `coordonneeBancaire` | IBAN (clé, et clé RIB en France) et BIC (celui de la banque de l’IBAN) contrôlés avant envoi |
 
 ### 3.2 Inscription du client (méthode 010)
 

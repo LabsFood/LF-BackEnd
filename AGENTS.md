@@ -225,8 +225,9 @@ reapply from it.
 - **Storage**: private Supabase bucket (`SUPABASE_KYC_BUCKET`), signed PUT to
   upload and 5-minute signed GET to read. Files never transit the API. Supabase
   fixes the upload token at 2 h; that is not configurable.
-- **Daily job** (`ChefDossierCron`, 06:00): expiry warnings at J-60/30/7 (verified
-  chefs), expiry + automatic suspension at J+0, retention purge of the documents
+- **Daily job** (`ChefDossierCron`, 06:00): expiry warnings at J-60/30/7/3/1 (verified
+  chefs), expiry + automatic suspension the day after the last
+  valid day, replaced versions ignored, retention purge of the documents
   of unverified profiles refused 3 months ago or idle 6 months (the account and
   the candidature row stay). In-process; a lease (`withJobLease`) lets one
   replica run it at a time.
@@ -369,6 +370,12 @@ fact. Module: `modules/dishes/`. Spec:
   `GET /city-pages` the pages with their counts, the area each covers (declared towns
   only, `pageArea`) and every address (sitemap, « Nos villes », « Plan du site »),
   `GET /menus/week?cityPage=` a page's cards; `/me` gives the chef `slug` and `citySlug`.
+- **Where a batch cooker goes** (MajorD, 29/12): `chefCovers` (`dishes/chef-area.ts`) is the
+  one answer: a commune within `serviceRadiusKm` of their own town (centre to centre, as the
+  crow flies), or covered by a zone they declared. Read by `GET /chefs`, `/menus/week`
+  (`city`, and `q` when it is a town's name or a postcode) and `POST /quotes`. City pages
+  keep to the declared towns. Centres: `src/assets/communes-centres.json`
+  (`node scripts/communes-centres.mjs`), then the weekly refresh.
 - **Photos** on Cloudflare R2 (`R2_*`), presigned like KYC documents; without R2
   the photo routes answer 503.
 
@@ -505,13 +512,17 @@ pure rules).
 - **An offer cannot be accepted once its day has passed** (`OFFER_EXPIRED`) nor while the
   batch cooker is unavailable (`CHEF_NOT_AVAILABLE`); `validUntil` never goes past the start.
 - **Acceptance creates the booking**, in one transaction: a `confirmed` booking at
-  the client price, on the offer's date and slot (`slotWindow`, Paris hours), on a
+  the client price, on the offer's date and slot (`sessionWindow`, Paris hours), on a
   hidden "Prestation sur-mesure" line of the batch cooker, reference `LF-SM-…`
   from the request's `DEM-…`. `quotes.booking_id` is unique: one request, one
   prestation. Then, best-effort, the two get a conversation and the recap email.
   **No payment is taken here**: it comes after the prestation (FLOW-03).
   The booking is `shoppingByClient: true` (decision of 15/11: on a custom prestation
   the client shops, no débours mandate, no list reminder to the batch cooker).
+- **An hour, not a half-day** (MajorD, 30/12): `startTime` on a request, `proposedStartTime` on
+  an offer, 08:00 to 19:45 by quarter hour, 4 hours long (`START_TIME`, `sessionHours` in
+  `quote.rules.ts`). `timeSlot` is still accepted, and filled from the hour, for installed
+  apps. Fronts read `startTime`/`endTime`, given for old requests too.
 - **Dishes in an offer** (decision of 15/11). Only the batch cooker adds them, in
   `POST …/:id/offers`: `dishIds` (their published dishes), `menuIds` (their
   published menus, each bringing its dishes) and `expressDishes`, at most 30 in all
@@ -775,6 +786,10 @@ clock. Pure rules in `domain/`.
   worked out on the price before it (`netPrice`, `discountShare`). URSSAF, the invoice and
   the tax credit use the reduced price. Never more than half the total: the batch cooker is
   paid from the payments.
+- **Three switches, off by default** (`platform_settings.codes_online`, MajorD 30/12): referral,
+  promo codes, sale of gift cards. Off, a code answers `CODE_NOT_VALID` (team included) and
+  `POST /gift-cards` `409 GIFT_CARDS_NOT_SOLD`; a reduction already earned, a card already sold
+  and a card issued by the team still work. The fronts read `GET /codes/online` and hide the rest.
 - **One code per booking**, promo or referral, on top of a gift card, for the clients of the
   showcase only (`CODE_OWN_CLIENT`). A client brought by a batch cooker's code counts as a
   showcase client for that session. Rates and values are kept on `booking_discounts`.
@@ -799,10 +814,10 @@ clock. Pure rules in `domain/`.
 
 | Actor        | Routes |
 | ------------ | ------ |
-| Public       | `POST /gift-cards`, `GET /gift-cards/confirm` |
+| Public       | `GET /codes/online`, `POST /gift-cards`, `GET /gift-cards/confirm` |
 | Client       | `GET /me/codes`, `POST /me/gift-cards`, `POST /me/checkout/price`; `promoCode`, `skipReduction`, `useGiftCard` on `POST /me/bookings` |
 | Batch cooker | `GET /me/chef/codes`; `referralCode` on `POST /chef-applications` |
-| Admin        | `/admin/promo-codes` (`/stats`, `/gains`, `/:id/stop`), `GET /admin/referrals`, `GET\|PUT /admin/settings/referral-rates`, `/admin/gift-cards` (`/stats`, `/:id/refund`), `GET\|POST /admin/clients/:id/codes` (`/preview`, `/unblock`) |
+| Admin        | `/admin/promo-codes` (`/stats`, `/gains`, `/:id/stop`), `GET /admin/referrals`, `GET\|PUT /admin/settings/referral-rates`, `GET\|PUT /admin/settings/codes-online`, `/admin/gift-cards` (`/stats`, `/:id/refund`), `GET\|POST /admin/clients/:id/codes` (`/preview`, `/unblock`) |
 
 ### Weekly menu and Artemis assistants
 

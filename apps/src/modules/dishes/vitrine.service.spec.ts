@@ -34,10 +34,16 @@ function vitrine(data: {
   documents?: unknown[];
   legal?: unknown;
   offers?: unknown[];
+  catalog?: CommunesCatalogService;
 }) {
   const prisma = {
     chefProfile: {
-      findMany: jest.fn(async () => data.chefs ?? []),
+      findMany: jest.fn(async (args?: { where?: { id?: string | { in: string[] } } }) => {
+        const id = args?.where?.id;
+        const ids = typeof id === 'string' ? [id] : id?.in;
+        const chefs = (data.chefs ?? []) as { id: string }[];
+        return ids ? chefs.filter((row) => ids.includes(row.id)) : chefs;
+      }),
       findFirst: jest.fn(async () => (data.chefs ?? [])[0] ?? null),
       findUnique: jest.fn(async () => data.legal ?? null),
       updateMany: jest.fn(async () => ({ count: 1 })),
@@ -53,30 +59,35 @@ function vitrine(data: {
     // No rule saved: the platform's default supplements.
     platformSetting: { findUnique: jest.fn(async () => null) },
     serviceOffer: {
-      findMany: jest.fn(
-        async () =>
-          data.offers ?? [
-            {
-              chefProfileId: 'a',
-              priceCents: 15000,
-              shoppingIncluded: false,
-              shoppingFeeCents: 0,
-            },
-          ],
-      ),
+      findMany: jest.fn(async (args?: { where?: { shoppingIncluded?: boolean } }) => {
+        const offers = (data.offers ?? [
+          {
+            chefProfileId: 'a',
+            priceCents: 15000,
+            shoppingIncluded: false,
+            shoppingFeeCents: 0,
+          },
+        ]) as { shoppingIncluded?: boolean }[];
+        return args?.where?.shoppingIncluded
+          ? offers.filter((offer) => offer.shoppingIncluded)
+          : offers;
+      }),
     },
   };
   const availability = {
     slotsLeftFor: jest.fn(async () => new Map(Object.entries(data.slotsLeft ?? {}))),
   };
   // The real commune check, over a stubbed geo.api.gouv.fr: 06000 serves Nice only.
-  const geo = Object.assign(new GeoService(CommunesCatalogService.withRows([])), {
-    communesByPostcode: jest.fn(async (code: string) =>
-      code === '06000'
-        ? [{ nom: 'Nice', code: '06088', codeDepartement: '06', codeRegion: '93' }]
-        : [],
-    ),
-  });
+  const geo = Object.assign(
+    new GeoService(data.catalog ?? CommunesCatalogService.withRows([])),
+    {
+      communesByPostcode: jest.fn(async (code: string) =>
+        code === '06000'
+          ? [{ nom: 'Nice', code: '06088', codeDepartement: '06', codeRegion: '93' }]
+          : [],
+      ),
+    },
+  );
   return {
     prisma,
     availability,
@@ -90,15 +101,47 @@ function vitrine(data: {
 
 describe('VitrineService', () => {
   describe('GET /menus/week (§5.1)', () => {
+    it('finds a chef by a town within their radius, by name, postcode or code', async () => {
+      const ivy = chef('ivy', {
+        displayName: 'Ivy',
+        serviceRadiusKm: 70,
+        interventionZones: [
+          {
+            regionCode: '93',
+            scope: 'cities',
+            cities: [{ insee: '06088', name: 'Nice' }],
+          },
+        ],
+      });
+      const { service } = vitrine({
+        chefs: [ivy],
+        catalog: new CommunesCatalogService(),
+      });
+      const found = async (query: object) =>
+        (await service.week(query)).data.map((card) => card.chef.displayName);
+
+      expect(await found({ q: 'Mougins' })).toEqual(['Ivy']);
+      expect(await found({ q: '06250' })).toEqual(['Ivy']);
+      expect(await found({ city: '06085' })).toEqual(['Ivy']);
+      expect(await found({ city: '06085', region: '93' })).toEqual(['Ivy']);
+      expect(await found({ q: 'Marseille' })).toEqual([]);
+      expect(await found({ city: '13055' })).toEqual([]);
+    });
+
     it('only ever lists approved chefs who are online', async () => {
-      const { prisma, service } = vitrine({});
+      const { prisma, service } = vitrine({ chefs: [chef('a')] });
       await service.week({});
 
+      const listed = { isVerified: true, isActive: true };
       expect(prisma.chefProfile.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { isVerified: true, isActive: true } }),
+        expect.objectContaining({ where: listed }),
+      );
+      expect(prisma.chefProfile.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { ...listed, id: { in: ['a'] } } }),
       );
       // Only public fields are ever read from the profile.
-      const [[{ select }]] = prisma.chefProfile.findMany.mock.calls as unknown as [
+      const [, [{ select }]] = prisma.chefProfile.findMany.mock.calls as unknown as [
+        unknown,
         [{ select: Record<string, boolean> }],
       ];
       expect(Object.keys(select).sort()).toEqual([
@@ -169,6 +212,25 @@ describe('VitrineService', () => {
         ['a', false],
       ]);
       expect(data[1].dishes.map((d) => d.id)).toEqual(['a-dish']);
+    });
+
+    it('reads the dishes of the cooks on the page only (1 000 cooks, 29/12)', async () => {
+      const { prisma, service } = vitrine({
+        chefs: Array.from({ length: 30 }, (_, i) => chef(`c${i}`)),
+      });
+
+      const { data, meta } = await service.week({ limit: 5 });
+
+      expect(meta.total).toBe(30);
+      expect(prisma.meal.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.meal.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            chefProfileId: { in: data.map((card) => card.chef.id) },
+            status: MealStatus.published,
+          },
+        }),
+      );
     });
 
     it('drops a fully booked chef but keeps one with no hours, as available on request', async () => {
@@ -626,7 +688,13 @@ describe('VitrineService — GET /chefs (custom request: who covers the town)', 
 
     expect(prisma.chefProfile.findMany).toHaveBeenCalledWith({
       where: { isVerified: true, isActive: true },
-      select: { id: true, displayName: true, city: true, interventionZones: true },
+      select: {
+        id: true,
+        displayName: true,
+        city: true,
+        serviceRadiusKm: true,
+        interventionZones: true,
+      },
     });
   });
 

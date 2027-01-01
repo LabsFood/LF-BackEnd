@@ -38,6 +38,7 @@ const PROBLEM_MESSAGES: Record<string, string> = {
   INVALID_POSTAL_CODE: 'Five digits.',
   INVALID_IBAN: 'This IBAN is not valid.',
   INVALID_BIC: 'A BIC of 8 or 11 characters.',
+  BIC_NOT_OF_IBAN_BANK: "This BIC is not the one of the IBAN's bank.",
 };
 
 type DossierRow = {

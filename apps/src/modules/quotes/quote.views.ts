@@ -1,7 +1,7 @@
 import { Prisma } from '../../generated/prisma/client';
 import { CLIENT_ALLERGY_SELECT, allergyCheck } from '../allergies/domain/allergies.rules';
 import { shortName } from '../messaging/domain/messaging.rules';
-import { ACTIVE_OFFER } from './domain/quote.rules';
+import { ACTIVE_OFFER, hoursOf, proposedHours } from './domain/quote.rules';
 
 /** Everything a request is shown with, whoever looks at it. */
 export const QUOTE_INCLUDE = {
@@ -74,6 +74,7 @@ export function toOfferView(offer: LoadedOffer, viewer: Viewer, quote: AllergyCo
     allergensNone: meal.allergensNone,
     allergensVerified: meal.allergensVerifiedAt !== null,
   }));
+  const moved = proposedHours(offer);
   return {
     id: offer.id,
     status: offer.status,
@@ -88,6 +89,9 @@ export function toOfferView(offer: LoadedOffer, viewer: Viewer, quote: AllergyCo
       : { netCents: offer.netCents, commissionBps: offer.commissionBps }),
     proposedDate: dateOnly(offer.proposedDate),
     proposedTimeSlot: offer.proposedTimeSlot,
+    /** `hh:mm`, Paris time; null: the hours asked are kept. */
+    proposedStartTime: moved?.from ?? null,
+    proposedEndTime: moved?.to ?? null,
     conditions: offer.conditions,
     validUntil: offer.validUntil,
     viewedAt: offer.viewedAt,
@@ -136,6 +140,7 @@ export function toQuoteView(
   // A batch cooker learns the street and the client's contact details with the
   // accepted offer, not before: until then they need the town to price travel,
   // nothing more.
+  const hours = hoursOf(quote);
   const disclosed = viewer !== 'chef' || quote.status === 'accepted';
 
   return {
@@ -152,6 +157,9 @@ export function toQuoteView(
     brief: quote.brief,
     desiredDate: dateOnly(quote.desiredDate),
     timeSlot: quote.timeSlot,
+    /** `hh:mm`, Paris time, also for a request that only names a half-day. */
+    startTime: hours?.from ?? null,
+    endTime: hours?.to ?? null,
     address: {
       line: disclosed ? quote.addressLine : null,
       city: quote.addressCity,

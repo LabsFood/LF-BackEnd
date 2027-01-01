@@ -6,6 +6,7 @@ import {
   ChefDocumentType,
   ChefProfile,
   MealStatus,
+  Prisma,
   ReviewStatus,
 } from '../../generated/prisma/client';
 import { buildPaginationMeta, resolvePageBounds } from '../../common/dto/pagination.dto';
@@ -22,12 +23,9 @@ import {
 } from '../bookings/domain/pricing';
 import { afterTaxCredit } from '../quotes/domain/quote.rules';
 import { publicAverage } from '../reviews/domain/review.rules';
-import { MENU_DISHES, MenuWithDishes } from './chef-content.service';
-import { toPublicDish } from './dishes.views';
+import { PUBLIC_DISH_SELECT, toPublicDish } from './dishes.views';
 import {
   coveredDiets,
-  coversArea,
-  coversCommune,
   foldText,
   InterventionZone,
   parisDay,
@@ -43,6 +41,7 @@ import {
 } from './dto/vitrine.dto';
 import { CHEF_LEGAL_SELECT, publicChefLegalIdentity } from '../users/chef-legal.views';
 import { ensureChefSlugs } from './chef-slugs';
+import { chefCovers, chefInRegion } from './chef-area';
 import {
   homeCityPage,
   onCityPage,
@@ -62,6 +61,24 @@ const BADGE: Partial<Record<ChefDocumentType, string>> = {
 
 /** Only these reach the public site (§5.1): approved, and online. */
 const LISTED_CHEF = { isVerified: true, isActive: true };
+
+/** A menu with its dishes in order, without their recipes. */
+const PUBLIC_MENU_DISHES = {
+  dishes: {
+    orderBy: { position: 'asc' },
+    select: { meal: { select: PUBLIC_DISH_SELECT } },
+  },
+} satisfies Prisma.MenuInclude;
+type PublicMenu = Prisma.MenuGetPayload<{ include: typeof PUBLIC_MENU_DISHES }>;
+
+/** What choosing and ordering the cooks of a week needs, before any card is built. */
+const DIRECTORY_CHEF_FIELDS = {
+  id: true,
+  displayName: true,
+  city: true,
+  serviceRadiusKm: true,
+  interventionZones: true,
+} as const;
 
 /** What the public site reads of a chef profile, and nothing more. */
 const PUBLIC_CHEF_FIELDS = {
@@ -106,7 +123,7 @@ const offerClientCents = (offer: {
 }) => offer.priceCents + (offer.shoppingIncluded ? offer.shoppingFeeCents : 0);
 
 /** A menu's published dishes: a draft or suspended one never shows (§3.4). */
-const publishedDishes = (menu: MenuWithDishes) =>
+const publishedDishes = (menu: PublicMenu) =>
   menu.dishes.map((d) => d.meal).filter((meal) => meal.status === MealStatus.published);
 
 /**
@@ -135,7 +152,7 @@ export class VitrineService {
 
   /**
    * The chefs a client can address a custom request to, for the town of the
-   * prestation: approved, online, and covering it. The commune is checked against
+   * prestation: approved, online, and going there (`chefCovers`). The commune is checked against
    * the official base first, which gives its INSEE code and region. Names only, so
    * the form's list stays light.
    *
@@ -148,10 +165,16 @@ export class VitrineService {
 
     const chefs = await this.prisma.chefProfile.findMany({
       where: LISTED_CHEF,
-      select: { id: true, displayName: true, city: true, interventionZones: true },
+      select: {
+        id: true,
+        displayName: true,
+        city: true,
+        serviceRadiusKm: true,
+        interventionZones: true,
+      },
     });
     const data = chefs
-      .filter((chef) => coversCommune(chef.interventionZones, commune))
+      .filter((chef) => chefCovers(this.geo, chef, commune))
       .map(({ id, displayName, city }) => ({ id, displayName, city }))
       .sort((a, b) => a.displayName.localeCompare(b.displayName, 'fr'));
 
@@ -168,8 +191,8 @@ export class VitrineService {
    * diets, shopping and text; those with a menu this week first, each group in
    * the month's rotation (PRD). Paginated after ordering, so pages are stable.
    *
-   * ponytail: filters and orders every listed chef in memory. Fine for hundreds of
-   * chefs; move the area and diet filters into SQL when the list grows past that.
+   * In two reads (MajorD, 29/12, for 1 000 chefs): what chooses and orders the cooks,
+   * light, for everyone; then the whole cards, for the page shown only.
    */
   /**
    * `only` (`?chef=`): one listed chef, kept even when fully booked: his showcase
@@ -182,53 +205,171 @@ export class VitrineService {
     const slotsFrom = parisMidnight(week.start);
     const slotsTo = parisMidnight(toDay(new Date(start.getTime() + 7 * DAY_MS)));
 
+    // The town asked for, with its region: the official base knows it.
+    const town = query.city
+      ? {
+          code: query.city,
+          codeRegion: this.geo.communeByInsee(query.city)?.codeRegion ?? query.region,
+        }
+      : null;
     const chefs = (
       await this.prisma.chefProfile.findMany({
-        where: LISTED_CHEF,
-        select: PUBLIC_CHEF_FIELDS,
+        where: { ...LISTED_CHEF, ...(only && { id: only }) },
+        select: DIRECTORY_CHEF_FIELDS,
       })
     ).filter(
       (chef) =>
-        (!only || chef.id === only) &&
-        coversArea(zonesOf(chef), { region: query.region, city: query.city }) &&
+        (!query.region || Boolean(town) || chefInRegion(this.geo, chef, query.region)) &&
+        (!town || chefCovers(this.geo, chef, town)) &&
         (!query.cityPage ||
           onCityPage(query.cityPage, { city: chef.city, zones: zonesOf(chef) })),
     );
-    // A listed chef always has a showcase: the first listing names it.
-    await ensureChefSlugs(this.prisma, chefs);
     const ids = chefs.map((chef) => chef.id);
+    const ofChefs = { chefProfileId: { in: ids } };
+    const q = foldText(query.q ?? '');
+    const diets = query.diets ?? [];
+    // The dishes choose the cooks only when a text or a diet is asked for.
+    const byDish = Boolean(q) || diets.length > 0;
+    const DISH_WORDS = {
+      chefProfileId: true,
+      status: true,
+      name: true,
+      dietaryTags: true,
+    } as const;
 
     const started = Date.now();
-    const [slotsLeft, showcase, dishes, extras] = await Promise.all([
+    const [slotsLeft, showcase, dishWords, shoppers] = await Promise.all([
       // From the agenda: whole free sessions this week (FLOW-02 §5.1).
       this.availability.slotsLeftFor(ids, slotsFrom, slotsTo),
       this.prisma.chefShowcaseWeek.findMany({
-        where: { chefProfileId: { in: ids }, weekStart: start },
-        include: { menu: { include: MENU_DISHES } },
+        where: { ...ofChefs, weekStart: start },
+        select: {
+          chefProfileId: true,
+          menu: {
+            select: {
+              status: true,
+              title: true,
+              shoppingIncluded: true,
+              dishes: {
+                select: { meal: { select: DISH_WORDS } },
+                ...(!byDish && { take: 0 }),
+              },
+            },
+          },
+        },
+      }),
+      byDish
+        ? this.prisma.meal.findMany({
+            where: { ...ofChefs, status: MealStatus.published },
+            select: DISH_WORDS,
+          })
+        : [],
+      query.shoppingIncluded
+        ? this.prisma.serviceOffer.findMany({
+            where: { ...ofChefs, isActive: true, shoppingIncluded: true },
+            select: { chefProfileId: true },
+          })
+        : [],
+    ]);
+    const liveMenus = new Map(
+      showcase.flatMap((row) =>
+        row.menu?.status === MealStatus.published ? [[row.chefProfileId, row.menu]] : [],
+      ),
+    );
+    const ownDishes = groupByChef(dishWords);
+    const doesShopping = new Set(shoppers.map((row) => row.chefProfileId));
+    // A town within a radius counts too, although nobody wrote its name (29/12).
+    const towns = q ? this.geo.communesDesignatedBy(q) : [];
+
+    const wanted = chefs.filter((chef) => {
+      // Fully booked drops out; no hours or no offer stays, "on request" (PRD).
+      if (slotsLeft.get(chef.id) === 0 && !only) return false;
+      const menu = liveMenus.get(chef.id);
+      // The week's menu, or one of the chef's offers: the client can book the
+      // shopping done either way, and the filter must find this chef.
+      if (
+        query.shoppingIncluded &&
+        !menu?.shoppingIncluded &&
+        !doesShopping.has(chef.id)
+      ) {
+        return false;
+      }
+      if (!byDish) return true;
+      const shown = menu
+        ? menu.dishes
+            .map((d) => d.meal)
+            .filter((meal) => meal.status === MealStatus.published)
+        : (ownDishes.get(chef.id) ?? []);
+      const covered = coveredDiets(shown.map((dish) => ({ diets: dish.dietaryTags })));
+      if (!diets.every((diet) => covered.includes(diet))) return false;
+      if (!q) return true;
+      // Feedback of 26/11: « Cannes » must find the chef whose zones list Cannes, and
+      // « frejus » find Fréjus. The towns and regions of the zones are searched too.
+      return (
+        [
+          chef.displayName,
+          chef.city,
+          menu?.title,
+          ...zoneTexts(zonesOf(chef)),
+          ...shown.map((dish) => dish.name),
+        ].some((text) => text && foldText(text).includes(q)) ||
+        towns.some((commune) => chefCovers(this.geo, chef, commune))
+      );
+    });
+    const ordered = vitrineOrder(
+      wanted.map((chef) => ({ chefId: chef.id, hasMenu: liveMenus.has(chef.id) })),
+      week.start,
+    );
+    const bounds = resolvePageBounds(query);
+    const page = ordered
+      .slice(bounds.skip, bounds.skip + bounds.take)
+      .map((card) => card.chefId);
+    const data = await this.weekCards(page, start, slotsLeft);
+
+    this.logger.debug({
+      event: 'vitrine.week_listed',
+      chefs: ids.length,
+      shown: page.length,
+      ms: Date.now() - started,
+    });
+    return { week, data, meta: buildPaginationMeta(bounds, ordered.length) };
+  }
+
+  /** The full cards of one page, in the order given: the only place dishes are read whole. */
+  private async weekCards(
+    ids: string[],
+    weekStart: Date,
+    slotsLeft: Map<string, number | null>,
+  ) {
+    if (ids.length === 0) return [];
+    const [rows, showcase, dishes, extras] = await Promise.all([
+      this.prisma.chefProfile.findMany({
+        where: { ...LISTED_CHEF, id: { in: ids } },
+        select: PUBLIC_CHEF_FIELDS,
+      }),
+      this.prisma.chefShowcaseWeek.findMany({
+        where: { chefProfileId: { in: ids }, weekStart },
+        include: { menu: { include: PUBLIC_MENU_DISHES } },
       }),
       this.prisma.meal.findMany({
         where: { chefProfileId: { in: ids }, status: MealStatus.published },
         orderBy: { publishedAt: 'desc' },
+        select: PUBLIC_DISH_SELECT,
       }),
       this.cardExtras(ids),
     ]);
+    // A listed chef always has a showcase: the first listing names it.
+    await ensureChefSlugs(this.prisma, rows);
+    const chefs = new Map(rows.map((chef) => [chef.id, chef]));
+    const menus = new Map(showcase.map((row) => [row.chefProfileId, row.menu]));
+    const ownDishes = groupByChef(dishes);
 
-    this.logger.debug({
-      event: 'vitrine.slots_computed',
-      chefs: ids.length,
-      ms: Date.now() - started,
-    });
-
-    const cards = chefs.flatMap((chef) => {
-      const left = slotsLeft.get(chef.id) ?? null;
-      // Fully booked drops out; no hours or no offer stays, "on request" (PRD).
-      if (left === 0 && !only) return [];
-
-      const menu = showcase.find((row) => row.chefProfileId === chef.id)?.menu;
-      const live = menu && menu.status === MealStatus.published ? menu : null;
-      const shown = live
-        ? publishedDishes(live)
-        : dishes.filter((dish) => dish.chefProfileId === chef.id);
+    return ids.flatMap((id) => {
+      const chef = chefs.get(id);
+      if (!chef) return [];
+      const menu = menus.get(id);
+      const live = menu?.status === MealStatus.published ? menu : null;
+      const shown = live ? publishedDishes(live) : (ownDishes.get(id) ?? []);
       return [
         {
           menuId: live?.id ?? null,
@@ -238,47 +379,13 @@ export class VitrineService {
           pitch: live?.pitch ?? null,
           imageUrl: live?.imageUrl ?? null,
           coveredDiets: coveredDiets(shown.map((dish) => ({ diets: dish.dietaryTags }))),
-          // The week's menu, or one of the chef's offers: the client can book
-          // the shopping done either way, and the filter must find this chef.
-          shoppingIncluded:
-            Boolean(live?.shoppingIncluded) || extras.offersShopping(chef.id),
-          ...extras.price(chef.id),
-          slotsLeft: left,
+          shoppingIncluded: Boolean(live?.shoppingIncluded) || extras.offersShopping(id),
+          ...extras.price(id),
+          slotsLeft: slotsLeft.get(id) ?? null,
           dishes: shown.map(toPublicDish),
         },
       ];
     });
-
-    // Feedback of 26/11: « Cannes » must find the chef whose zones list Cannes, and
-    // « frejus » find Fréjus. The towns and regions of the zones are searched too.
-    const q = foldText(query.q ?? '');
-    const zoneWords = new Map(chefs.map((chef) => [chef.id, zoneTexts(zonesOf(chef))]));
-    const wanted = cards.filter(
-      (card) =>
-        (query.diets ?? []).every((diet) => card.coveredDiets.includes(diet)) &&
-        (!query.shoppingIncluded || card.shoppingIncluded) &&
-        (!q ||
-          [
-            card.chef.displayName,
-            card.chef.city,
-            card.title,
-            ...card.dishes.map((d) => d.name),
-            ...(zoneWords.get(card.chef.id) ?? []),
-          ]
-            .filter(Boolean)
-            .some((text) => foldText(text!).includes(q))),
-    );
-
-    const ordered = vitrineOrder(
-      wanted.map((card) => ({ ...card, chefId: card.chef.id })),
-      week.start,
-    ).map(({ chefId: _chefId, ...card }) => card);
-    const bounds = resolvePageBounds(query);
-    return {
-      week,
-      data: ordered.slice(bounds.skip, bounds.skip + bounds.take),
-      meta: buildPaginationMeta(bounds, ordered.length),
-    };
   }
 
   /**
@@ -322,9 +429,13 @@ export class VitrineService {
       zones: zonesOf(chef),
       serviceRadiusKm: chef.serviceRadiusKm,
     }));
+    // Each cook's own page, worked out once: there are as many town pages as towns.
+    const homes = new Map(chefs.map((chef) => [chef, homeCityPage(chef)]));
+    const isOn = (page: { slug: string; zone: boolean }, chef: (typeof chefs)[number]) =>
+      page.zone ? onCityPage(page.slug, chef) : homes.get(chef) === page.slug;
     const towns = new Map<string, string>();
     for (const chef of chefs) {
-      const slug = homeCityPage(chef);
+      const slug = homes.get(chef);
       if (!slug || towns.has(slug) || ZONE_PAGES.some((page) => page.slug === slug)) {
         continue;
       }
@@ -338,21 +449,19 @@ export class VitrineService {
     ];
     return {
       data: pages.map((page) => {
-        const here = chefs.filter((chef) => onCityPage(page.slug, chef));
+        const here = chefs.filter((chef) => isOn(page, chef));
         return { ...page, chefCount: here.length, ...pageArea(page, here) };
       }),
       // Every showcase address, for the site's sitemap, and the pages that list it.
       showcases: chefs.flatMap((chef) => {
-        const citySlug = homeCityPage(chef);
+        const citySlug = homes.get(chef);
         if (!chef.slug || !citySlug) return [];
         return [
           {
             slug: chef.slug,
             citySlug,
             displayName: chef.displayName,
-            cityPages: pages
-              .filter((page) => onCityPage(page.slug, chef))
-              .map((page) => page.slug),
+            cityPages: pages.filter((page) => isOn(page, chef)).map((page) => page.slug),
           },
         ];
       }),
@@ -369,10 +478,11 @@ export class VitrineService {
       this.prisma.meal.findMany({
         where: { chefProfileId: chef.id, status: MealStatus.published },
         orderBy: { publishedAt: 'desc' },
+        select: PUBLIC_DISH_SELECT,
       }),
       this.prisma.menu.findMany({
         where: { chefProfileId: chef.id, status: MealStatus.published },
-        include: MENU_DISHES,
+        include: PUBLIC_MENU_DISHES,
         orderBy: { publishedAt: 'desc' },
       }),
       this.availability.slotsLeftFor(
@@ -458,7 +568,7 @@ export class VitrineService {
         chefProfileId: chef.id,
         weekStart: { gte: toDate(from), lte: toDate(to) },
       },
-      include: { menu: { include: MENU_DISHES } },
+      include: { menu: { include: PUBLIC_MENU_DISHES } },
       orderBy: { weekStart: 'asc' },
     });
     return {
@@ -585,7 +695,7 @@ export class VitrineService {
   }
 }
 
-function toPublicMenu(menu: MenuWithDishes) {
+function toPublicMenu(menu: PublicMenu) {
   const dishes = publishedDishes(menu);
   return {
     id: menu.id,
@@ -597,6 +707,17 @@ function toPublicMenu(menu: MenuWithDishes) {
     coveredDiets: coveredDiets(dishes.map((dish) => ({ diets: dish.dietaryTags }))),
     dishes: dishes.map(toPublicDish),
   };
+}
+
+/** Rows by their chef, each group in the order the rows came. */
+function groupByChef<T extends { chefProfileId: string | null }>(rows: readonly T[]) {
+  const groups = new Map<string | null, T[]>();
+  for (const row of rows) {
+    const group = groups.get(row.chefProfileId);
+    if (group) group.push(row);
+    else groups.set(row.chefProfileId, [row]);
+  }
+  return groups;
 }
 
 /** `chef_profiles.intervention_zones`, as FLOW-01 copies it from the candidature. */

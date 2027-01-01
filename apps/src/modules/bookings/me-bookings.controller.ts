@@ -10,6 +10,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
@@ -25,7 +26,7 @@ import {
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
-import type { FastifyReply } from 'fastify';
+import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
 import { CurrentClerkUser } from '../../auth/current-clerk-user.decorator';
@@ -140,6 +141,34 @@ export class MeBookingsController {
       .header('Content-Disposition', `attachment; filename="${filename}"`)
       .header('Cache-Control', 'private, no-store');
     return body;
+  }
+
+  @Get(':id/calendar-link')
+  @ApiOperation({
+    summary: 'The link that opens one of my bookings in my calendar app',
+    description:
+      '`webcalUrl` opens the default calendar of a computer, which subscribes: the event ' +
+      'then follows the booking. `file` is the last part of `url`, for the site to serve ' +
+      'from its own address (iPhone). The link needs no token: do not share it.',
+  })
+  @ApiBookingId()
+  @ApiOkResponse({
+    description: 'The link, always the same for a booking.',
+    example: {
+      file: 'b0000000-0000-4000-8000-000000000001.Xq9…v4.ics',
+      url: 'https://api.labsfood.fr/calendar/booking/b0000000-0000-4000-8000-000000000001.Xq9…v4.ics',
+      webcalUrl:
+        'webcal://api.labsfood.fr/calendar/booking/b0000000-0000-4000-8000-000000000001.Xq9…v4.ics',
+    },
+  })
+  @ApiNotFoundResponse({ description: 'No such booking, or not mine.' })
+  @ApiClerkAuthResponses()
+  calendarLink(
+    @CurrentClerkUser() user: ClerkUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.feeds.bookingLink(user.userId, id, `${req.protocol}://${req.host}`);
   }
 
   @Get(':id/documents/:kind')

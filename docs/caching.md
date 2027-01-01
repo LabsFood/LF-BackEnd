@@ -18,11 +18,23 @@ Study and phasing: the Claude Doc « Étude cache Redis — Lab’s Food » (18/
 - Keys `lf:v1:cache:<key>`, each with a TTL. Bump `v1` when a cached shape changes.
 - Without `REDIS_URL`, or when Redis errors or takes more than 50 ms, the loader runs and
   Postgres answers. A failed load is never cached.
-- The same four public reads are cached 60 s under `vitrine:`.
-- `InvalidateVitrineInterceptor` (global) drops every `vitrine:` key after any successful
-  `POST`/`PUT`/`PATCH`/`DELETE`, messaging, notifications and contact forms aside. Crons (holds
+- The same four public reads are cached 5 minutes under `vitrine:`.
+- `InvalidateVitrineInterceptor` (global) drops the whole `vitrine:` group after a successful
+  `POST`/`PUT`/`PATCH`/`DELETE`, except the writes that change no public page
+  (`UNRELATED_WRITES`: messaging, notifications, a client's menu, fridge, shopping list…).
+  A new write is dropping by default: add it to the list only once checked.
+- Dropping a group is one `INCR` of its generation, which is part of every key: no scan of
+  Redis, and an answer worked out before the write is never served after it. Crons (holds
   expired, chefs auto-suspended) are caught by the TTL. A booking always checks the slot again
   in Postgres, so a stale `slotsLeft` can never sell a slot twice.
+
+## The communes
+
+`CommunesCatalogService` answers from memory, never from the network. The list ships with the
+package, is read again from geo.api.gouv.fr once a week (checked every morning, so a failure
+is made up for the next day) and the last good one is kept in Redis (`lf:v1:communes`,
+gzipped, 180 days): a restart or another replica takes it from there. With geo.api.gouv.fr
+and Redis both down, the shipped copy answers.
 
 ## Never cached
 

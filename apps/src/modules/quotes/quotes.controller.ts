@@ -72,6 +72,8 @@ const OFFER = {
   commissionBps: 1500,
   proposedDate: null,
   proposedTimeSlot: null,
+  proposedStartTime: null,
+  proposedEndTime: null,
   conditions: 'Courses incluses. Déplacement compris dans un rayon de 30 km.',
   validUntil: '2026-10-19T09:12:00.000Z',
   viewedAt: null,
@@ -94,6 +96,8 @@ const QUOTE = {
   brief: 'Dîner dans le jardin, service simple, dessert indispensable.',
   desiredDate: '2026-11-14',
   timeSlot: 'evening',
+  startTime: '18:30',
+  endTime: '22:30',
   address: { line: '12 rue des Lilas', city: 'Nice', postalCode: '06000' },
   budgetCents: 40000,
   chef: CHEF,
@@ -393,7 +397,8 @@ export class ChefQuotesController {
   @ApiCreatedResponse({ description: 'The request, with the offer.', example: QUOTED })
   @ApiNotFoundResponse({ description: '`CLIENT_NOT_FOUND`: not a client of the caller.' })
   @ApiConflictResponse({
-    description: '`DUPLICATE_REQUEST` (sent twice) or `COMMISSION_UNPAID`.',
+    description:
+      '`DUPLICATE_REQUEST` (sent twice), `COMMISSION_UNPAID` or `CHEF_NOT_AVAILABLE`.',
   })
   @ApiUnprocessableEntityResponse({
     description:
@@ -443,7 +448,8 @@ export class ChefQuotesController {
   @ApiConflictResponse({
     description:
       '`OFFER_ALREADY_ACTIVE`: one is waiting for the client. `QUOTE_CLOSED`: the ' +
-      'request is accepted, cancelled or was turned down.',
+      'request is accepted, cancelled or was turned down. `CHEF_NOT_AVAILABLE`: the ' +
+      'batch cooker is paused or suspended.',
     example: error(
       'OFFER_ALREADY_ACTIVE',
       'An offer is already waiting for the client. Withdraw it first.',
@@ -709,7 +715,7 @@ export class AdminQuotesController {
   @ApiNotFoundResponse({ description: 'No such request.' })
   @ApiConflictResponse({
     description:
-      '`QUOTE_HAS_NO_CHEF`: assign one first. `OFFER_ALREADY_ACTIVE`, `QUOTE_CLOSED`.',
+      '`QUOTE_HAS_NO_CHEF`: assign one first. `OFFER_ALREADY_ACTIVE`, `QUOTE_CLOSED`, `CHEF_NOT_AVAILABLE`.',
   })
   @ApiAdminAuthResponses()
   createOffer(

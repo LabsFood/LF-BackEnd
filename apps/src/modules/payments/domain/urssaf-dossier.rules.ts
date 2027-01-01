@@ -6,6 +6,8 @@
  * Pure: shape and cross-field checks only. Nothing here is logged.
  */
 
+import { bicOfIbanBank, ribKeyOk } from './bank-details.rules';
+
 export const FRANCE_INSEE = '99100';
 
 export interface UrssafDossier {
@@ -149,8 +151,10 @@ export function dossierProblems(d: UrssafDossier): DossierProblem[] {
     flag('address.postalCode', 'INVALID_POSTAL_CODE');
   }
 
-  if (!IBAN.test(d.iban) || !ibanChecksumOk(d.iban)) flag('iban', 'INVALID_IBAN');
+  const ibanOk = IBAN.test(d.iban) && ibanChecksumOk(d.iban) && ribKeyOk(d.iban);
+  if (!ibanOk) flag('iban', 'INVALID_IBAN');
   if (!BIC.test(d.bic)) flag('bic', 'INVALID_BIC');
+  else if (ibanOk && !bicOfIbanBank(d.bic, d.iban)) flag('bic', 'BIC_NOT_OF_IBAN_BANK');
   if (!d.accountHolder) flag('accountHolder', 'REQUIRED');
 
   return problems;

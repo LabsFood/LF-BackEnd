@@ -5,6 +5,7 @@ import { AgendaService } from './agenda.service';
 import { AvailabilityService } from './availability.service';
 import {
   ChefCalendarFeedController,
+  PublicBookingCalendarController,
   PublicCalendarFeedController,
 } from './calendar-feed.controller';
 import { CalendarFeedService } from './calendar-feed.service';
@@ -24,6 +25,7 @@ import { PublicAvailabilityController } from './public-availability.controller';
     ChefAvailabilityController,
     ChefCalendarFeedController,
     PublicAvailabilityController,
+    PublicBookingCalendarController,
     PublicCalendarFeedController,
   ],
   providers: [AgendaService, AvailabilityService, CalendarFeedService],

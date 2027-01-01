@@ -33,7 +33,7 @@ import { MENU_ID, PUBLIC_DISH_EXAMPLE } from './swagger-examples';
 import { VitrineService } from './vitrine.service';
 
 /** How long a public read stays in Redis. */
-const VITRINE_TTL_SECONDS = 60;
+const VITRINE_TTL_SECONDS = 300;
 
 const CHEF_ID = 'c2eebc99-9c0b-4ef8-bb6d-6bb9bd380a33';
 
@@ -137,8 +137,8 @@ export class PublicVitrineController {
   ) {}
 
   /**
-   * The same answer for every visitor, so cached a minute in Redis (and in the
-   * browser): see docs/caching.md. A write by a batch cooker or an admin drops it
+   * The same answer for every visitor, so cached five minutes in Redis (a minute in
+   * the browser): see docs/caching.md. A write by a batch cooker or an admin drops it
    * (`InvalidateVitrineInterceptor`); a booking is caught by the TTL, and the
    * booking itself always checks the slot again in Postgres.
    */
@@ -187,8 +187,8 @@ export class PublicVitrineController {
     description:
       'For the custom request form: the client gives the town of the prestation ' +
       'first, then picks among the batch cookers who work there. Approved and online ' +
-      'only, covering the commune through a whole-region zone or one that lists the ' +
-      'town. Names only, sorted by name; a chef fully booked this week is still ' +
+      'only, going to the commune: it lies within their radius around their own town ' +
+      '(as the crow flies), or a zone they declared lists it or its whole region. Names only, sorted by name; a chef fully booked this week is still ' +
       'listed, a request is for any date. Public.\n\n' +
       'The commune is checked against the official base (geo.api.gouv.fr): a town ' +
       'the postcode does not serve is refused, `ADDRESS_CITY_MISMATCH`.\n\n' +

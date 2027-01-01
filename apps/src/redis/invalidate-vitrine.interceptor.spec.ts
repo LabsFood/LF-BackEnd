@@ -42,6 +42,22 @@ describe('InvalidateVitrineInterceptor', () => {
     expect(cache.invalidate).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['PATCH', '/me/meal-plan'],
+    ['POST', '/me/checkout/price'],
+    ['PATCH', '/me/bookings/1/shopping-list/marks'],
+  ])('leaves them on a client’s own writes: %s %s', async (method, url) => {
+    const { cache, result } = run(method, url);
+    await result;
+    expect(cache.invalidate).not.toHaveBeenCalled();
+  });
+
+  it('drops them when a booking takes a slot', async () => {
+    const { cache, result } = run('POST', '/me/bookings');
+    await result;
+    expect(cache.invalidate).toHaveBeenCalledWith('vitrine:');
+  });
+
   it('leaves them when the write fails', async () => {
     const { cache, result } = run('PATCH', '/me/menus/1', {
       handle: () => throwError(() => new Error('409')),

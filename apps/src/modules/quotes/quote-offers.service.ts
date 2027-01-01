@@ -25,12 +25,14 @@ import {
   MAX_DAYS_AHEAD,
   MAX_OFFER_DISHES,
   MIN_NET_CENTS,
-  TimeSlot,
+  Hours,
   offerDishLines,
   parisToday,
   priceFromClient,
   priceOffer,
-  slotWindow,
+  askedTime,
+  sessionHours,
+  sessionWindow,
 } from './domain/quote.rules';
 import { CreateChefQuoteDto, CreateQuoteOfferDto } from './dto/quote.dto';
 import { LoadedQuote, QuoteView } from './quote.views';
@@ -223,14 +225,14 @@ export class QuoteOffersService {
     }
 
     const day = offer.proposedDate ?? quote.desiredDate;
-    const slot = (offer.proposedTimeSlot ?? quote.timeSlot) as TimeSlot | null;
-    if (!day || !slot) {
+    const hours = sessionHours(quote, offer);
+    if (!day || !hours) {
       throw new ConflictException({
         code: 'QUOTE_HAS_NO_DATE',
         message: 'This request has no date: it cannot become a prestation.',
       });
     }
-    const window = slotWindow(day, slot);
+    const window = sessionWindow(day, hours);
     // An offer may outlive the day it is for: it is over once the session would have begun.
     if (window.startsAt.getTime() <= now.getTime()) {
       await this.expire([offer.id]);
@@ -371,7 +373,7 @@ export class QuoteOffersService {
       this.afterAcceptance(quote, offer, {
         bookingId,
         day,
-        slot,
+        hours,
         address,
         // The contract email (bookings-contract-mail) is then the client's confirmation.
         contract: consents.contractVersion !== null,
@@ -444,6 +446,8 @@ export class QuoteOffersService {
     actor: { actorType: 'chef' | 'admin'; actorUserId: string; requestId?: string },
   ): Promise<void> {
     this.quotes.assertAwaitingChef(quote);
+    // The client could not accept it: said now to the one who can act, not to them later.
+    await this.assertChefWorks(chef.chefProfileId);
 
     // A commission Lab's Food could not collect stops a batch cooker taking on new
     // work. An offer is where new work starts here, so this is where it stops.
@@ -476,8 +480,16 @@ export class QuoteOffersService {
     }
 
     const day = proposedDate ?? quote.desiredDate;
-    const slot = (dto.proposedTimeSlot ?? quote.timeSlot) as TimeSlot | null;
-    const sessionStart = day && slot ? slotWindow(day, slot).startsAt : null;
+    const moved = askedTime({
+      timeSlot: dto.proposedTimeSlot,
+      startTime: dto.proposedStartTime,
+    });
+    const proposed = {
+      proposedTimeSlot: moved.timeSlot,
+      proposedStartTime: moved.startTime,
+    };
+    const hours = sessionHours(quote, proposed);
+    const sessionStart = day && hours ? sessionWindow(day, hours).startsAt : null;
     if (sessionStart && sessionStart.getTime() <= Date.now()) {
       throw new UnprocessableEntityException({
         code: 'DATE_TOO_SOON',
@@ -537,7 +549,7 @@ export class QuoteOffersService {
             vatRateBps: price.vatRateBps,
             vatCents: price.vatCents,
             proposedDate,
-            proposedTimeSlot: dto.proposedTimeSlot ?? null,
+            ...proposed,
             conditions: dto.conditions || null,
             validUntil,
           },
@@ -738,7 +750,7 @@ export class QuoteOffersService {
     ctx: {
       bookingId: string;
       day: Date;
-      slot: TimeSlot;
+      hours: Hours;
       address: string;
       contract: boolean;
     },
@@ -772,7 +784,7 @@ export class QuoteOffersService {
         bookingReference: booking?.reference ?? null,
         title: quote.title,
         date: ctx.day,
-        timeSlot: ctx.slot,
+        hours: ctx.hours,
         address: ctx.address,
         persons: quote.persons,
         clientPriceCents: offer.clientPriceCents,

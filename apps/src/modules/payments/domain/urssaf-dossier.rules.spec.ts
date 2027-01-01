@@ -50,6 +50,14 @@ describe('urssaf-dossier rules', () => {
     ]);
   });
 
+  it('refuses a BIC that is not the one of the IBAN’s bank', () => {
+    expect(codes({ ...VALID, bic: 'BNPAFRPPXXX' })).toEqual(['bic:BIC_NOT_OF_IBAN_BANK']);
+    // One problem at a time: a wrong IBAN says nothing of the BIC.
+    expect(
+      codes({ ...VALID, bic: 'BNPAFRPP', iban: 'FR7630006000011234567890188' }),
+    ).toEqual(['iban:INVALID_IBAN']);
+  });
+
   it('accepts only French mobiles (06, 07, +33)', () => {
     expect(codes({ ...VALID, mobilePhone: '+33712345678' })).toEqual([]);
     expect(codes({ ...VALID, mobilePhone: '0112345678' })).toEqual([

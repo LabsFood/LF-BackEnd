@@ -48,6 +48,12 @@ export async function assertInvoiceUploaded(bucket: Bucket, storagePath: string)
     });
   }
   assertInvoicePdf(String(data.contentType ?? ''), Number(data.size ?? 0));
+  // The type above is what the browser declared, from the file's name: a text file
+  // renamed `.pdf` passes it. A PDF carries `%PDF-` in its first 1024 bytes.
+  const file = await bucket.download(storagePath);
+  if (file.error || !file.data) throw invoiceStorageUnavailable();
+  const head = Buffer.from(await file.data.slice(0, 1024).arrayBuffer());
+  if (!head.includes('%PDF-')) throw notAPdf();
 }
 
 export function assertInvoicesUploaded(config: Pick<ConfigService, 'get'>): void {
@@ -61,10 +67,7 @@ export function assertInvoicesUploaded(config: Pick<ConfigService, 'get'>): void
 
 export function assertInvoicePdf(contentType: string, sizeBytes: number): void {
   if (contentType !== INVOICE_PDF) {
-    throw new UnprocessableEntityException({
-      code: 'UNSUPPORTED_MEDIA_TYPE',
-      message: 'An invoice is uploaded as a PDF.',
-    });
+    throw notAPdf();
   }
   if (!Number.isInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_BYTES) {
     throw new UnprocessableEntityException({
@@ -72,6 +75,13 @@ export function assertInvoicePdf(contentType: string, sizeBytes: number): void {
       message: 'A PDF of 10 MB at most.',
     });
   }
+}
+
+function notAPdf() {
+  return new UnprocessableEntityException({
+    code: 'UNSUPPORTED_MEDIA_TYPE',
+    message: 'An invoice is uploaded as a PDF.',
+  });
 }
 
 export function invoiceNumberTaken() {

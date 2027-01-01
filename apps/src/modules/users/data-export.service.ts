@@ -80,6 +80,7 @@ export class DataExportService {
           occasion: true,
           desiredDate: true,
           timeSlot: true,
+          startTime: true,
           ...address,
           budgetCents: true,
           quoteAmountTtc: true,

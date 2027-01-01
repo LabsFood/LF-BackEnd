@@ -1,4 +1,9 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 
 import { MealStatus, MenuPeriod } from '../../generated/prisma/client';
 import { AuditService } from '../../common/audit/audit.service';
@@ -35,6 +40,7 @@ export class LabsFoodContentService {
 
   async createMenu(payload: CreateLabsFoodMenuDto, adminUserId: string) {
     const dishIds = payload.dishIds ?? [];
+    if (payload.status === 'published' && dishIds.length === 0) throw emptyMenu();
     await this.assertComposable(dishIds);
     const menu = await this.prisma.menu.create({
       data: {
@@ -56,6 +62,16 @@ export class LabsFoodContentService {
     const current = await this.labsFoodMenu(id);
     if (payload.status === 'published' && current.offeredToChefProfileId) {
       throw offerPending();
+    }
+    // Only what the change touches: an old empty menu can still be renamed or withdrawn.
+    const status = payload.status ?? current.status;
+    const count = payload.dishIds?.length ?? current._count.dishes;
+    if (
+      status === 'published' &&
+      count === 0 &&
+      (payload.status === 'published' || payload.dishIds)
+    ) {
+      throw emptyMenu();
     }
     if (payload.dishIds) await this.assertComposable(payload.dishIds);
     const dishIds = payload.dishIds;
@@ -194,13 +210,35 @@ export class LabsFoodContentService {
   private async labsFoodMenu(id: string) {
     const menu = await this.prisma.menu.findUnique({
       where: { id },
-      select: { chefProfileId: true, offeredToChefProfileId: true },
+      select: {
+        chefProfileId: true,
+        offeredToChefProfileId: true,
+        status: true,
+        _count: { select: { dishes: true } },
+      },
     });
     if (!menu) throw new NotFoundException('Menu not found.');
     if (menu.chefProfileId) throw contentNotOwned('This menu belongs to a batch cooker.');
     return menu;
   }
 }
+
+/** The same answer as a batch cooker's own empty menu. */
+const emptyMenu = () =>
+  new UnprocessableEntityException({
+    code: 'MENU_NOT_PUBLISHABLE',
+    message: 'This menu cannot be published as it is.',
+    problems: {
+      menu: [
+        {
+          code: 'VALIDATION_FAILED',
+          field: 'dishIds',
+          message: 'A published menu holds at least one dish.',
+        },
+      ],
+      dishes: [],
+    },
+  });
 
 /** The admin view of a Lab's Food menu: the chef view plus authorship and offer. */
 export function toAdminMenuView(menu: MenuWithDishes, fridgeAlertDays?: number) {

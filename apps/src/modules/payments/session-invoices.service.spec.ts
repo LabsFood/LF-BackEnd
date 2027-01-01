@@ -49,6 +49,7 @@ function setup(mode: 'upload' | 'generated' = 'upload') {
     info: jest
       .fn()
       .mockResolvedValue({ data: { size: 1000, contentType: 'application/pdf' } }),
+    download: jest.fn().mockResolvedValue({ data: new Blob(['%PDF-1.7']), error: null }),
     createSignedUrl: jest
       .fn()
       .mockResolvedValue({ data: { signedUrl: 'https://read' }, error: null }),
@@ -250,6 +251,16 @@ describe('SessionInvoicesService', () => {
           errors: [{ field: 'invoiceDate', code: 'BEFORE_SERVICE' }],
         },
       });
+    });
+
+    it('refuses a text file renamed .pdf, and records nothing', async () => {
+      const { service, prisma, bucket, brevo } = setup();
+      bucket.download.mockResolvedValueOnce({ data: new Blob(['bonjour']), error: null });
+      await expect(service.save('clerk', BOOKING_ID, INPUT)).rejects.toMatchObject({
+        response: { code: 'UNSUPPORTED_MEDIA_TYPE' },
+      });
+      expect(prisma.sessionInvoice.upsert).not.toHaveBeenCalled();
+      expect(brevo.sendTemplate).not.toHaveBeenCalled();
     });
 
     it('refuses a file that never arrived, or is not a PDF', async () => {

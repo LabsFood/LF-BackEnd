@@ -5,6 +5,9 @@ import { RedisService } from './redis.service';
 /** Every cache key lives under this prefix. Bump `v1` when a cached shape changes. */
 export const CACHE_PREFIX = 'lf:v1:cache:';
 
+/** The current generation of a group of keys (`vitrine:`); it has no TTL. */
+const generationKey = (group: string) => `${CACHE_PREFIX}generation:${group}`;
+
 /** How long a read waits for Redis before going to Postgres instead. */
 const READ_TIMEOUT_MS = 50;
 
@@ -16,6 +19,7 @@ const READ_TIMEOUT_MS = 50;
  *
  * Redis is a speed-up, never a dependency. Without `REDIS_URL`, or while Redis is
  * slow or down, `wrap` calls the loader and the request is served from Postgres.
+ * Keys are `<group>:<rest>`, and a group is dropped as a whole.
  * Every key carries a TTL, so the `volatile-lru` policy can evict it and a missed
  * invalidation heals by itself.
  */
@@ -29,10 +33,14 @@ export class CacheService {
 
   async wrap<T>(key: string, ttlSeconds: number, load: () => Promise<T>): Promise<T> {
     if (!this.redis.configured) return load();
-    const fullKey = CACHE_PREFIX + key;
+    const group = key.slice(0, key.indexOf(':') + 1);
+    const generation = await this.read(generationKey(group));
+    // Redis did not answer: nothing is read from it, nor written under a guess.
+    if (generation === undefined) return load();
+    const fullKey = `${CACHE_PREFIX}${group}${generation ?? '0'}:${key.slice(group.length)}`;
 
     const cached = await this.read(fullKey);
-    if (cached !== null) {
+    if (cached) {
       try {
         const value = JSON.parse(cached) as T;
         this.logger.debug({ event: 'cache.hit', key });
@@ -56,45 +64,37 @@ export class CacheService {
   }
 
   /**
-   * Drops every key that starts with `prefix` (without `CACHE_PREFIX`). Call it
-   * after the write is committed. Never throws: the TTL is the safety net.
+   * Drops every key of a group (`vitrine:`) at once, by moving to the next
+   * generation: the old keys are never read again and leave with their TTL. One
+   * command whatever Redis holds, and a load begun before the write cannot come back
+   * as fresh. Call it after the write is committed. Never throws: the TTL is the
+   * safety net.
    */
-  async invalidate(prefix: string): Promise<void> {
+  async invalidate(group: string): Promise<void> {
     if (!this.redis.configured) return;
     try {
-      const client = this.redis.getClient();
-      let cursor = '0';
-      do {
-        const [next, keys] = await client.scan(
-          cursor,
-          'MATCH',
-          `${CACHE_PREFIX}${prefix}*`,
-          'COUNT',
-          100,
-        );
-        if (keys.length) await client.del(...keys);
-        cursor = next;
-      } while (cursor !== '0');
-      this.logger.debug({ event: 'cache.invalidate', prefix });
+      await this.redis.getClient().incr(generationKey(group));
+      this.logger.debug({ event: 'cache.invalidate', group });
     } catch (err) {
       this.logger.warn(
-        `Cache invalidation of ${prefix} failed: ${(err as Error).message}`,
+        `Cache invalidation of ${group} failed: ${(err as Error).message}`,
       );
     }
   }
 
-  private async read(key: string): Promise<string | null> {
+  /** `null`: no such key. `undefined`: Redis is down or too slow. */
+  private async read(key: string): Promise<string | null | undefined> {
     let timer: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
         this.redis.getClient().get(key),
-        new Promise<null>((resolve) => {
-          timer = setTimeout(() => resolve(null), READ_TIMEOUT_MS);
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), READ_TIMEOUT_MS);
         }),
       ]);
     } catch (err) {
       this.logger.warn(`Cache read failed: ${(err as Error).message}`);
-      return null;
+      return undefined;
     } finally {
       clearTimeout(timer);
     }

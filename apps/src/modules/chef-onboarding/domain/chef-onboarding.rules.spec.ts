@@ -529,8 +529,11 @@ describe('expiryNoticeThreshold (FLOW-01 §7)', () => {
     [8, 30],
     [7, 7],
     [6, 7],
-    [1, 7],
-    [0, 7],
+    [4, 7],
+    [3, 3],
+    [2, 3],
+    [1, 1],
+    [0, 1],
   ])('with %i days left sends the %p notice', (daysLeft, expected) => {
     // Always the tightest threshold crossed, never the widest.
     expect(expiryNoticeThreshold(daysLeft)).toBe(expected);

@@ -15,7 +15,12 @@ import { readLines } from '../dishes/domain/recipe-lines.rules';
 import { composeLines } from '../dishes/dishes.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { aislesInForce } from '../platform-settings/recipe-lists';
-import { keyFits, normalizeName, withImpliedDiets } from './domain/ingredient.rules';
+import {
+  impossibleDiets,
+  keyFits,
+  normalizeName,
+  withImpliedDiets,
+} from './domain/ingredient.rules';
 import { seasonReview } from './domain/season-review.rules';
 import {
   CatalogIngredientDto,
@@ -524,6 +529,15 @@ export class IngredientsService {
    */
   async validate(id: string, adminUserId: string) {
     const entry = await this.pendingEntry(id);
+    const diets = impossibleDiets(entry);
+    if (diets.length > 0) {
+      throw new UnprocessableEntityException({
+        code: 'INGREDIENT_DIETS_IMPOSSIBLE',
+        message:
+          'These diets contradict the aisle. Correct the ingredient, then validate.',
+        diets,
+      });
+    }
     const normalized = entry.normalizedName ?? normalizeName(entry.name);
     await this.assertNameFree(normalized);
     const row = await this.prisma.catalogIngredient
@@ -718,6 +732,8 @@ export class IngredientsService {
         name: true,
         normalizedName: true,
         status: true,
+        aisle: true,
+        diets: true,
         createdByUserId: true,
       },
     })) as {
@@ -725,6 +741,8 @@ export class IngredientsService {
       name: string;
       normalizedName: string | null;
       status: string;
+      aisle: string | null;
+      diets: string[];
       createdByUserId: string | null;
     } | null;
     if (!entry) throw new NotFoundException('Ingredient not found.');

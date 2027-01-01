@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -27,7 +28,12 @@ import { ClerkAuthGuard, ClerkUser } from '../../auth/clerk-auth.guard';
 import { CurrentClerkUser } from '../../auth/current-clerk-user.decorator';
 import { ApiClerkAuthResponses } from '../../common/swagger/auth-responses';
 import { TAGS } from '../../common/swagger/tags';
-import { BuyGiftCardDto, CheckoutPriceDto, TypedCodeDto } from './dto/codes.dto';
+import {
+  BuyGiftCardDto,
+  CheckoutPriceDto,
+  CodesOnlineDto,
+  TypedCodeDto,
+} from './dto/codes.dto';
 import { GiftCardSalesService } from './gift-card-sales.service';
 import { MyCodesService } from './my-codes.service';
 
@@ -45,6 +51,30 @@ class GiftCardReturnDto {
   @MaxLength(255)
   @Matches(/^cs_[A-Za-z0-9_]+$/)
   sessionId!: string;
+}
+
+class OfferedCodesDto extends CodesOnlineDto {
+  @ApiProperty({ description: 'On sale, or a card already sold can still be spent.' })
+  giftCardsUsable!: boolean;
+}
+
+/** What the public pages show or hide. */
+@ApiTags(TAGS.codes)
+@Controller('codes')
+@UseGuards(ThrottlerGuard)
+@SkipThrottle({ payments: true, register: true })
+export class OfferedCodesController {
+  constructor(private readonly mine: MyCodesService) {}
+
+  @Get('online')
+  @ApiOperation({
+    summary: 'What the site offers: referral, campaign codes, gift cards',
+    description: 'Set by the team in the console. What is off is not shown.',
+  })
+  @ApiOkResponse({ type: OfferedCodesDto })
+  online() {
+    return this.mine.online();
+  }
 }
 
 /** Buying a gift card: no account needed. */
@@ -66,6 +96,7 @@ export class GiftCardsController {
   @ApiCreatedResponse({
     example: { url: 'https://checkout.stripe.com/c/pay/cs_live_a1b2c3' },
   })
+  @ApiConflictResponse({ description: '`GIFT_CARDS_NOT_SOLD`: switched off.' })
   @ApiServiceUnavailableResponse({
     description: '`PAYMENTS_UNAVAILABLE` or `GIFT_CARDS_UNAVAILABLE`.',
   })

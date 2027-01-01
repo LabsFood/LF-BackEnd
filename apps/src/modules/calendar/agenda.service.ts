@@ -8,9 +8,9 @@ import { shortName } from '../messaging/domain/messaging.rules';
 import {
   ACTIVE_OFFER,
   AWAITING_CHEF,
-  TIME_SLOT_KEYS,
-  TimeSlot,
-  slotWindow,
+  Hours,
+  sessionHours,
+  sessionWindow,
 } from '../quotes/domain/quote.rules';
 import { UsersService } from '../users/users.service';
 import { AvailabilityService, invalid, toExceptionView } from './availability.service';
@@ -98,12 +98,17 @@ export class AgendaService {
           addressCity: true,
           desiredDate: true,
           timeSlot: true,
+          startTime: true,
           client: { select: { fullName: true } },
           offers: {
             where: { status: { in: [...ACTIVE_OFFER] } },
             orderBy: { createdAt: 'desc' },
             take: 1,
-            select: { proposedDate: true, proposedTimeSlot: true },
+            select: {
+              proposedDate: true,
+              proposedTimeSlot: true,
+              proposedStartTime: true,
+            },
           },
         },
       }),
@@ -135,7 +140,7 @@ export class AgendaService {
         const offer = quote.offers[0];
         const window = requestWindow(
           offer?.proposedDate ?? quote.desiredDate,
-          offer?.proposedTimeSlot ?? quote.timeSlot,
+          sessionHours(quote, offer),
         );
         return {
           id: quote.id,
@@ -326,10 +331,10 @@ export class AgendaService {
  * When a request takes place: its half-day on that date, or the whole day when
  * the request names none. Null without a date.
  */
-function requestWindow(day: Date | null, slot: string | null) {
+function requestWindow(day: Date | null, hours: Hours | null) {
   if (!day) return null;
-  if (slot && TIME_SLOT_KEYS.includes(slot as TimeSlot)) {
-    const { startsAt, endsAt } = slotWindow(day, slot as TimeSlot);
+  if (hours) {
+    const { startsAt, endsAt } = sessionWindow(day, hours);
     return { startsAt, endsAt };
   }
   return {

@@ -1,14 +1,15 @@
-import { Meal } from '../../generated/prisma/client';
+import { Meal, Prisma } from '../../generated/prisma/client';
 import { isRecipeComplete, readiness } from './domain/dishes.rules';
 import { Classification, unlinkedLines } from './domain/classification.rules';
 import { readSteps } from './domain/recipes.rules';
 import { allergenStateOf } from './domain/allergens.rules';
 import { readLines } from './domain/recipe-lines.rules';
 
-const computed = (meal: Meal) => meal.classification as Classification | null;
+const computed = (meal: Pick<Meal, 'classification'>) =>
+  meal.classification as Classification | null;
 
 /** The seasons shown: the chef's months if set, else the computed ones (null: unknown). */
-const seasonsOf = (meal: Meal) =>
+const seasonsOf = (meal: Pick<Meal, 'classification' | 'seasonsOverride'>) =>
   meal.seasonsOverride.length
     ? meal.seasonsOverride
     : (computed(meal)?.seasonMonths ?? null);
@@ -20,10 +21,40 @@ const seasonsOf = (meal: Meal) =>
  */
 
 /**
+ * The columns `toPublicDish` reads. The public pages select these alone: a recipe
+ * (ingredients, steps) weighs ten times the card, and must not leave Postgres for it.
+ */
+export const PUBLIC_DISH_SELECT = {
+  id: true,
+  chefProfileId: true,
+  status: true,
+  name: true,
+  description: true,
+  continent: true,
+  country: true,
+  category: true,
+  imageUrl: true,
+  portions: true,
+  difficulty: true,
+  dietaryTags: true,
+  customDiets: true,
+  allergens: true,
+  allergensNone: true,
+  customAllergens: true,
+  conditionalAllergens: true,
+  classification: true,
+  declaredDiets: true,
+  seasonsOverride: true,
+  profiles: true,
+} satisfies Prisma.MealSelect;
+
+export type PublicDishRow = Pick<Meal, keyof typeof PUBLIC_DISH_SELECT>;
+
+/**
  * Everything the public may see (§1): no ingredients, no steps. An explicit list:
  * Recettes lot 0 keeps the times and calories off the storefront, portions stay.
  */
-export function toPublicDish(meal: Meal) {
+export function toPublicDish(meal: PublicDishRow) {
   return {
     id: meal.id,
     name: meal.name,

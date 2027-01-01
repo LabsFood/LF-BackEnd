@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { BrevoService } from '../../integrations/brevo.service';
 import { vatBreakdown } from '../payments/vat-breakdown';
 import { PushService } from '../push/push.service';
+import type { Hours } from './domain/quote.rules';
 
 /** `price` split into HT, VAT rate and VAT for the email recap. */
 const priceVat = (priceTtcCents: number) => {
@@ -23,11 +24,12 @@ const day = (date: Date) =>
     timeZone: 'UTC',
   });
 
-const SLOT_LABEL: Record<string, string> = {
-  morning: 'matin (9 h – 13 h)',
-  afternoon: 'après-midi (14 h – 18 h)',
-  evening: 'soir (18 h – 22 h)',
+/** `10:30` → « 10 h 30 », `09:00` → « 9 h ». */
+const hour = (hhmm: string) => {
+  const [h, m] = hhmm.split(':');
+  return m === '00' ? `${Number(h)} h` : `${Number(h)} h ${m}`;
 };
+const hoursLabel = ({ from, to }: Hours) => `${hour(from)} – ${hour(to)}`;
 
 const firstName = (fullName: string | null | undefined) =>
   fullName?.trim().split(/\s+/)[0] ?? '';
@@ -67,7 +69,7 @@ export class QuotesMailer {
     persons: number;
     city: string | null;
     desiredDate: Date | null;
-    timeSlot: string | null;
+    hours: Hours | null;
   }) {
     return this.brevo.sendTemplate({
       templateId: this.brevo.templates.quoteRequestChef,
@@ -80,7 +82,7 @@ export class QuotesMailer {
         persons: input.persons,
         city: input.city ?? '',
         date: input.desiredDate ? day(input.desiredDate) : '',
-        slot: input.timeSlot ? (SLOT_LABEL[input.timeSlot] ?? input.timeSlot) : '',
+        slot: input.hours ? hoursLabel(input.hours) : '',
         requestsUrl: `${this.site}/espace-chef/offres`,
       },
     });
@@ -196,7 +198,7 @@ export class QuotesMailer {
     bookingReference: string | null;
     title: string;
     date: Date;
-    timeSlot: string;
+    hours: Hours;
     address: string;
     persons: number;
     clientPriceCents: number;
@@ -210,7 +212,7 @@ export class QuotesMailer {
       reference: input.bookingReference ?? '',
       title: input.title,
       date: day(input.date),
-      slot: SLOT_LABEL[input.timeSlot] ?? input.timeSlot,
+      slot: hoursLabel(input.hours),
       address: input.address,
       persons: input.persons,
       conditions: input.conditions ?? '',

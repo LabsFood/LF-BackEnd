@@ -765,6 +765,8 @@ model Quote {
   desiredDate         DateTime?    @map("desired_date") @db.Date
   /// `morning`, `afternoon` or `evening`: see `TIME_SLOTS`.
   timeSlot            String?      @map("time_slot") @db.VarChar(16)
+  /// The arrival hour chosen, `hh:mm` Paris time; `timeSlot` then follows from it. Null: only a half-day was given.
+  startTime           String?      @map("start_time") @db.VarChar(5)
   addressLine         String?      @map("address_line") @db.VarChar(255)
   addressCity         String?      @map("address_city") @db.VarChar(120)
   addressPostalCode   String?      @map("address_postal_code") @db.VarChar(16)
@@ -822,6 +824,8 @@ model QuoteOffer {
   /// Set when the batch cooker proposes another day or slot than the one asked.
   proposedDate        DateTime?        @map("proposed_date") @db.Date
   proposedTimeSlot    String?          @map("proposed_time_slot") @db.VarChar(16)
+  /// The same as an hour, `hh:mm` Paris time.
+  proposedStartTime   String?          @map("proposed_start_time") @db.VarChar(5)
   conditions          String?
   validUntil          DateTime         @map("valid_until") @db.Timestamptz(6)
   status              QuoteOfferStatus @default(sent)
@@ -1060,7 +1064,7 @@ model ChefDocument {
   sizeBytes        Int       @map("size_bytes")
   /// Only for documents that lapse (FLOW-01 §3.3).
   expiresOn        DateTime? @map("expires_on") @db.Date
-  /// Last expiry notice sent, in days before `expiresOn` (60 | 30 | 7), so the
+  /// Last expiry notice sent, in days before `expiresOn` (60 | 30 | 7 | 3 | 1), so the
   /// daily job never mails the same threshold twice.
   expiryNoticeDays Int?      @map("expiry_notice_days")
 

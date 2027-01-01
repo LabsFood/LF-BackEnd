@@ -23,6 +23,8 @@ import {
   AWAITING_CHEF,
   CLOSED,
   DUPLICATE_WINDOW_MS,
+  askedTime,
+  sessionHours,
   MAX_DAYS_AHEAD,
   MAX_OPEN_REQUESTS,
   NEEDS_CHEF,
@@ -38,7 +40,7 @@ import {
   Viewer,
   toQuoteView,
 } from './quote.views';
-import { coversCommune } from '../dishes/domain/vitrine.rules';
+import { chefCovers } from '../dishes/chef-area';
 import { QuotesMailer } from './quotes.mailer';
 import { PushService } from '../push/push.service';
 
@@ -129,7 +131,7 @@ export class QuotesService {
       : null;
     // The form only offers chefs who cover the town; this is for a replayed form or
     // a chef's link.
-    if (chef && commune && !coversCommune(chef.interventionZones, commune)) {
+    if (chef && commune && !chefCovers(this.geo, chef, commune)) {
       throw new UnprocessableEntityException({
         code: 'CHEF_OUT_OF_AREA',
         message: 'chefProfileId does not cover the town of the request.',
@@ -151,7 +153,7 @@ export class QuotesService {
         allergies: dto.allergies ?? [],
         brief: dto.brief,
         desiredDate,
-        timeSlot: dto.timeSlot,
+        ...askedTime(dto),
         addressLine: dto.addressLine,
         addressCity: dto.addressCity,
         addressPostalCode: dto.addressPostalCode,
@@ -246,7 +248,7 @@ export class QuotesService {
         cuisine: dto.cuisine,
         brief: dto.brief,
         desiredDate,
-        timeSlot: dto.timeSlot,
+        ...askedTime(dto),
         addressLine: profile?.addressStreet ?? null,
         addressCity: profile?.addressCity ?? null,
         addressPostalCode: profile?.addressPostalCode ?? null,
@@ -664,7 +666,13 @@ export class QuotesService {
   private async requestableChef(chefProfileId: string, clientUserId: string) {
     const chef = await this.prisma.chefProfile.findFirst({
       where: { id: chefProfileId, isVerified: true, user: { deletedAt: null } },
-      select: { id: true, userId: true, interventionZones: true },
+      select: {
+        id: true,
+        userId: true,
+        city: true,
+        serviceRadiusKm: true,
+        interventionZones: true,
+      },
     });
     if (!chef) {
       throw new UnprocessableEntityException({
@@ -726,7 +734,7 @@ export class QuotesService {
         persons: quote.persons,
         city: quote.addressCity,
         desiredDate: quote.desiredDate,
-        timeSlot: quote.timeSlot,
+        hours: sessionHours(quote),
       });
     } catch (error) {
       this.logger.error(

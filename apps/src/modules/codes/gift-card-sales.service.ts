@@ -24,6 +24,7 @@ import { saleVatRateBps } from '../payments/legacy-invoicing';
 import { assertOwnSiteUrl } from '../payments/own-site-url';
 import { htOf } from '../payments/payouts/net-price';
 import { legalNameMention, sasIdentity } from '../payments/sas-identity';
+import { codesOnline } from './domain/codes-online';
 import { GIFT_CARD_MONTHS, GIFT_CARD_WITHDRAWAL_DAYS } from './domain/codes.rules';
 import type { BuyGiftCardDto, IssueGiftCardDto } from './dto/codes.dto';
 import { euros, longDay, renderGiftCardPdf, shortDay } from './gift-card-document';
@@ -67,6 +68,12 @@ export class GiftCardSalesService {
 
   /** `POST /gift-cards`: Stripe's page for the card just described. */
   async buy(dto: BuyGiftCardDto, now = new Date()): Promise<{ url: string }> {
+    if (!(await codesOnline(this.prisma)).giftCards) {
+      throw new ConflictException({
+        code: 'GIFT_CARDS_NOT_SOLD',
+        message: 'Gift cards are not on sale.',
+      });
+    }
     if (!this.stripe.configured) {
       throw new ServiceUnavailableException({
         code: 'PAYMENTS_UNAVAILABLE',

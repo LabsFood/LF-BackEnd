@@ -48,8 +48,8 @@ export class WeekMenusQueryDto extends PaginationQueryDto {
 
   @ApiPropertyOptional({
     description:
-      'INSEE code of a town. Send the `region` with it, so batch cookers who cover ' +
-      'the whole region are found too.',
+      'INSEE code of a town: the batch cookers who go there, because it lies within ' +
+      'their radius (as the crow flies) or because a zone they declared covers it.',
     example: '06088',
   })
   @IsOptional()
@@ -106,7 +106,8 @@ export class WeekMenusQueryDto extends PaginationQueryDto {
     maxLength: 100,
     description:
       'Free text, looked up in the cook’s name, town, menu title, dish names, and the ' +
-      'towns and regions of their intervention zones. Case and accents are ignored.',
+      'towns and regions of their intervention zones. A town’s name or a postcode also ' +
+      'finds the batch cookers whose radius reaches it. Case and accents are ignored.',
     example: 'pho',
   })
   @IsOptional()

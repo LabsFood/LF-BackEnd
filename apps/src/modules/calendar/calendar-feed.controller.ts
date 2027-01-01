@@ -142,3 +142,36 @@ export class PublicCalendarFeedController {
     return this.feeds.feed(file.replace(/\.ics$/, ''), ip);
   }
 }
+
+/** What a client's calendar app opens or subscribes to, for one prestation. */
+@Controller('calendar/booking')
+// Public, like the feed. Higher: the site relays the iPhones' requests from its own IP.
+@UseGuards(ThrottlerGuard)
+@Throttle({
+  register: { limit: 300, ttl: 60_000 },
+  payments: { limit: 300, ttl: 60_000 },
+})
+export class PublicBookingCalendarController {
+  constructor(private readonly feeds: CalendarFeedService) {}
+
+  @Get(':file')
+  @ApiTags(TAGS.catalog)
+  @Header('Content-Type', 'text/calendar; charset=utf-8')
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({
+    summary: 'One prestation, for its client’s calendar app',
+    description:
+      'The link given by `GET /me/bookings/:id/calendar-link`. Follows the booking: ' +
+      'moved or cancelled, the event changes. Stops a month after the prestation.',
+  })
+  @ApiParam({ name: 'file', description: 'The signed token, then `.ics`.' })
+  @ApiProduces('text/calendar')
+  @ApiOkResponse({
+    description: 'iCalendar (RFC 5545).',
+    content: { 'text/calendar': { schema: { type: 'string' }, example: ICS_EXAMPLE } },
+  })
+  @ApiNotFoundResponse({ description: '`FEED_NOT_FOUND`.' })
+  booking(@Param('file') file: string, @Ip() ip: string) {
+    return this.feeds.bookingFeed(file.replace(/\.ics$/, ''), ip);
+  }
+}

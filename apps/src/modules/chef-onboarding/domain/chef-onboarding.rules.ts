@@ -95,7 +95,7 @@ export function expiryOf(type: ChefDocumentType, expiresOn: Date | null): Date |
 }
 
 /** Days before `expiresOn` at which the chef is warned (FLOW-01 §7). */
-export const EXPIRY_NOTICE_DAYS = [60, 30, 7] as const;
+export const EXPIRY_NOTICE_DAYS = [60, 30, 7, 3, 1] as const;
 
 /**
  * The notice a document with `daysLeft` remaining has just crossed — the
@@ -205,6 +205,23 @@ export function countAwaitingDecision(
     if (!latest.has(doc.type)) latest.set(doc.type, doc.status);
   }
   return [...latest.values()].filter((s) => AWAITING_DECISION.has(s)).length;
+}
+
+/**
+ * Back online on a blocking document nobody has looked at yet. An open suspension episode
+ * is not enough: an admin may put back online someone whose documents are all reviewed.
+ */
+export function isLiveOnUnreviewedDocument(
+  profile: { isActive: boolean; autoSuspendedAt: Date | null },
+  documents: { type: ChefDocumentType; status: ChefDocumentStatus; version: number }[],
+): boolean {
+  return (
+    profile.isActive &&
+    profile.autoSuspendedAt !== null &&
+    countAwaitingDecision(
+      documents.filter((doc) => DOCUMENT_FAMILY[doc.type] === 'blocking'),
+    ) > 0
+  );
 }
 
 /** `expiring` still counts as valid — the document has not lapsed yet. */

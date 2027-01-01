@@ -71,7 +71,7 @@ async function bootstrap(): Promise<void> {
                 method: req.method,
                 url: req.url
                   .split('?')[0]
-                  .replace(/^\/calendar\/feed\/[^/]+/, '/calendar/feed/:token'),
+                  .replace(/^\/calendar\/(feed|booking)\/[^/]+/, '/calendar/$1/:token'),
               }),
             },
           }
