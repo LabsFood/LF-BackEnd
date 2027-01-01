@@ -1,3 +1,27 @@
+## [2.17.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.16.0...v2.17.0) (2027-01-01)
+
+### Features
+
+* **calendar:** link that opens one booking in the client's calendar app ([cfa9f1c](https://github.com/LabsFood/LF-BackEnd/commit/cfa9f1c22b4eac3fa21f02a9017201cf053d3ed6))
+* **chefs:** document reminders say when the profile goes offline ([0bb17eb](https://github.com/LabsFood/LF-BackEnd/commit/0bb17eb85da77583fac83a74f20155aab466fead))
+* heure d'arrivée au quart d'heure sur les demandes et offres sur-mesure ([acbb5a8](https://github.com/LabsFood/LF-BackEnd/commit/acbb5a8c4f28f5193a696912bce2863807ee7963))
+* trois interrupteurs pour le parrainage, les codes promo et la vente de cartes cadeaux ([0493805](https://github.com/LabsFood/LF-BackEnd/commit/0493805392f203531f73c902888992068e2a2ef5))
+* **urssaf:** check that the BIC is the one of the IBAN's bank before sending ([6c2b867](https://github.com/LabsFood/LF-BackEnd/commit/6c2b86751f552311344d0ebc67d8c753b457520d))
+* **vitrine:** find batch cookers by their radius, not only the towns they declared ([c85bb72](https://github.com/LabsFood/LF-BackEnd/commit/c85bb7296279c76a54f4f217212d9438397026b3))
+
+### Bug Fixes
+
+* **api:** vrai PDF, menu vide et régimes contradictoires refusés par l'API ([cd63726](https://github.com/LabsFood/LF-BackEnd/commit/cd637268c55fd70a9d4accb7829f03f9e48b89ae))
+* **chefs:** a replaced document no longer warns nor takes the batch cooker offline ([845a2ef](https://github.com/LabsFood/LF-BackEnd/commit/845a2effd11b7e3267187164ab48a48947cca087))
+* **deps:** bump @isaacs/nonrecursive-glob-match in /apps ([#193](https://github.com/LabsFood/LF-BackEnd/issues/193)) ([d9ac98c](https://github.com/LabsFood/LF-BackEnd/commit/d9ac98c73dee635dbe50bb28389c6724a24e75ad))
+* **deps:** corriger les vulnérabilités signalées par Dependabot ([eba2fbc](https://github.com/LabsFood/LF-BackEnd/commit/eba2fbcb4a5ac8120ce03247367d40011929b936))
+* les liens des e-mails mènent à www.labsfood.fr ([#192](https://github.com/LabsFood/LF-BackEnd/issues/192)) ([7504de2](https://github.com/LabsFood/LF-BackEnd/commit/7504de2f5b2d7b33fb4faeb54cbb14b43125ce01))
+* **quotes:** refuse an offer sent by a batch cooker who is offline ([a84f7e9](https://github.com/LabsFood/LF-BackEnd/commit/a84f7e92112a4331d68f19db2adc7350f217cd22))
+
+### Performance Improvements
+
+* **dishes:** list the week for 1 000 batch cookers, keep our own town base ([dd93dc5](https://github.com/LabsFood/LF-BackEnd/commit/dd93dc5c1d6c2711e29ce6009083053c78e2d43f))
+
 ## [2.16.0](https://github.com/LabsFood/LF-BackEnd/compare/v2.15.0...v2.16.0) (2026-12-28)
 
 ### Features
