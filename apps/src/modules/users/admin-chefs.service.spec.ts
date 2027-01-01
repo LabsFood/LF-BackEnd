@@ -116,10 +116,33 @@ describe('AdminChefsService', () => {
 
     it('stays online, and says so, when live on an unreviewed replacement document', async () => {
       prisma.chefProfile.findMany.mockResolvedValue([
-        row({ isActive: true, autoSuspendedAt: new Date() }),
+        row({
+          isActive: true,
+          autoSuspendedAt: new Date(),
+          documents: [
+            { type: 'identity', status: 'expired', version: 1 },
+            { type: 'identity', status: 'submitted', version: 2 },
+          ],
+        }),
       ]);
       const { data } = await service.list({});
       expect(data[0]).toMatchObject({ state: 'online', reactivatedPendingReview: true });
+    });
+
+    it('no longer says so once the replacement is reviewed, even put back online by hand', async () => {
+      prisma.chefProfile.findMany.mockResolvedValue([
+        row({
+          isActive: true,
+          autoSuspendedAt: new Date(),
+          documents: [
+            { type: 'identity', status: 'expired', version: 1 },
+            { type: 'identity', status: 'valid', version: 2 },
+            { type: 'rc_pro', status: 'submitted', version: 1 },
+          ],
+        }),
+      ]);
+      const { data } = await service.list({});
+      expect(data[0]).toMatchObject({ state: 'online', reactivatedPendingReview: false });
     });
 
     it('filters with the same condition the state is computed from', async () => {

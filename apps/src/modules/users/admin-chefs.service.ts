@@ -14,6 +14,7 @@ import { feedInUse } from '../calendar/calendar-feed.service';
 import { chefTierLabels } from '../platform-settings/chef-tiers';
 import {
   countAwaitingDecision,
+  isLiveOnUnreviewedDocument,
   METROPOLITAN_REGIONS,
   toWire,
 } from '../chef-onboarding/domain/chef-onboarding.rules';
@@ -593,7 +594,7 @@ function toItem(
       billed: row.subscription?.billed ?? false,
     },
     // Back online on a replacement document nobody has reviewed yet.
-    reactivatedPendingReview: Boolean(row.autoSuspendedAt && row.isActive),
+    reactivatedPendingReview: isLiveOnUnreviewedDocument(row, row.documents),
     // Sent and not looked at yet. Once approved, a batch cooker leaves the
     // candidature queue: a renewal is reviewed from here.
     pendingDocuments: countAwaitingDecision(row.documents),

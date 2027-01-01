@@ -21,7 +21,12 @@ const chefProfile = (over: Record<string, unknown> = {}) => ({
 describe('ChefDossierCron', () => {
   let cron: ChefDossierCron;
   let prisma: {
-    chefDocument: { findMany: jest.Mock; update: jest.Mock; deleteMany: jest.Mock };
+    chefDocument: {
+      findMany: jest.Mock;
+      groupBy: jest.Mock;
+      update: jest.Mock;
+      deleteMany: jest.Mock;
+    };
     chefProfile: { update: jest.Mock; updateMany: jest.Mock; findUnique: jest.Mock };
     $transaction: jest.Mock;
     chefApplication: { findMany: jest.Mock; deleteMany: jest.Mock };
@@ -43,6 +48,7 @@ describe('ChefDossierCron', () => {
       $executeRaw: jest.fn().mockResolvedValue(1),
       chefDocument: {
         findMany: jest.fn().mockResolvedValue([]),
+        groupBy: jest.fn().mockResolvedValue([]),
         update: jest.fn(),
         deleteMany: jest.fn(),
       },
@@ -87,6 +93,8 @@ describe('ChefDossierCron', () => {
   describe('expiry warnings', () => {
     const expiringDoc = (daysLeft: number, noticeSent: number | null = null) => ({
       id: 'doc-1',
+      chefProfileId: 'cp-1',
+      version: 1,
       type: ChefDocumentType.rc_pro,
       status: ChefDocumentStatus.valid,
       expiresOn: inDays(daysLeft),
@@ -142,6 +150,8 @@ describe('ChefDossierCron', () => {
   describe('expiry and automatic suspension', () => {
     const lapsed = (type: ChefDocumentType, profile = chefProfile()) => ({
       id: 'doc-x',
+      chefProfileId: 'cp-1',
+      version: 1,
       type,
       status: ChefDocumentStatus.valid,
       expiresOn: inDays(-1),
@@ -193,6 +203,46 @@ describe('ChefDossierCron', () => {
         ]);
       await cron.runDaily();
       expect(prisma.chefProfile.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a document already replaced', () => {
+    const former = {
+      id: 'doc-v1',
+      chefProfileId: 'cp-1',
+      type: ChefDocumentType.identity,
+      version: 1,
+      status: ChefDocumentStatus.expiring,
+      expiryNoticeDays: 30,
+      chefProfile: chefProfile(),
+    };
+    const newestVersion = (version: number) =>
+      prisma.chefDocument.groupBy.mockResolvedValue([
+        { chefProfileId: 'cp-1', type: ChefDocumentType.identity, _max: { version } },
+      ]);
+
+    it('is neither warned about nor expired: the storefront stays online', async () => {
+      newestVersion(2);
+      prisma.chefDocument.findMany
+        .mockResolvedValueOnce([{ ...former, expiresOn: inDays(6) }])
+        .mockResolvedValueOnce([{ ...former, expiresOn: inDays(-1) }]);
+      await cron.runDaily();
+      expect(mailer.documentExpiring).not.toHaveBeenCalled();
+      expect(mailer.chefSuspended).not.toHaveBeenCalled();
+      expect(prisma.chefDocument.update).not.toHaveBeenCalled();
+      expect(prisma.chefProfile.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('still runs out when the new deposit was refused', async () => {
+      newestVersion(1);
+      prisma.chefDocument.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ ...former, expiresOn: inDays(-1) }]);
+      await cron.runDaily();
+      expect(prisma.chefDocument.groupBy.mock.calls[0][0].where.status).toEqual({
+        not: ChefDocumentStatus.rejected,
+      });
+      expect(mailer.chefSuspended).toHaveBeenCalled();
     });
   });
 

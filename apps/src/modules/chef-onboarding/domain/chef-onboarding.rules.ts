@@ -207,6 +207,23 @@ export function countAwaitingDecision(
   return [...latest.values()].filter((s) => AWAITING_DECISION.has(s)).length;
 }
 
+/**
+ * Back online on a blocking document nobody has looked at yet. An open suspension episode
+ * is not enough: an admin may put back online someone whose documents are all reviewed.
+ */
+export function isLiveOnUnreviewedDocument(
+  profile: { isActive: boolean; autoSuspendedAt: Date | null },
+  documents: { type: ChefDocumentType; status: ChefDocumentStatus; version: number }[],
+): boolean {
+  return (
+    profile.isActive &&
+    profile.autoSuspendedAt !== null &&
+    countAwaitingDecision(
+      documents.filter((doc) => DOCUMENT_FAMILY[doc.type] === 'blocking'),
+    ) > 0
+  );
+}
+
 /** `expiring` still counts as valid — the document has not lapsed yet. */
 const COUNTS_AS_VALID: ReadonlySet<ChefDocumentStatus> = new Set([
   ChefDocumentStatus.valid,

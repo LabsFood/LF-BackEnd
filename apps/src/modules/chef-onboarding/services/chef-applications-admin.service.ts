@@ -21,6 +21,7 @@ import {
 } from '../../../common/dto/pagination.dto';
 import {
   countAwaitingDecision,
+  isLiveOnUnreviewedDocument,
   DOCUMENT_LABEL,
   fromWire,
   requiredDocuments,
@@ -131,8 +132,7 @@ export class ChefApplicationsAdminService {
         skip: bounds.skip,
         take: bounds.take,
         include: {
-          // `autoSuspendedAt` still set while the chef is live means they were
-          // reactivated on the strength of an unreviewed replacement.
+          // What `isLiveOnUnreviewedDocument` reads.
           chefProfile: {
             select: {
               userId: true,
@@ -159,9 +159,9 @@ export class ChefApplicationsAdminService {
         // Live right now on a document nobody has looked at yet. These jump the
         // queue: the storefront is already back up, so the review is the only
         // thing standing between a bad document and a booked client.
-        const reactivatedPendingReview = Boolean(
-          row.chefProfile?.autoSuspendedAt && row.chefProfile.isActive,
-        );
+        const reactivatedPendingReview =
+          row.chefProfile !== null &&
+          isLiveOnUnreviewedDocument(row.chefProfile, documents);
         const clerkUserId = row.chefProfile?.user?.clerkUserId;
 
         return {

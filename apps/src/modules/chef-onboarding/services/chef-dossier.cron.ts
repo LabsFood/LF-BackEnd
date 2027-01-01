@@ -5,6 +5,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 
 import {
   ChefApplicationStatus,
+  type ChefDocument,
   ChefDocumentStatus,
 } from '../../../generated/prisma/client';
 import { AuditService } from '../../../common/audit/audit.service';
@@ -98,7 +99,7 @@ export class ChefDossierCron {
       include: { chefProfile: { include: { user: true } } },
     });
 
-    return this.each('warn', candidates, async (doc) => {
+    return this.each('warn', await this.notReplaced(candidates), async (doc) => {
       const daysLeft = Math.ceil((doc.expiresOn!.getTime() - Date.now()) / DAY_MS);
       const threshold = expiryNoticeThreshold(daysLeft);
       if (!threshold) return false;
@@ -134,6 +135,31 @@ export class ChefDossierCron {
       });
       return true;
     });
+  }
+
+  /**
+   * Leaves out a document the batch cooker has already replaced: each deposit is a new
+   * row, and the former one keeps its status and its date. Waiting for a review counts
+   * as replaced; a refused deposit does not, so the former one still runs out.
+   */
+  private async notReplaced<
+    T extends Pick<ChefDocument, 'chefProfileId' | 'type' | 'version'>,
+  >(docs: T[]): Promise<T[]> {
+    if (docs.length === 0) return [];
+    const newest = await this.prisma.chefDocument.groupBy({
+      by: ['chefProfileId', 'type'],
+      where: {
+        chefProfileId: { in: [...new Set(docs.map((doc) => doc.chefProfileId))] },
+        status: { not: ChefDocumentStatus.rejected },
+      },
+      _max: { version: true },
+    });
+    const versions = new Map(
+      newest.map((row) => [`${row.chefProfileId}:${row.type}`, row._max.version ?? 0]),
+    );
+    return docs.filter(
+      (doc) => doc.version >= (versions.get(`${doc.chefProfileId}:${doc.type}`) ?? 0),
+    );
   }
 
   /** One dossier in error is told and tried again the next day; the others go on. */
@@ -174,7 +200,7 @@ export class ChefDossierCron {
       include: { chefProfile: { include: { user: true } } },
     });
 
-    return this.each('expire', lapsed, async (doc) => {
+    return this.each('expire', await this.notReplaced(lapsed), async (doc) => {
       const profile = doc.chefProfile;
       // An inactive profile has no storefront to take down — a candidate awaiting
       // approval, or a chef already offline.
