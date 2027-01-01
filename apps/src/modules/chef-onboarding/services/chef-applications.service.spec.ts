@@ -154,6 +154,27 @@ describe('ChefApplicationsService', () => {
   let documents: { dossier: jest.Mock; answersOf: jest.Mock; latestPerType: jest.Mock };
   let geo: GeoService & { communesByPostcode: jest.Mock; communesByRegion: jest.Mock };
 
+  // The reference carries the current year: a fixed date keeps these tests true every year.
+  // Only Date is faked, so promises and timers run as usual.
+  beforeAll(() => {
+    jest.useFakeTimers({
+      now: new Date('2026-10-01T10:00:00.000Z'),
+      doNotFake: [
+        'hrtime',
+        'nextTick',
+        'performance',
+        'queueMicrotask',
+        'setImmediate',
+        'clearImmediate',
+        'setInterval',
+        'clearInterval',
+        'setTimeout',
+        'clearTimeout',
+      ],
+    });
+  });
+  afterAll(() => jest.useRealTimers());
+
   beforeEach(() => {
     prisma = {
       chefApplication: {
