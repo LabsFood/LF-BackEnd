@@ -446,6 +446,8 @@ export class QuoteOffersService {
     actor: { actorType: 'chef' | 'admin'; actorUserId: string; requestId?: string },
   ): Promise<void> {
     this.quotes.assertAwaitingChef(quote);
+    // The client could not accept it: said now to the one who can act, not to them later.
+    await this.assertChefWorks(chef.chefProfileId);
 
     // A commission Lab's Food could not collect stops a batch cooker taking on new
     // work. An offer is where new work starts here, so this is where it stops.

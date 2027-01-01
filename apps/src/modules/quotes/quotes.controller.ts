@@ -397,7 +397,8 @@ export class ChefQuotesController {
   @ApiCreatedResponse({ description: 'The request, with the offer.', example: QUOTED })
   @ApiNotFoundResponse({ description: '`CLIENT_NOT_FOUND`: not a client of the caller.' })
   @ApiConflictResponse({
-    description: '`DUPLICATE_REQUEST` (sent twice) or `COMMISSION_UNPAID`.',
+    description:
+      '`DUPLICATE_REQUEST` (sent twice), `COMMISSION_UNPAID` or `CHEF_NOT_AVAILABLE`.',
   })
   @ApiUnprocessableEntityResponse({
     description:
@@ -447,7 +448,8 @@ export class ChefQuotesController {
   @ApiConflictResponse({
     description:
       '`OFFER_ALREADY_ACTIVE`: one is waiting for the client. `QUOTE_CLOSED`: the ' +
-      'request is accepted, cancelled or was turned down.',
+      'request is accepted, cancelled or was turned down. `CHEF_NOT_AVAILABLE`: the ' +
+      'batch cooker is paused or suspended.',
     example: error(
       'OFFER_ALREADY_ACTIVE',
       'An offer is already waiting for the client. Withdraw it first.',
@@ -713,7 +715,7 @@ export class AdminQuotesController {
   @ApiNotFoundResponse({ description: 'No such request.' })
   @ApiConflictResponse({
     description:
-      '`QUOTE_HAS_NO_CHEF`: assign one first. `OFFER_ALREADY_ACTIVE`, `QUOTE_CLOSED`.',
+      '`QUOTE_HAS_NO_CHEF`: assign one first. `OFFER_ALREADY_ACTIVE`, `QUOTE_CLOSED`, `CHEF_NOT_AVAILABLE`.',
   })
   @ApiAdminAuthResponses()
   createOffer(
